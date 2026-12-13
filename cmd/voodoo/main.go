@@ -31,6 +31,14 @@ func main() {
 		err = runScan(ctx, drv, os.Args[2:])
 	case "attach":
 		err = runAttach(ctx, drv, os.Args[2:])
+	case "inject":
+		err = runInject(ctx, drv, os.Args[2:])
+	case "watch":
+		err = runWatch(ctx, drv, os.Args[2:])
+	case "undo":
+		err = runUndo(ctx, drv, os.Args[2:])
+	case "_keep":
+		err = runKeep(os.Args[2:])
 	case "-h", "--help", "help":
 		printUsage()
 		return
@@ -50,7 +58,10 @@ func printUsage() {
 
 Usage:
   voodoo scan [--json]
-  voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json] [-- args...]`)
+  voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json] [-- args...]
+  voodoo inject <app-or-path> <script.js> [--watch] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
+  voodoo watch <app-or-path> <script.js> [--port N] [--relaunch] [--isolated] [--timeout 20s]
+  voodoo undo <app-or-path> [--isolated] [--relaunch] [--json]`)
 }
 
 func runScan(ctx context.Context, drv target.Driver, args []string) error {
@@ -87,13 +98,36 @@ func runScan(ctx context.Context, drv target.Driver, args []string) error {
 	return w.Flush()
 }
 
+type attachFlagValues struct {
+	port     *int
+	relaunch *bool
+	isolated *bool
+	timeout  *time.Duration
+}
+
+func bindAttachFlags(fs *flag.FlagSet, defaultTimeout time.Duration) attachFlagValues {
+	return attachFlagValues{
+		port:     fs.Int("port", 0, "CDP port (default auto 9222-9299)"),
+		relaunch: fs.Bool("relaunch", false, "gracefully close running instance and relaunch with CDP"),
+		isolated: fs.Bool("isolated", false, "launch side-by-side with isolated user data dir"),
+		timeout:  fs.Duration("timeout", defaultTimeout, "CDP attach timeout"),
+	}
+}
+
+func (a attachFlagValues) options(extra []string) target.AttachOptions {
+	return target.AttachOptions{
+		Port:      *a.port,
+		Relaunch:  *a.relaunch,
+		Isolated:  *a.isolated,
+		Timeout:   *a.timeout,
+		ExtraArgs: extra,
+	}
+}
+
 func runAttach(ctx context.Context, drv target.Driver, args []string) error {
 	reordered, passthrough := splitPassthrough(args)
 	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
-	port := fs.Int("port", 0, "CDP port (default auto 9222-9299)")
-	relaunch := fs.Bool("relaunch", false, "gracefully close running instance and relaunch with CDP")
-	isolated := fs.Bool("isolated", false, "launch side-by-side with isolated user data dir")
-	timeout := fs.Duration("timeout", 15*time.Second, "CDP attach timeout")
+	af := bindAttachFlags(fs, 15*time.Second)
 	jsonOut := fs.Bool("json", false, "output JSON")
 
 	if err := fs.Parse(reorderFlags(reordered, map[string]bool{"relaunch": true, "isolated": true, "json": true})); err != nil {
@@ -108,13 +142,7 @@ func runAttach(ctx context.Context, drv target.Driver, args []string) error {
 		return err
 	}
 
-	res, err := drv.Attach(ctx, app, target.AttachOptions{
-		Port:      *port,
-		Relaunch:  *relaunch,
-		Isolated:  *isolated,
-		Timeout:   *timeout,
-		ExtraArgs: passthrough,
-	})
+	res, err := drv.Attach(ctx, app, af.options(passthrough))
 	if err != nil {
 		return err
 	}
@@ -153,6 +181,168 @@ func runAttach(ctx context.Context, drv target.Driver, args []string) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", t.Type, truncate(t.Title, 32), truncate(t.URL, 48), t.WebSocketDebuggerURL)
 	}
 	return w.Flush()
+}
+
+func runInject(ctx context.Context, drv target.Driver, args []string) error {
+	reordered, passthrough := splitPassthrough(args)
+	fs := flag.NewFlagSet("inject", flag.ContinueOnError)
+	af := bindAttachFlags(fs, 20*time.Second)
+	watch := fs.Bool("watch", false, "watch script and hot-reload on save")
+	asar := fs.Bool("asar", false, "offline reversible ASAR/unpacked patch fallback")
+	dryRun := fs.Bool("dry-run", false, "validate target and print plan without modifying")
+	jsonOut := fs.Bool("json", false, "output JSON")
+
+	bools := map[string]bool{
+		"watch": true, "asar": true, "dry-run": true,
+		"relaunch": true, "isolated": true, "json": true,
+	}
+	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+		return err
+	}
+	if fs.NArg() < 2 {
+		return errors.New("usage: voodoo inject <app-or-path> <script.js> [--watch] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated]")
+	}
+
+	app, err := resolveTargetApp(ctx, drv, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	mode := target.ModeCDP
+	if *asar {
+		mode = target.ModeAsar
+	}
+	res, err := drv.Inject(ctx, app, target.InjectOptions{
+		ScriptPath: fs.Arg(1),
+		Mode:       mode,
+		Watch:      *watch,
+		DryRun:     *dryRun,
+		Attach:     af.options(passthrough),
+	})
+	if err != nil {
+		return err
+	}
+	if res == nil {
+		return nil
+	}
+	if *jsonOut {
+		return writeJSON(res)
+	}
+
+	suffix := ""
+	if res.Isolated {
+		suffix = " (isolated)"
+	}
+	if res.DryRun {
+		suffix += " [dry-run]"
+	}
+	fmt.Printf("target:   %s%s\n", res.AppID, suffix)
+	fmt.Printf("mode:     %s\n", res.Mode)
+	fmt.Printf("script:   %s\n", res.ScriptPath)
+	fmt.Printf("elapsed:  %.1fms\n", res.ElapsedMs)
+	if res.Port > 0 {
+		fmt.Printf("endpoint: http://127.0.0.1:%d (pid %d)\n", res.Port, res.PID)
+	} else if res.PID > 0 {
+		fmt.Printf("pid:      %d\n", res.PID)
+	}
+	if res.Patch != nil {
+		fmt.Printf("target:   %s\n", res.Patch.TargetPath)
+		fmt.Printf("backup:   %s\n", res.Patch.BackupPath)
+		fmt.Printf("orig-sha: %s\n", res.Patch.OrigSHA256)
+		if res.Patch.PatchedSHA256 != "" {
+			fmt.Printf("new-sha:  %s\n", res.Patch.PatchedSHA256)
+		}
+	}
+	if len(res.Pages) > 0 {
+		fmt.Println()
+		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(w, "TARGET\tTITLE\tURL")
+		for _, p := range res.Pages {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", truncate(p.TargetID, 12), truncate(p.Title, 28), truncate(p.URL, 64))
+		}
+		return w.Flush()
+	}
+	return nil
+}
+
+func runWatch(ctx context.Context, drv target.Driver, args []string) error {
+	reordered, passthrough := splitPassthrough(args)
+	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
+	af := bindAttachFlags(fs, 20*time.Second)
+
+	if err := fs.Parse(reorderFlags(reordered, map[string]bool{"relaunch": true, "isolated": true})); err != nil {
+		return err
+	}
+	if fs.NArg() < 2 {
+		return errors.New("usage: voodoo watch <app-or-path> <script.js> [--port N] [--relaunch] [--isolated]")
+	}
+
+	app, err := resolveTargetApp(ctx, drv, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	return drv.Watch(ctx, app, target.InjectOptions{
+		ScriptPath: fs.Arg(1),
+		Mode:       target.ModeCDP,
+		Watch:      true,
+		Attach:     af.options(passthrough),
+	})
+}
+
+func runUndo(ctx context.Context, drv target.Driver, args []string) error {
+	fs := flag.NewFlagSet("undo", flag.ContinueOnError)
+	isolated := fs.Bool("isolated", false, "target isolated session")
+	relaunch := fs.Bool("relaunch", false, "close running instance if needed to restore ASAR")
+	jsonOut := fs.Bool("json", false, "output JSON")
+
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"isolated": true, "relaunch": true, "json": true})); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return errors.New("usage: voodoo undo <app-or-path> [--isolated] [--relaunch]")
+	}
+
+	app, err := resolveTargetApp(ctx, drv, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	res, err := drv.Undo(ctx, app, target.UndoOptions{
+		Isolated: *isolated,
+		Relaunch: *relaunch,
+	})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return writeJSON(res)
+	}
+	fmt.Printf("target: %s", res.AppID)
+	if res.Isolated {
+		fmt.Print(" (isolated)")
+	}
+	fmt.Println()
+	if res.CDPRestoredPages > 0 {
+		fmt.Printf("cdp:    torn down on %d live page(s)\n", res.CDPRestoredPages)
+	}
+	if res.PatchRestored != "" {
+		fmt.Printf("patch:  restored %s (sha256 %s)\n", res.PatchRestored, res.OrigSHA256)
+	}
+	return nil
+}
+
+func runKeep(args []string) error {
+	fs := flag.NewFlagSet("_keep", flag.ContinueOnError)
+	appID := fs.String("app", "", "")
+	wsURL := fs.String("ws", "", "")
+	scriptPath := fs.String("script", "", "")
+	isolated := fs.Bool("isolated", false, "")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *appID == "" || *wsURL == "" || *scriptPath == "" {
+		return errors.New("_keep requires --app, --ws, and --script")
+	}
+	return electron.RunKeeper(*appID, *wsURL, *scriptPath, *isolated)
 }
 
 func resolveTargetApp(ctx context.Context, drv target.Driver, query string) (target.App, error) {
