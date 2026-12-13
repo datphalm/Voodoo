@@ -294,7 +294,11 @@ func TestShowcaseModsNoInnerHTML(t *testing.T) {
 		t.Fatalf("read mods dir: %v", err)
 	}
 	node, _ := exec.LookPath("node")
-	want := map[string]bool{"cursor-party": true, "discord-obsidian-fusion": true, "telemetry-shield": true, "time-sandbox": true, "obsidian-live-coop": true, "canvas-companion": true}
+	want := map[string]bool{
+		"cursor-party": true, "discord-obsidian-fusion": true, "telemetry-shield": true,
+		"time-sandbox": true, "obsidian-live-coop": true, "canvas-companion": true,
+		"cross-app-graft": true, "live-api-bridge": true, "multiverse-sandbox": true,
+	}
 	for _, ent := range entries {
 		if !ent.IsDir() {
 			continue
@@ -303,10 +307,19 @@ func TestShowcaseModsNoInnerHTML(t *testing.T) {
 		if err != nil {
 			t.Fatalf("showcase mod %s failed Load: %v", ent.Name(), err)
 		}
-		if loaded.Manifest.Mod.ID != ent.Name() || len(loaded.Manifest.Anchors.Selectors) == 0 {
-			t.Errorf("expected matching ID and selector anchors in %s", loaded.ManifestPath)
+		if err := loaded.Validate(false); err != nil {
+			t.Fatalf("validate %s: %v", ent.Name(), err)
+		}
+		if loaded.Manifest.Mod.ID != ent.Name() {
+			t.Errorf("expected matching ID in %s", loaded.ManifestPath)
 		}
 		delete(want, ent.Name())
+		if loaded.Manifest.Mod.Schema == 3 && loaded.EntryPath == "" && len(loaded.Manifest.Rules) > 0 {
+			continue
+		}
+		if len(loaded.Manifest.Anchors.Selectors) == 0 {
+			t.Errorf("expected selector anchors in %s", loaded.ManifestPath)
+		}
 		rawJS, err := os.ReadFile(loaded.EntryPath)
 		if err != nil {
 			t.Fatalf("read %s: %v", loaded.EntryPath, err)

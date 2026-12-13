@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "voodoo": {
+      "command": "C:\\dev\\voodoo\\voodoo.exe",
+      "args": ["mcp"]
+    }
+  }
+}

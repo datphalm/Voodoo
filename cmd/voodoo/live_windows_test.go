@@ -33,7 +33,7 @@ func TestLiveIsolated(t *testing.T) {
 	}
 	t.Setenv("LOCALAPPDATA", root)
 	t.Setenv("APPDATA", root)
-	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
 	defer cancel()
 	cli := func(args ...string) string {
 		t.Helper()
@@ -66,7 +66,7 @@ func TestLiveIsolated(t *testing.T) {
 		}
 		return got.Result.Content[0].Text
 	}
-	defer func() {
+	closeTargets := func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
 		for _, s := range target.LoadSessions() {
@@ -79,15 +79,28 @@ func TestLiveIsolated(t *testing.T) {
 				_ = c.Call(cleanup, "", "Browser.close", nil, nil)
 				c.Close()
 			}
-			for limit := time.Now().Add(8 * time.Second); cdp.ListenerPID(s.Port) == s.PID && time.Now().Before(limit); {
+			for limit := time.Now().Add(10 * time.Second); time.Now().Before(limit); {
+				if cdp.ListenerPID(s.Port) != s.PID && cdp.CommandLine(s.PID) == "" {
+					break
+				}
 				time.Sleep(50 * time.Millisecond)
 			}
-			if cdp.ListenerPID(s.Port) == s.PID {
+			if cdp.ListenerPID(s.Port) == s.PID || cdp.CommandLine(s.PID) != "" {
 				t.Errorf("isolated %s did not exit", s.AppID)
 			}
+			if s.AppID == "discord" {
+				out, err := exec.CommandContext(cleanup, "pwsh", "-NoProfile", "-NonInteractive", "-Command", closeDiscordHandoff).CombinedOutput()
+				if err != nil {
+					t.Errorf("Discord handoff cleanup: %v %s", err, out)
+				} else if len(out) != 0 {
+					t.Logf("%s", bytes.TrimSpace(out))
+				}
+			}
 		}
+	}
+	defer func() {
+		closeTargets()
 		_ = exec.Command(exe, "sidecar", "stop").Run()
-		time.Sleep(750 * time.Millisecond)
 	}()
 	freePort := func() string {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -230,6 +243,7 @@ body="mocked"
 		t.Fatalf("keeper %q disagrees with visible script %s", owner.ScriptPath, got)
 	}
 	cli("undo", "chrome", "--isolated")
+	closeTargets()
 	if os.Getenv("VOODOO_LIVE_ELECTRON") == "1" {
 		vault := filepath.Join(root, "vault")
 		write(filepath.Join(vault, "Shared.md"), "Seed")
@@ -315,6 +329,26 @@ body="mocked"
 				cli("undo", app, "--isolated")
 				check(`await wait(() => app.workspace.getLeavesOfType("markdown").every(l => !l.containerEl.ownerDocument.querySelector("[data-voodoo]")))`)
 			}
+			closeTargets()
 		}
 	}
 }
+
+// Discord can launch a non-CDP browser. Only its crash handler carries the temporary profile path.
+const closeDiscordHandoff = `
+$ErrorActionPreference = 'Stop'
+$profiles = 'Google\Chrome','Microsoft\Edge','BraveSoftware\Brave-Browser' | ForEach-Object {
+	'"--user-data-dir=' + (Join-Path $env:LOCALAPPDATA "$_\User Data") + '"'
+}
+$apps = Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe' OR Name='brave.exe'"
+foreach ($child in $apps) {
+	if ($child.CommandLine -notmatch ' --type=crashpad-handler ' -or
+	    !($profiles | Where-Object { $child.CommandLine.Contains($_) })) { continue }
+	$owner = $apps | Where-Object { $_.ProcessId -eq $child.ParentProcessId }
+	if ($owner.CommandLine -notmatch ' --single-argument https://discord\.com/handoff\?') { continue }
+	$p = Get-Process -Id $owner.ProcessId -ErrorAction SilentlyContinue
+	if (!$p -or $p.StartTime -gt $child.CreationDate) { continue }
+	if (!$p.CloseMainWindow() -or !$p.WaitForExit(10000)) { throw 'test handoff browser did not exit' }
+	'Closed the isolated Discord handoff browser'
+}
+`

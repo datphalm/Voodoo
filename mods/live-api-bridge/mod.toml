@@ -1,0 +1,28 @@
+[mod]
+id = "live-api-bridge"
+name = "Live API Bridge"
+version = "0.3.0"
+description = "Pair a tab's QA status with read-only native window details over an authenticated loopback API."
+schema = 3
+entry = "mod.js"
+targets = ["chrome", "edge", "brave"]
+capabilities = ["dom", "graph", "bus"]
+
+[anchors]
+selectors = ["#voodoo-bridge-status"]
+
+[expose]
+selectors = ["status#voodoo-bridge-status[kind=cdp], window[kind=uia][hwnd], pane[kind=uia][hwnd]"]
+actions = ["setText"]
+topics = ["workspace.status.changed"]
+
+[rules.desktop]
+trigger = "apply"
+action = "uia.attach"
+
+[rules.status]
+trigger = "graph.changed"
+predicate = 'data.attributes.id == "voodoo-bridge-status"'
+selector = "status#voodoo-bridge-status[kind=cdp]"
+action = "bus.publish"
+args = '{"topic":"workspace.status.changed","data":{"provider":"cdp","cell":"text"}}'

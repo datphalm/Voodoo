@@ -1,0 +1,34 @@
+[mod]
+id = "cross-app-graft"
+name = "Cross-app graft"
+version = "0.3.0"
+schema = 3
+description = "Mirror a window beside a live WASM and Protobuf probe, with a private loopback room for inspection counts."
+targets = ["chrome", "edge", "brave"]
+capabilities = ["layer", "room", "relay", "net:127.0.0.1"]
+
+[layer]
+target = "self"
+width = 320
+height = 216
+opacity = 246
+click_through = true
+
+[rules.preview]
+trigger = "apply"
+action = "graft.attach"
+args = '{"destination":{"left":0,"top":36,"right":320,"bottom":216},"clientOnly":true}'
+
+[rules.room]
+trigger = "apply"
+action = "relay.serve"
+
+[rules.scale]
+trigger = "fetch.response"
+action = "wasm.inspect"
+args = '{"url":"http://127.0.0.1:*/cross-app-graft/scale.wasm"}'
+
+[rules.sample]
+trigger = "fetch.response"
+action = "proto.inspect"
+args = '{"url":"http://127.0.0.1:*/cross-app-graft/sample.pb","format":"protobuf"}'

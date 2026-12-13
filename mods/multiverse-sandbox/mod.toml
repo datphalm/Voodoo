@@ -1,0 +1,22 @@
+[mod]
+id = "multiverse-sandbox"
+name = "Multiverse Sandbox"
+version = "0.3.0"
+schema = 3
+description = "Compare two delivery quotes on sibling branches of one isolated tab."
+entry = "mod.js"
+targets = ["chrome"]
+capabilities = ["dom", "graph", "state", "net:127.0.0.1"]
+
+[anchors]
+selectors = ["[data-voodoo-mod=multiverse-sandbox]"]
+
+[rules.history]
+trigger = "apply"
+action = "branch.start"
+args = '{"globals":["__voodooParcel"],"localStorage":["voodoo.multiverse.service"]}'
+
+[rules.quotes]
+trigger = "apply"
+action = "replay.serve"
+args = '{"tape":{"exchanges":[{"method":"GET","path":"/quotes/ground","contentType":"application/json","body":"eyJzZXJ2aWNlIjoiZ3JvdW5kIiwiY2VudHMiOjY1MCwiZGF5cyI6NX0="},{"method":"GET","path":"/quotes/express","contentType":"application/json","body":"eyJzZXJ2aWNlIjoiZXhwcmVzcyIsImNlbnRzIjoxNDUwLCJkYXlzIjoyfQ=="}]},"rules":[{"method":"GET","path":"/quotes/express","latencyMs":75}]}'
