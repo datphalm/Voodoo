@@ -7,12 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
+	"os/signal"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"voodoo/internal/electron"
+	"voodoo/internal/mcp"
 	"voodoo/internal/target"
 )
 
@@ -37,6 +39,10 @@ func main() {
 		err = runWatch(ctx, drv, os.Args[2:])
 	case "undo":
 		err = runUndo(ctx, drv, os.Args[2:])
+	case "inspect":
+		err = runInspect(ctx, drv, os.Args[2:])
+	case "mcp":
+		err = runMCP(ctx, drv)
 	case "_keep":
 		err = runKeep(os.Args[2:])
 	case "-h", "--help", "help":
@@ -61,7 +67,9 @@ Usage:
   voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json] [-- args...]
   voodoo inject <app-or-path> <script.js> [--watch] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
   voodoo watch <app-or-path> <script.js> [--port N] [--relaunch] [--isolated] [--timeout 20s]
-  voodoo undo <app-or-path> [--isolated] [--relaunch] [--json]`)
+  voodoo undo <app-or-path> [--isolated] [--relaunch] [--json]
+  voodoo inspect <app-or-path> [--dom] [--selector CSS] [--depth N] [--globals] [--modules] [--net] [--console] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
+  voodoo mcp`)
 }
 
 func runScan(ctx context.Context, drv target.Driver, args []string) error {
@@ -137,7 +145,7 @@ func runAttach(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated]")
 	}
 
-	app, err := resolveTargetApp(ctx, drv, fs.Arg(0))
+	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -203,7 +211,7 @@ func runInject(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo inject <app-or-path> <script.js> [--watch] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated]")
 	}
 
-	app, err := resolveTargetApp(ctx, drv, fs.Arg(0))
+	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -277,7 +285,7 @@ func runWatch(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo watch <app-or-path> <script.js> [--port N] [--relaunch] [--isolated]")
 	}
 
-	app, err := resolveTargetApp(ctx, drv, fs.Arg(0))
+	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -302,7 +310,7 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo undo <app-or-path> [--isolated] [--relaunch]")
 	}
 
-	app, err := resolveTargetApp(ctx, drv, fs.Arg(0))
+	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -330,6 +338,218 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 	return nil
 }
 
+func runInspect(ctx context.Context, drv target.Driver, args []string) error {
+	reordered, passthrough := splitPassthrough(args)
+	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
+	af := bindAttachFlags(fs, 15*time.Second)
+	dom := fs.Bool("dom", false, "inspect bounded semantic DOM tree")
+	selector := fs.String("selector", "", "CSS selector root for DOM inspection")
+	depth := fs.Int("depth", 4, "max DOM depth (1-10)")
+	globals := fs.Bool("globals", false, "inspect non-native window globals and preload bridges")
+	modules := fs.Bool("modules", false, "detect active bundler/framework/store internals")
+	netFlag := fs.Bool("net", false, "capture live HTTP requests and WebSocket frames")
+	conFlag := fs.Bool("console", false, "capture live console messages and exceptions")
+	duration := fs.Duration("duration", 0, "capture duration for --net / --console")
+	targetSub := fs.String("target", "", "substring filter matching target ID, title, or URL")
+	jsonOut := fs.Bool("json", false, "output JSON")
+
+	bools := map[string]bool{
+		"dom": true, "globals": true, "modules": true, "net": true, "console": true,
+		"relaunch": true, "isolated": true, "json": true,
+	}
+	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return errors.New("usage: voodoo inspect <app-or-path> [--dom] [--selector CSS] [--depth N] [--globals] [--modules] [--net] [--console] [--duration 5s] [--json]")
+	}
+
+	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	res, err := drv.Inspect(ctx, app, target.InspectOptions{
+		DOM:      *dom,
+		Globals:  *globals,
+		Modules:  *modules,
+		Net:      *netFlag,
+		Console:  *conFlag,
+		Selector: *selector,
+		Depth:    *depth,
+		Duration: *duration,
+		Target:   *targetSub,
+		Attach:   af.options(passthrough),
+	})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return writeJSON(res)
+	}
+	printInspectSummary(res)
+	return nil
+}
+
+func runMCP(ctx context.Context, drv target.Driver) error {
+	// Lock the real stdout pipe for JSON-RPC framing so stray prints go to stderr.
+	rpcOut := os.Stdout
+	os.Stdout = os.Stderr
+
+	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return mcp.Serve(sigCtx, os.Stdin, rpcOut, drv, func(c context.Context, q string) (target.App, error) {
+		return electron.ResolveApp(c, drv, q)
+	})
+}
+
+func printInspectSummary(res *target.InspectResult) {
+	mode := ""
+	if res.Isolated {
+		mode = " (isolated)"
+	}
+	fmt.Printf("target:   %s%s\n", res.AppID, mode)
+	fmt.Printf("endpoint: http://127.0.0.1:%d (pid %d)\n", res.Port, res.PID)
+	fmt.Printf("page:     %s (%s)\n", dashIfEmpty(res.Page.Title), res.Page.URL)
+	if len(res.OtherPages) > 0 {
+		fmt.Printf("other:    %d more eligible page target(s)\n", len(res.OtherPages))
+	}
+	fmt.Printf("elapsed:  %.1fms\n", res.ElapsedMs)
+
+	if rt := res.Runtime; rt != nil {
+		fmt.Printf("\n== Runtime ==\n")
+		fmt.Printf("nodeIntegration: %v", rt.NodeIntegration)
+		if rt.Voodoo != nil && rt.Voodoo.Active {
+			fmt.Printf(" | voodoo mod: %s (%s)", rt.Voodoo.Script, truncate(rt.Voodoo.Rev, 12))
+		}
+		fmt.Println()
+		for _, b := range rt.Bridges {
+			tag := ""
+			if b.Frozen {
+				tag = " [frozen]"
+			}
+			fmt.Printf("bridge:  %s%s -> %s\n", b.Name, tag, strings.Join(b.Keys, ", "))
+		}
+		for _, m := range rt.Bundlers {
+			fmt.Printf("module:  %s", m.Kind)
+			if m.Global != "" {
+				fmt.Printf(" (%s)", m.Global)
+			}
+			if m.Chunks > 0 || m.Modules > 0 {
+				fmt.Printf(" chunks=%d modules=%d", m.Chunks, m.Modules)
+			}
+			if m.Root != "" {
+				fmt.Printf(" root=%s", m.Root)
+			}
+			if len(m.Components) > 0 {
+				fmt.Printf(" [%s]", strings.Join(m.Components, ", "))
+			}
+			if m.Detail != "" {
+				fmt.Printf(" — %s", m.Detail)
+			}
+			fmt.Println()
+		}
+		if len(rt.Globals) > 0 {
+			fmt.Printf("globals: showing %d of %d custom window keys\n", len(rt.Globals), rt.TotalCustomGlobals)
+			w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			for _, g := range rt.Globals {
+				fmt.Fprintf(w, "  %s\t%s\t%s\n", g.Name, g.Type, truncate(g.Preview, 68))
+			}
+			_ = w.Flush()
+		}
+	}
+
+	if d := res.DOM; d != nil {
+		fmt.Printf("\n== DOM (%s) ==\n", d.Selector)
+		fmt.Printf("elements: %d | viewport: %s | ready: %s | emitted: %d", d.TotalElements, d.Viewport, d.ReadyState, d.EmittedNodes)
+		if d.TruncatedNodes > 0 {
+			fmt.Printf(" (+%d truncated)", d.TruncatedNodes)
+		}
+		fmt.Println()
+		if !d.Matched {
+			fmt.Printf("no element matched selector %q\n", d.Selector)
+		} else if d.Root != nil {
+			printDOMNode(d.Root, 0)
+		}
+	}
+
+	if n := res.Network; n != nil {
+		fmt.Printf("\n== Network (%dms) ==\n", n.DurationMs)
+		fmt.Printf("http: %d (%d static ignored) | ws frames: %d (%d socket(s))\n", n.TotalRequests, n.IgnoredStatic, n.TotalWSFrames, len(n.WebSockets))
+		if len(n.Requests) > 0 {
+			w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(w, "  METHOD\tSTATUS\tTYPE\tURL\tDETAIL")
+			for _, r := range n.Requests {
+				detail := r.Error
+				if detail == "" && r.BodyPreview != "" {
+					detail = truncate(r.BodyPreview, 56)
+				} else if detail == "" && r.PostDataPreview != "" {
+					detail = "req:" + truncate(r.PostDataPreview, 52)
+				}
+				fmt.Fprintf(w, "  %s\t%d\t%s\t%s\t%s\n", r.Method, r.Status, dashIfEmpty(r.Type), truncate(r.URL, 72), detail)
+			}
+			_ = w.Flush()
+		}
+		for _, u := range n.WebSockets {
+			fmt.Printf("  ws: %s\n", u)
+		}
+		for _, f := range n.WSFrames {
+			fmt.Printf("  ws[%s] %s %dB op=%d %s\n", f.Direction, truncate(f.URL, 40), f.PayloadBytes, f.Opcode, truncate(f.Preview, 80))
+		}
+	}
+
+	if c := res.Console; c != nil {
+		fmt.Printf("\n== Console (%dms, %d entries) ==\n", c.DurationMs, c.TotalEntries)
+		for _, e := range c.Entries {
+			src := ""
+			if e.Source != "" {
+				src = " (" + truncate(e.Source, 48) + ")"
+			}
+			fmt.Printf("  [%s] %s%s\n", e.Level, truncate(e.Text, 120), src)
+		}
+	}
+}
+
+func printDOMNode(n *target.DOMNode, indent int) {
+	if n == nil {
+		return
+	}
+	pad := strings.Repeat("  ", indent)
+	var head strings.Builder
+	head.WriteString("<")
+	head.WriteString(n.Tag)
+	if n.ID != "" {
+		head.WriteString("#")
+		head.WriteString(n.ID)
+	}
+	for _, cls := range n.Classes {
+		head.WriteString(".")
+		head.WriteString(cls)
+	}
+	for k, v := range n.Attrs {
+		head.WriteString(" ")
+		head.WriteString(k)
+		head.WriteString("=")
+		head.WriteString(fmt.Sprintf("%q", v))
+	}
+	head.WriteString(">")
+	if n.Rect != "" {
+		head.WriteString(" [")
+		head.WriteString(n.Rect)
+		head.WriteString("]")
+	}
+	if n.Text != "" {
+		head.WriteString(" ")
+		head.WriteString(fmt.Sprintf("%q", n.Text))
+	}
+	fmt.Println(pad + head.String())
+	for _, ch := range n.Children {
+		printDOMNode(ch, indent+1)
+	}
+	if n.MoreChildren > 0 {
+		fmt.Printf("%s  ... (+%d children)\n", pad, n.MoreChildren)
+	}
+}
+
 func runKeep(args []string) error {
 	fs := flag.NewFlagSet("_keep", flag.ContinueOnError)
 	appID := fs.String("app", "", "")
@@ -343,44 +563,6 @@ func runKeep(args []string) error {
 		return errors.New("_keep requires --app, --ws, and --script")
 	}
 	return electron.RunKeeper(*appID, *wsURL, *scriptPath, *isolated)
-}
-
-func resolveTargetApp(ctx context.Context, drv target.Driver, query string) (target.App, error) {
-	if st, err := os.Stat(query); err == nil && !st.IsDir() {
-		return electron.AppFromExe(query)
-	}
-	apps, err := drv.Scan(ctx)
-	if err != nil {
-		return target.App{}, err
-	}
-
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "vscode" || q == "vs-code" {
-		q = "code"
-	}
-
-	var partial []target.App
-	for _, a := range apps {
-		if strings.EqualFold(a.ID, q) || strings.EqualFold(a.Name, q) {
-			return a, nil
-		}
-		if strings.Contains(strings.ToLower(a.ID), q) ||
-			strings.Contains(strings.ToLower(a.Name), q) ||
-			strings.Contains(strings.ToLower(filepath.Base(a.ExePath)), q) {
-			partial = append(partial, a)
-		}
-	}
-	if len(partial) == 1 {
-		return partial[0], nil
-	}
-	if len(partial) > 1 {
-		ids := make([]string, len(partial))
-		for i, a := range partial {
-			ids[i] = a.ID
-		}
-		return target.App{}, fmt.Errorf("ambiguous target %q matched: %s", query, strings.Join(ids, ", "))
-	}
-	return target.App{}, fmt.Errorf("target %q not found; run `voodoo scan` to inspect installed apps", query)
 }
 
 func writeJSON(v any) error {
