@@ -25,6 +25,7 @@ const (
 	statusInfoLengthErr     = 0xC0000004
 	statusBufferTooSmall    = 0xC0000023
 	statusBufferOverflow    = 0x80000005
+	createNoWindow          = 0x08000000
 )
 
 var (
@@ -282,10 +283,10 @@ func isolatedEnv(appID, profileDir string) []string {
 
 func listeningPIDOnPort(port int) int {
 	const (
-		afInet                  = 2
-		tcpTableOwnerPIDListen  = 3
-		errInsufficientBuffer   = 122
-		rowSize                 = 24
+		afInet                 = 2
+		tcpTableOwnerPIDListen = 3
+		errInsufficientBuffer  = 122
+		rowSize                = 24
 	)
 	if port <= 0 || port > 65535 {
 		return 0
@@ -337,6 +338,21 @@ func spawnDetached(exe string, args, extraEnv []string) (int, <-chan error, erro
 	exitCh := make(chan error, 1)
 	go func() { exitCh <- cmd.Wait() }()
 	return cmd.Process.Pid, exitCh, nil
+}
+
+func spawnHiddenHelper(exe string, args []string) (int, error) {
+	cmd := exec.Command(exe, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow,
+		HideWindow:    true,
+	}
+	if err := cmd.Start(); err != nil {
+		return 0, err
+	}
+	pid := cmd.Process.Pid
+	_ = cmd.Process.Release()
+	return pid, nil
 }
 
 func terminateAppProcs(procs []target.ProcInfo, gracefulTimeout time.Duration) error {
