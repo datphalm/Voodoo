@@ -112,6 +112,65 @@ type AttachResult struct {
 	Targets         []CDPTarget `json:"targets"`
 }
 
+type InjectMode string
+
+const (
+	ModeCDP  InjectMode = "cdp"
+	ModeAsar InjectMode = "asar"
+)
+
+type InjectOptions struct {
+	ScriptPath string
+	Mode       InjectMode
+	Watch      bool
+	DryRun     bool
+	Attach     AttachOptions
+}
+
+type InjectedPage struct {
+	TargetID string `json:"targetId"`
+	Title    string `json:"title,omitempty"`
+	URL      string `json:"url"`
+	ScriptID string `json:"scriptId,omitempty"`
+}
+
+type PatchRecord struct {
+	AppID         string    `json:"appId"`
+	TargetPath    string    `json:"targetPath"`
+	BackupPath    string    `json:"backupPath"`
+	BootFilePath  string    `json:"bootFilePath,omitempty"`
+	OrigSHA256    string    `json:"origSha256"`
+	PatchedSHA256 string    `json:"patchedSha256"`
+	ScriptPath    string    `json:"scriptPath"`
+	PatchedAt     time.Time `json:"patchedAt"`
+}
+
+type InjectResult struct {
+	AppID      string         `json:"appId"`
+	Mode       InjectMode     `json:"mode"`
+	Isolated   bool           `json:"isolated,omitempty"`
+	PID        int            `json:"pid,omitempty"`
+	Port       int            `json:"port,omitempty"`
+	ScriptPath string         `json:"scriptPath"`
+	ElapsedMs  float64        `json:"elapsedMs"`
+	DryRun     bool           `json:"dryRun,omitempty"`
+	Pages      []InjectedPage `json:"pages,omitempty"`
+	Patch      *PatchRecord   `json:"patch,omitempty"`
+}
+
+type UndoOptions struct {
+	Isolated bool
+	Relaunch bool
+}
+
+type UndoResult struct {
+	AppID            string `json:"appId"`
+	Isolated         bool   `json:"isolated,omitempty"`
+	CDPRestoredPages int    `json:"cdpRestoredPages"`
+	PatchRestored    string `json:"patchRestored,omitempty"`
+	OrigSHA256       string `json:"origSha256,omitempty"`
+}
+
 type Session struct {
 	AppID        string    `json:"appId"`
 	PID          int       `json:"pid"`
@@ -120,6 +179,10 @@ type Session struct {
 	ExePath      string    `json:"exePath"`
 	UserDataDir  string    `json:"userDataDir,omitempty"`
 	Isolated     bool      `json:"isolated,omitempty"`
+	KeeperPID    int       `json:"keeperPid,omitempty"`
+	KeeperAddr   string    `json:"keeperAddr,omitempty"`
+	KeeperToken  string    `json:"keeperToken,omitempty"`
+	ScriptPath   string    `json:"scriptPath,omitempty"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
@@ -127,6 +190,9 @@ type Driver interface {
 	Name() string
 	Scan(ctx context.Context) ([]App, error)
 	Attach(ctx context.Context, app App, opts AttachOptions) (*AttachResult, error)
+	Inject(ctx context.Context, app App, opts InjectOptions) (*InjectResult, error)
+	Watch(ctx context.Context, app App, opts InjectOptions) error
+	Undo(ctx context.Context, app App, opts UndoOptions) (*UndoResult, error)
 }
 
 func DataDir() string {
@@ -149,26 +215,81 @@ func SessionKey(appID string, isolated bool) string {
 }
 
 func LoadSessions() map[string]Session {
-	sessions := map[string]Session{}
-	data, err := os.ReadFile(filepath.Join(DataDir(), "sessions.json"))
-	if err != nil || len(data) == 0 {
-		return sessions
-	}
-	if json.Unmarshal(data, &sessions) != nil {
-		return map[string]Session{}
-	}
-	return sessions
+	return loadJSONMap[Session](filepath.Join(DataDir(), "sessions.json"))
 }
 
 func SaveSession(s Session) error {
-	path := filepath.Join(DataDir(), "sessions.json")
+	sessions := LoadSessions()
+	key := SessionKey(s.AppID, s.Isolated)
+	if s.KeeperAddr == "" {
+		if prev, ok := sessions[key]; ok && prev.PID == s.PID && prev.Port == s.Port && prev.KeeperAddr != "" {
+			s.KeeperPID = prev.KeeperPID
+			s.KeeperAddr = prev.KeeperAddr
+			s.KeeperToken = prev.KeeperToken
+			if s.ScriptPath == "" {
+				s.ScriptPath = prev.ScriptPath
+			}
+		}
+	}
+	s.UpdatedAt = time.Now().UTC()
+	sessions[key] = s
+	return saveJSONMap(filepath.Join(DataDir(), "sessions.json"), sessions)
+}
+
+func UpdateSessionKeeper(appID string, isolated bool, pid int, addr, token, script string) error {
+	sessions := LoadSessions()
+	key := SessionKey(appID, isolated)
+	s, ok := sessions[key]
+	if !ok {
+		return os.ErrNotExist
+	}
+	s.KeeperPID = pid
+	s.KeeperAddr = addr
+	s.KeeperToken = token
+	s.ScriptPath = script
+	s.UpdatedAt = time.Now().UTC()
+	sessions[key] = s
+	return saveJSONMap(filepath.Join(DataDir(), "sessions.json"), sessions)
+}
+
+func LoadPatches() map[string]PatchRecord {
+	return loadJSONMap[PatchRecord](filepath.Join(DataDir(), "patches.json"))
+}
+
+func SavePatch(p PatchRecord) error {
+	patches := LoadPatches()
+	p.PatchedAt = time.Now().UTC()
+	patches[p.AppID] = p
+	return saveJSONMap(filepath.Join(DataDir(), "patches.json"), patches)
+}
+
+func DeletePatch(appID string) error {
+	path := filepath.Join(DataDir(), "patches.json")
+	patches := LoadPatches()
+	if _, ok := patches[appID]; !ok {
+		return nil
+	}
+	delete(patches, appID)
+	return saveJSONMap(path, patches)
+}
+
+func loadJSONMap[T any](path string) map[string]T {
+	out := map[string]T{}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return out
+	}
+	if json.Unmarshal(data, &out) != nil {
+		return map[string]T{}
+	}
+	return out
+}
+
+func saveJSONMap[T any](path string, m map[string]T) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	sessions := LoadSessions()
-	s.UpdatedAt = time.Now().UTC()
-	sessions[SessionKey(s.AppID, s.Isolated)] = s
-	data, err := json.MarshalIndent(sessions, "", "  ")
+	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
