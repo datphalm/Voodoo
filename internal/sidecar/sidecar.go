@@ -33,7 +33,7 @@ const (
 	wsWritePeriod = 2 * time.Second
 )
 
-var probeHTTP = &http.Client{Timeout: 250 * time.Millisecond}
+var probeHTTP = &http.Client{Timeout: 250 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type Info struct {
 	PID       int       `json:"pid"`
@@ -133,6 +133,7 @@ func StartServer(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/state/{app}/{slot}/branch", s.states.handleBranch)
 	mux.HandleFunc("DELETE /api/state/{app}/{slot}", s.states.handleDelete)
 	mux.HandleFunc("POST /api/relay", s.handleRelay)
+	mux.HandleFunc("GET /api/sandbox/time", sandboxTime)
 
 	s.httpSrv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: s.withAuthAndCORS(mux)}
 	go func() { _ = s.httpSrv.Serve(s.ln) }()
@@ -292,7 +293,7 @@ func ServeForeground(ctx context.Context, port int) error {
 	info := srv.Info()
 	raw, err := json.MarshalIndent(info, "", "  ")
 	if err == nil {
-		err = atomicWriteFile(filepath.Join(dataDir, infoFile), raw, 0o600)
+		err = target.AtomicWriteFile(filepath.Join(dataDir, infoFile), raw, 0o600)
 	}
 	if err != nil {
 		_ = srv.Close()
@@ -365,7 +366,7 @@ func loadInfo(dataDir string) (Info, bool) {
 		return Info{}, false
 	}
 	var info Info
-	if json.Unmarshal(raw, &info) != nil || info.Addr == "" || info.Token == "" {
+	if json.Unmarshal(raw, &info) != nil || info.Token == "" || info.Port <= 0 || info.Port > 65535 || info.Addr != "127.0.0.1:"+strconv.Itoa(info.Port) || info.URL != "http://"+info.Addr || info.WSURL != "ws://"+info.Addr {
 		return Info{}, false
 	}
 	return info, true
@@ -476,29 +477,6 @@ func (c *wsClient) closeConn(conn *websocket.Conn, reason string) {
 		reason = ""
 	}
 	_ = conn.Close(code, reason)
-}
-
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + "." + randHex(6) + ".tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
-		return err
-	}
-	for i := 0; i < 4; i++ {
-		err := os.Rename(tmp, path)
-		if err == nil {
-			return nil
-		}
-		if i < 3 {
-			time.Sleep(15 * time.Millisecond)
-			continue
-		}
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
 
 func isValidIdent(s string) bool {

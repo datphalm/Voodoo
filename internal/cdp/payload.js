@@ -525,6 +525,94 @@
     }
   };
 
+  // Web tabs never receive a Sidecar capability. Storage follows the document
+  // origin and tab, while BroadcastChannel only reaches same-origin peers.
+  if (cfg.browser) {
+    const prefix = "voodoo." + appId + "." + cfg.tab + ".";
+    const history = slot => JSON.parse(sessionStorage.getItem(prefix + slot) || "[]");
+    api.state = {
+      async save(slot, data, meta) {
+        const rows = history(slot).slice(-31);
+        const seq = (rows.at(-1)?.seq || 0) + 1;
+        const rec = { app: appId, slot, seq, rev: String(seq), createdAt: new Date().toISOString(), data, meta };
+        sessionStorage.setItem(prefix + slot, JSON.stringify([...rows, rec]));
+        return rec;
+      },
+      async load(slot, options) {
+        const rev = typeof options === "string" ? options : options?.rev;
+        const rows = history(slot);
+        const rec = rev ? rows.find(x => x.rev === rev) : rows.at(-1);
+        return (options?.full ? rec : rec?.data) ?? null;
+      },
+      async list(slot) {
+        if (slot) return history(slot).map(({ data, ...meta }) => meta);
+        return Object.keys(sessionStorage).filter(k => k.startsWith(prefix)).map(k => ({ app: appId, slot: k.slice(prefix.length) }));
+      },
+      async branch(slot, name, rev) {
+        const rec = await this.load(slot, { full: true, rev });
+        if (!rec) throw new Error("Missing revision");
+        return this.save(name, rec.data, rec.meta);
+      },
+      async delete(slot) { sessionStorage.removeItem(prefix + slot); }
+    };
+    function channel(name) {
+      const ch = new BroadcastChannel("voodoo." + appId + "." + name);
+      cleanups.push(() => ch.close());
+      return ch;
+    }
+    let bus;
+    function tabBus() {
+      if (!bus) {
+        bus = channel("bus");
+        bus.onmessage = ({ data: msg }) => {
+          for (const [pattern, fns] of busHandlers) {
+            if (matchGlob(pattern, String(msg?.topic))) for (const fn of fns) fn(msg.data, msg);
+          }
+        };
+      }
+      return bus;
+    }
+    api.bus = {
+      emit(topic, data) { tabBus().postMessage({ topic, data }); return true; },
+      on(topic, fn) { tabBus(); const set = addToSetMap(busHandlers, topic, fn); return () => set.delete(fn); },
+      close() { bus?.close(); bus = null; busHandlers.clear(); }
+    };
+    api.room = (id, opts = {}) => {
+      const ch = channel("room." + id);
+      const self = { id: cfg.tab, app: appId, name: opts.name, meta: opts.meta };
+      const peers = new Map([[self.id, self]]), handlers = new Map();
+      function emit(event, data, msg) { for (const fn of handlers.get(event) || []) fn(data, msg); }
+      function send(type, extra) { ch.postMessage({ type, from: self.id, peer: self, ...extra }); return true; }
+      ch.onmessage = ({ data: msg }) => {
+        if (!msg?.peer?.id || (msg.to && msg.to !== self.id)) return;
+        if (msg.type === "msg") {
+          emit("message", msg.data, msg);
+          if (msg.event) emit(msg.event, msg.data, msg);
+          return;
+        }
+        if (msg.type === "leave") peers.delete(msg.from);
+        else if (peers.size < 128) peers.set(msg.from, msg.peer);
+        if (msg.type === "join") send("peer_meta", { to: msg.from });
+        emit(msg.type, msg.type === "leave" ? msg.from : msg.peer, msg);
+        emit("peers", Array.from(peers.values()), msg);
+      };
+      send("join");
+      let closed = false;
+      function close() { if (!closed) { closed = true; send("leave"); ch.close(); } }
+      cleanups.push(close);
+      return {
+        self, ready: Promise.resolve(self), peers: () => Array.from(peers.values()), close,
+        send(data, options = {}) { return !closed && send("msg", { data, event: options.event, to: options.to }); },
+        setMeta(meta) { self.meta = meta; return send("peer_meta"); },
+        on(event, fn) {
+          if (typeof event === "function") { fn = event; event = "message"; }
+          const set = addToSetMap(handlers, event, fn);
+          return () => set.delete(fn);
+        }
+      };
+    };
+  }
+
   if (document.readyState === "loading" && !document.body) {
     await new Promise(function (resolve) {
       const done = function () {

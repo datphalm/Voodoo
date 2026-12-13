@@ -6,12 +6,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
 type Kind string
 
-const KindElectron Kind = "electron"
+const (
+	KindElectron Kind = "electron"
+	KindChromium Kind = "chromium"
+)
 
 type FuseState uint8
 
@@ -81,7 +85,20 @@ type App struct {
 	ActivePort             int         `json:"activePort,omitempty"`
 }
 
+func (a App) RequiresIsolation() bool {
+	switch a.Kind {
+	case KindChromium:
+		return a.ActivePort == 0
+	case KindElectron:
+		exe := filepath.Base(a.ExePath)
+		return a.ID == "discord" || a.ID == "obsidian" || strings.EqualFold(exe, "Discord.exe") || strings.EqualFold(exe, "Obsidian.exe")
+	}
+	return false
+}
+
 type AttachOptions struct {
+	Tab       string
+	URL       string
 	Port      int
 	Relaunch  bool
 	Isolated  bool
@@ -90,6 +107,8 @@ type AttachOptions struct {
 }
 
 type CDPTarget struct {
+	OpenerID             string `json:"openerId,omitempty"`
+	CanAccessOpener      bool   `json:"canAccessOpener,omitempty"`
 	ID                   string `json:"id"`
 	Type                 string `json:"type"`
 	Title                string `json:"title"`
@@ -120,6 +139,7 @@ const (
 )
 
 type InjectOptions struct {
+	Intercepts []Intercept
 	ScriptPath string
 	Mode       InjectMode
 	Watch      bool
@@ -348,6 +368,7 @@ type Session struct {
 	ExePath      string    `json:"exePath"`
 	UserDataDir  string    `json:"userDataDir,omitempty"`
 	Isolated     bool      `json:"isolated,omitempty"`
+	TabID        string    `json:"tabId,omitempty"`
 	KeeperPID    int       `json:"keeperPid,omitempty"`
 	KeeperAddr   string    `json:"keeperAddr,omitempty"`
 	KeeperToken  string    `json:"keeperToken,omitempty"`
@@ -385,121 +406,165 @@ func SessionKey(appID string, isolated bool) string {
 	return appID
 }
 
-func LoadSessions() map[string]Session {
-	return loadJSONMap[Session](filepath.Join(DataDir(), "sessions.json"))
-}
+func LoadSessions() map[string]Session { return loadRecords[Session]("sessions.json") }
 
 func SaveSession(s Session) error {
-	sessions := LoadSessions()
-	key := SessionKey(s.AppID, s.Isolated)
-	if s.KeeperAddr == "" {
-		if prev, ok := sessions[key]; ok && prev.PID == s.PID && prev.Port == s.Port && prev.KeeperAddr != "" {
-			s.KeeperPID = prev.KeeperPID
-			s.KeeperAddr = prev.KeeperAddr
-			s.KeeperToken = prev.KeeperToken
-			if s.ScriptPath == "" {
-				s.ScriptPath = prev.ScriptPath
-			}
+	return editRecords("sessions.json", func(sessions map[string]Session) (bool, error) {
+		key := SessionKey(s.AppID, s.Isolated)
+		prev, ok := sessions[key]
+		if ok && s.KeeperAddr == "" && prev.PID == s.PID && prev.Port == s.Port && prev.BrowserWSURL == s.BrowserWSURL && prev.ExePath == s.ExePath && prev.UserDataDir == s.UserDataDir {
+			return false, nil
 		}
-	}
-	s.UpdatedAt = time.Now().UTC()
-	sessions[key] = s
-	return saveJSONMap(filepath.Join(DataDir(), "sessions.json"), sessions)
+		s.UpdatedAt = time.Now().UTC()
+		sessions[key] = s
+		return true, nil
+	})
 }
 
-func UpdateSessionKeeper(appID string, isolated bool, pid int, addr, token, script string) error {
-	sessions := LoadSessions()
-	key := SessionKey(appID, isolated)
-	s, ok := sessions[key]
-	if !ok {
-		return os.ErrNotExist
-	}
-	s.KeeperPID = pid
-	s.KeeperAddr = addr
-	s.KeeperToken = token
-	s.ScriptPath = script
-	s.UpdatedAt = time.Now().UTC()
-	sessions[key] = s
-	return saveJSONMap(filepath.Join(DataDir(), "sessions.json"), sessions)
+func (k Session) RegisterKeeper() error {
+	return editRecords("sessions.json", func(sessions map[string]Session) (bool, error) {
+		key := SessionKey(k.AppID, k.Isolated)
+		s, ok := sessions[key]
+		if !ok || s.BrowserWSURL != k.BrowserWSURL {
+			return false, os.ErrNotExist
+		}
+		if s.KeeperToken != "" && s.KeeperToken != k.KeeperToken {
+			return false, os.ErrExist
+		}
+		s.KeeperPID, s.KeeperAddr, s.KeeperToken = k.KeeperPID, k.KeeperAddr, k.KeeperToken
+		s.ScriptPath, s.TabID = k.ScriptPath, k.TabID
+		s.UpdatedAt = time.Now().UTC()
+		sessions[key] = s
+		return true, nil
+	})
 }
 
-func LoadPatches() map[string]PatchRecord {
-	return loadJSONMap[PatchRecord](filepath.Join(DataDir(), "patches.json"))
+func (k Session) ClearKeeper() {
+	_ = editRecords("sessions.json", func(sessions map[string]Session) (bool, error) {
+		key := SessionKey(k.AppID, k.Isolated)
+		s := sessions[key]
+		if k.KeeperToken == "" || s.KeeperToken != k.KeeperToken {
+			return false, nil
+		}
+		s.KeeperPID, s.KeeperAddr, s.KeeperToken, s.ScriptPath, s.TabID = 0, "", "", "", ""
+		s.UpdatedAt = time.Now().UTC()
+		sessions[key] = s
+		return true, nil
+	})
 }
+
+func LoadPatches() map[string]PatchRecord { return loadRecords[PatchRecord]("patches.json") }
 
 func SavePatch(p PatchRecord) error {
-	patches := LoadPatches()
 	p.PatchedAt = time.Now().UTC()
-	patches[p.AppID] = p
-	return saveJSONMap(filepath.Join(DataDir(), "patches.json"), patches)
+	return setRecord("patches.json", p.AppID, &p)
 }
 
 func DeletePatch(appID string) error {
-	path := filepath.Join(DataDir(), "patches.json")
-	patches := LoadPatches()
-	if _, ok := patches[appID]; !ok {
-		return nil
-	}
-	delete(patches, appID)
-	return saveJSONMap(path, patches)
+	return setRecord[PatchRecord]("patches.json", appID, nil)
 }
 
-func LoadAppliedMods() map[string]AppliedMod {
-	return loadJSONMap[AppliedMod](filepath.Join(DataDir(), "applied.json"))
-}
+func LoadAppliedMods() map[string]AppliedMod { return loadRecords[AppliedMod]("applied.json") }
 
 func SaveAppliedMod(m AppliedMod) error {
-	applied := LoadAppliedMods()
 	if m.Mode == ModeAsar {
 		m.Isolated = false
 	}
 	m.AppliedAt = time.Now().UTC()
-	applied[SessionKey(m.AppID, m.Isolated)] = m
-	return saveJSONMap(filepath.Join(DataDir(), "applied.json"), applied)
+	return setRecord("applied.json", SessionKey(m.AppID, m.Isolated), &m)
 }
 
 func DeleteAppliedMod(appID string, isolated bool) error {
-	path := filepath.Join(DataDir(), "applied.json")
-	applied := LoadAppliedMods()
-	key := SessionKey(appID, isolated)
-	if _, ok := applied[key]; !ok {
-		return nil
-	}
-	delete(applied, key)
-	return saveJSONMap(path, applied)
+	return setRecord[AppliedMod]("applied.json", SessionKey(appID, isolated), nil)
 }
 
-func loadJSONMap[T any](path string) map[string]T {
-	out := map[string]T{}
+func setRecord[T any](name, key string, value *T) error {
+	return editRecords(name, func(m map[string]T) (bool, error) {
+		if value == nil {
+			_, ok := m[key]
+			delete(m, key)
+			return ok, nil
+		}
+		m[key] = *value
+		return true, nil
+	})
+}
+
+func loadRecords[T any](name string) map[string]T {
+	m, _ := records[T](name, nil)
+	return m
+}
+
+func editRecords[T any](name string, edit func(map[string]T) (bool, error)) error {
+	_, err := records(name, edit)
+	return err
+}
+
+// Lock a stable file across read-modify-rename. On Windows an open reader can also block rename.
+func records[T any](name string, edit func(map[string]T) (bool, error)) (map[string]T, error) {
+	dir := DataDir()
+	flags := os.O_RDONLY
+	if edit != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
+		flags = os.O_CREATE | os.O_RDWR
+	}
+	f, err := os.OpenFile(filepath.Join(dir, ".records.lock"), flags, 0600)
+	if err == nil {
+		defer f.Close()
+		if err := lockRecords(f, edit != nil); err != nil {
+			return nil, err
+		}
+	} else if edit != nil || !os.IsNotExist(err) {
+		return nil, err
+	}
+	path := filepath.Join(dir, name)
+	m := map[string]T{}
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		return out
+	if err == nil {
+		if err := json.Unmarshal(data, &m); err != nil || m == nil {
+			return nil, &os.PathError{Op: "decode", Path: path, Err: os.ErrInvalid}
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
-	if json.Unmarshal(data, &out) != nil {
-		return map[string]T{}
+	if edit == nil {
+		return m, nil
 	}
-	return out
-}
-
-func saveJSONMap[T any](path string, m map[string]T) error {
-	data, err := json.MarshalIndent(m, "", "  ")
+	if changed, err := edit(m); err != nil || !changed {
+		return nil, err
+	}
+	data, err = json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return AtomicWriteFile(path, data, 0o600)
+	return nil, AtomicWriteFile(path, data, 0600)
 }
 
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".voodoo.tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), ".voodoo-*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
+	defer os.Remove(f.Name())
+	if err = f.Chmod(perm); err == nil {
+		_, err = f.Write(data)
 	}
-	return nil
+	if closeErr := f.Close(); err != nil {
+		return err
+	} else if closeErr != nil {
+		return closeErr
+	}
+	for attempt := 0; ; attempt++ {
+		err = os.Rename(f.Name(), path)
+		if err == nil || runtime.GOOS != "windows" || attempt == 3 {
+			return err
+		}
+		// A reader without FILE_SHARE_DELETE can briefly prevent replacement.
+		time.Sleep(15 * time.Millisecond)
+	}
 }

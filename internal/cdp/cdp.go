@@ -1,10 +1,13 @@
-package electron
+package cdp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -17,15 +20,17 @@ import (
 )
 
 type cdpTargetInfo struct {
-	TargetID string `json:"targetId"`
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	URL      string `json:"url"`
+	OpenerID        string `json:"openerId,omitempty"`
+	CanAccessOpener bool   `json:"canAccessOpener,omitempty"`
+	TargetID        string `json:"targetId"`
+	Type            string `json:"type"`
+	Title           string `json:"title"`
+	URL             string `json:"url"`
 }
 
 func (ti cdpTargetInfo) asTarget() target.CDPTarget {
 	return target.CDPTarget{
-		ID:    ti.TargetID,
+		ID: ti.TargetID, OpenerID: ti.OpenerID, CanAccessOpener: ti.CanAccessOpener,
 		Type:  ti.Type,
 		Title: ti.Title,
 		URL:   ti.URL,
@@ -76,12 +81,14 @@ type CDPClient struct {
 	conn   *websocket.Conn
 	cancel context.CancelFunc
 	nextID atomic.Int64
+	live   atomic.Pointer[liveSession]
 
 	mu       sync.Mutex
 	pending  map[int64]chan cdpReply
 	closed   bool
 	closeErr error
 
+	paused    chan *paused
 	events    chan CDPEvent
 	done      chan struct{}
 	closeOnce sync.Once
@@ -89,11 +96,15 @@ type CDPClient struct {
 
 // DialCDP connects to a Chrome DevTools WebSocket without sending an Origin header.
 func DialCDP(ctx context.Context, wsURL string) (*CDPClient, error) {
-	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	u, err := url.Parse(wsURL)
+	if err != nil || u.Scheme != "ws" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil {
+		return nil, errors.New("CDP requires a ws://127.0.0.1:<port> endpoint")
+	}
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: noRedirect}})
 	if err != nil {
 		return nil, err
 	}
-	conn.SetReadLimit(32 << 20)
+	conn.SetReadLimit(256 << 20)
 
 	connCtx, cancel := context.WithCancel(context.Background())
 	c := &CDPClient{
@@ -101,6 +112,7 @@ func DialCDP(ctx context.Context, wsURL string) (*CDPClient, error) {
 		cancel:  cancel,
 		pending: make(map[int64]chan cdpReply),
 		events:  make(chan CDPEvent, 256),
+		paused:  make(chan *paused, 128),
 		done:    make(chan struct{}),
 	}
 	go c.readLoop(connCtx)
@@ -113,6 +125,22 @@ func (c *CDPClient) Events() <-chan CDPEvent {
 
 func (c *CDPClient) Done() <-chan struct{} {
 	return c.done
+}
+
+func (c *CDPClient) targets(ctx context.Context) ([]cdpTargetInfo, error) {
+	var resp struct{ TargetInfos []cdpTargetInfo }
+	err := c.Call(ctx, "", "Target.getTargets", nil, &resp)
+	return resp.TargetInfos, err
+}
+
+func (c *CDPClient) attach(ctx context.Context, id string) (string, error) {
+	var resp struct{ SessionID string }
+	err := c.Call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true}, &resp)
+	return resp.SessionID, err
+}
+
+func (c *CDPClient) detach(ctx context.Context, sid string) {
+	_ = c.Call(ctx, "", "Target.detachFromTarget", map[string]string{"sessionId": sid}, nil)
 }
 
 func (c *CDPClient) Close() error {
@@ -153,7 +181,15 @@ func (c *CDPClient) Call(ctx context.Context, sessionID, method string, params, 
 		c.mu.Unlock()
 	}()
 
-	if err := c.conn.Write(ctx, websocket.MessageText, payload); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// coder/websocket closes the connection if a frame write is cancelled.
+	// A request deadline must not prevent other sessions from resuming.
+	writeCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	err = c.conn.Write(writeCtx, websocket.MessageText, payload)
+	cancel()
+	if err != nil {
 		return err
 	}
 
@@ -184,15 +220,48 @@ func (c *CDPClient) closedErrLocked() error {
 }
 
 func (c *CDPClient) readLoop(ctx context.Context) {
-	defer close(c.done)
+	defer func() {
+		if ls := c.live.Load(); ls != nil {
+			ls.cancel()
+		}
+		for {
+			select {
+			case p := <-c.paused:
+				p.timer.Stop()
+			default:
+				close(c.done)
+				return
+			}
+		}
+	}()
+	const maxFrame = 32 << 20
 	for {
-		_, data, err := c.conn.Read(ctx)
+		_, reader, err := c.conn.Reader(ctx)
+		if err != nil {
+			c.failPending(err)
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(reader, maxFrame+1))
 		if err != nil {
 			c.failPending(err)
 			return
 		}
 		var msg cdpEnvelope
-		if json.Unmarshal(data, &msg) != nil {
+		if len(data) > maxFrame {
+			// CDP replies start with the call ID. Drain an oversized body so
+			// the next request and Fetch.disable can use the same connection.
+			if _, err := io.Copy(io.Discard, reader); err != nil {
+				c.failPending(err)
+				return
+			}
+			first, _, _ := bytes.Cut(data, []byte(","))
+			if len(first) > 64 || json.Unmarshal(append(first, '}'), &msg) != nil || msg.ID == 0 {
+				c.failPending(errors.New("oversized CDP event"))
+				_ = c.conn.CloseNow()
+				return
+			}
+			msg.Error = &cdpError{Code: -1, Message: "response exceeded 32 MiB"}
+		} else if json.Unmarshal(data, &msg) != nil {
 			continue
 		}
 		if msg.ID != 0 {
@@ -207,6 +276,14 @@ func (c *CDPClient) readLoop(ctx context.Context) {
 				}
 				ch <- cdpReply{result: msg.Result, err: repErr}
 			}
+			continue
+		}
+		if msg.Method == "Fetch.requestPaused" {
+			c.enqueuePaused(msg.SessionID, msg.Params)
+			continue
+		}
+		if ls := c.live.Load(); ls != nil {
+			ls.targetEvent(msg.Method, msg.Params)
 			continue
 		}
 		if msg.Method != "" {
@@ -298,7 +375,7 @@ func evalScriptWithRetry(ctx context.Context, c *CDPClient, sessionID, expr stri
 }
 
 func isEligiblePageTarget(t target.CDPTarget) bool {
-	if t.Type != "page" {
+	if t.Type != "page" && t.Type != "webview" {
 		return false
 	}
 	raw := strings.TrimSpace(t.URL)

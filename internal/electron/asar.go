@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"voodoo/internal/cdp"
 	"voodoo/internal/target"
 )
 
@@ -68,7 +69,25 @@ func ValidatePatchTarget(app target.App) error {
 	return nil
 }
 
-func (d *Driver) injectAsar(_ context.Context, app target.App, absScript string, scriptBytes []byte, opts target.InjectOptions) (*target.InjectResult, error) {
+func (d *Driver) Inject(ctx context.Context, app target.App, opts target.InjectOptions) (*target.InjectResult, error) {
+	if opts.Mode != target.ModeAsar {
+		return d.Runtime.Inject(ctx, app, opts)
+	}
+	if opts.Attach.Isolated && !opts.DryRun {
+		return nil, errors.New("--asar modifies the installation and cannot be used with --isolated")
+	}
+	if opts.Watch || len(opts.Intercepts) > 0 {
+		return nil, errors.New("--watch and intercept rules require live CDP")
+	}
+	absScript, err := filepath.Abs(opts.ScriptPath)
+	if err != nil {
+		return nil, err
+	}
+	scriptBytes, err := os.ReadFile(absScript)
+	if err != nil {
+		return nil, err
+	}
+
 	start := time.Now()
 	if err := ValidatePatchTarget(app); err != nil {
 		return nil, err
@@ -116,11 +135,10 @@ func (d *Driver) injectAsar(_ context.Context, app target.App, absScript string,
 		return nil, err
 	}
 
-	scInfo, _ := resolveSidecar(context.Background(), opts.Sidecar)
-	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), sha256Hex(scriptBytes), bundleConfig{
-		App:     app.ID,
-		Sidecar: bundleSidecarFromInfo(scInfo),
-	})
+	bundle, err := cdp.Bundle(ctx, app, absScript, scriptBytes, opts.Sidecar)
+	if err != nil {
+		return nil, err
+	}
 	var rec target.PatchRecord
 	if isAsar {
 		rec, err = patchAsarFile(app.ID, targetPath, absScript, bundle)
@@ -133,11 +151,11 @@ func (d *Driver) injectAsar(_ context.Context, app target.App, absScript string,
 	if err := target.SavePatch(rec); err != nil {
 		return nil, err
 	}
-	clearStaleAppliedMod(app.ID, false, absScript)
+	cdp.ClearStaleAppliedMod(app.ID, false, absScript)
 
 	pid := 0
 	if relaunched {
-		pid, _, err = spawnDetached(app.ExePath, opts.Attach.ExtraArgs, nil)
+		pid, _, err = cdp.Spawn(app.ExePath, opts.Attach.ExtraArgs, nil)
 		if err != nil {
 			return nil, fmt.Errorf("patched %s, but relaunch failed: %w", targetPath, err)
 		}
@@ -154,31 +172,18 @@ func (d *Driver) injectAsar(_ context.Context, app target.App, absScript string,
 }
 
 func (d *Driver) Undo(ctx context.Context, app target.App, opts target.UndoOptions) (*target.UndoResult, error) {
-	isolated := opts.Isolated
-	sessions := target.LoadSessions()
-	if !isolated {
-		_, mainHasSess := sessions[target.SessionKey(app.ID, false)]
-		_, isoHasSess := sessions[target.SessionKey(app.ID, true)]
-		if app.ActivePort == 0 && !mainHasSess && isoHasSess {
-			isolated = true
-		}
+	out, keeperStopped, err := cdp.UndoLive(ctx, app, opts)
+	if err != nil {
+		return nil, err
 	}
-
-	out := &target.UndoResult{
-		AppID:    app.ID,
-		Isolated: isolated,
+	if out.Isolated && (keeperStopped || out.CDPRestoredPages > 0) {
+		return out, nil
 	}
-
-	keeperStopped := false
-	if pages, ok := notifyKeeper(app.ID, isolated, "undo"); ok {
-		keeperStopped = true
-		out.CDPRestoredPages = pages
-	} else if res, ok := tryReuseSession(ctx, app, target.AttachOptions{Isolated: isolated}); ok && res.BrowserWSURL != "" {
-		if pages, err := directCDPTeardown(ctx, res.BrowserWSURL); err == nil {
-			out.CDPRestoredPages = pages
-		}
+	if opts.Isolated {
+		return nil, fmt.Errorf("no isolated injection for %s", app.ID)
 	}
-
+	// A stale isolated session must not hide an offline installation backup.
+	out.Isolated = false
 	patchRec, hasPatchRec, targetPath, backupPath, bootFilePath := resolveUndoPatchPaths(app)
 	if backupPath != "" {
 		if _, err := os.Stat(backupPath); err == nil {
@@ -219,7 +224,7 @@ func (d *Driver) Undo(ctx context.Context, app target.App, opts target.UndoOptio
 			out.OrigSHA256 = bakSHA
 
 			if relaunched {
-				_, _, _ = spawnDetached(app.ExePath, nil, nil)
+				_, _, _ = cdp.Spawn(app.ExePath, nil, nil)
 			}
 		}
 	}
@@ -227,7 +232,6 @@ func (d *Driver) Undo(ctx context.Context, app target.App, opts target.UndoOptio
 	if out.CDPRestoredPages == 0 && !keeperStopped && out.PatchRestored == "" {
 		return nil, fmt.Errorf("no active live injection or .orig.bak patch found for %s", app.ID)
 	}
-	_ = target.DeleteAppliedMod(app.ID, isolated)
 	if out.PatchRestored != "" {
 		_ = target.DeleteAppliedMod(app.ID, false)
 	}
@@ -237,6 +241,9 @@ func (d *Driver) Undo(ctx context.Context, app target.App, opts target.UndoOptio
 func stopRunningForPatch(app target.App, relaunch bool, desc string) (bool, error) {
 	if len(app.Running) == 0 {
 		return false, nil
+	}
+	if app.RequiresIsolation() {
+		return false, fmt.Errorf("close %s before modifying %s; automatic shutdown is disabled", app.ID, desc)
 	}
 	if !relaunch {
 		return false, fmt.Errorf("%s has %d running process(es) locking %s; close it or re-run with --relaunch", app.ID, len(app.Running), desc)
@@ -401,7 +408,7 @@ func patchUnpackedApp(appID, pkgPath, scriptPath, bundle string) (target.PatchRe
 		BackupPath:    backupPath,
 		BootFilePath:  bootPath,
 		OrigSHA256:    origSHA,
-		PatchedSHA256: sha256Hex(newPkgBytes),
+		PatchedSHA256: cdp.SHA256(newPkgBytes),
 		ScriptPath:    scriptPath,
 	}, nil
 }
@@ -550,14 +557,14 @@ const Module = require("node:module");
 }
 
 func makeAsarFileEntry(data []byte, offset int64) (json.RawMessage, error) {
-	fullHash := sha256Hex(data)
+	fullHash := cdp.SHA256(data)
 	var blocks []string
 	if len(data) == 0 {
 		blocks = []string{fullHash}
 	} else {
 		for off := 0; off < len(data); off += asarBlockSize {
 			end := min(off+asarBlockSize, len(data))
-			blocks = append(blocks, sha256Hex(data[off:end]))
+			blocks = append(blocks, cdp.SHA256(data[off:end]))
 		}
 	}
 	return json.Marshal(asarFileEntry{

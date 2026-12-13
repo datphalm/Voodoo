@@ -1,4 +1,4 @@
-package electron
+package cdp
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"voodoo/internal/target"
 )
 
 func TestRedactURL(t *testing.T) {
@@ -258,5 +259,73 @@ func TestCDPMockInspectAndEval(t *testing.T) {
 	}
 	if conSum == nil || len(conSum.Entries) != 1 || conSum.Entries[0].Text != "hello-voodoo" {
 		t.Fatalf("ConsoleSummary = %+v", conSum)
+	}
+}
+
+func TestIsEligiblePageTarget(t *testing.T) {
+	cases := []struct {
+		name string
+		t    target.CDPTarget
+		want bool
+	}{
+		{
+			name: "discord splash html",
+			t:    target.CDPTarget{Type: "page", Title: "Discord Updater", URL: "file:///C:/Users/letme/AppData/Local/Discord/app-1.0.9273/resources/app.asar/splash/index.html"},
+			want: false,
+		},
+		{
+			name: "discord updater title file url",
+			t:    target.CDPTarget{Type: "page", Title: "Discord Updater", URL: "file:///C:/Users/letme/AppData/Local/Discord/index.html"},
+			want: false,
+		},
+		{
+			name: "blank page",
+			t:    target.CDPTarget{Type: "page", URL: "about:blank"},
+			want: false,
+		},
+		{
+			name: "devtools",
+			t:    target.CDPTarget{Type: "page", URL: "devtools://devtools/bundled/inspector.html"},
+			want: false,
+		},
+		{
+			name: "service worker",
+			t:    target.CDPTarget{Type: "service_worker", URL: "https://discord.com/sw.js"},
+			want: false,
+		},
+		{
+			name: "discord main page",
+			t:    target.CDPTarget{Type: "page", Title: "Discord", URL: "https://discord.com/channels/@me"},
+			want: true,
+		},
+		{
+			name: "obsidian custom protocol",
+			t:    target.CDPTarget{Type: "page", Title: "Obsidian", URL: "app://obsidian.md/index.html"},
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		if got := isEligiblePageTarget(tc.t); got != tc.want {
+			t.Errorf("%s: isEligiblePageTarget(%+v) = %v, want %v", tc.name, tc.t, got, tc.want)
+		}
+	}
+}
+
+func TestBuildBundleDeterministicRev(t *testing.T) {
+	code := "console.log('hi');"
+	rev := SHA256([]byte(code))
+	cfg := bundleConfig{
+		App: "discord",
+		Sidecar: &bundleSidecar{
+			URL:   "http://127.0.0.1:17890",
+			WSURL: "ws://127.0.0.1:17890",
+			Token: "tok123",
+		},
+	}
+	b1 := buildBundle("hud.js", code, rev, cfg)
+	b2 := buildBundle("hud.js", code, rev, cfg)
+	if b1 != b2 || !strings.Contains(b1, rev) || !strings.Contains(b1, "voodoo://hud.js") ||
+		!strings.Contains(b1, `"app":"discord"`) || !strings.Contains(b1, `"http://127.0.0.1:17890"`) {
+		t.Fatalf("unexpected bundle output")
 	}
 }

@@ -3,22 +3,20 @@ package electron
 import (
 	"context"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
+	"voodoo/internal/cdp"
 	"voodoo/internal/target"
 )
 
-type Driver struct{}
+type Driver struct{ cdp.Runtime }
 
-func New() *Driver { return &Driver{} }
+func New() *Driver { d := &Driver{}; d.Connect = d.Attach; return d }
 
 func (d *Driver) Name() string { return string(target.KindElectron) }
 
@@ -29,20 +27,17 @@ type resolvedLayout struct {
 	Hint    installHint
 }
 
-var probeHTTP = &http.Client{
-	Timeout: 150 * time.Millisecond,
-	Transport: &http.Transport{
-		DisableKeepAlives: true,
-		DialContext:       (&net.Dialer{Timeout: 80 * time.Millisecond}).DialContext,
-	},
-}
-
 func (d *Driver) Scan(ctx context.Context) ([]target.App, error) {
-	osProcs, _ := listOSProcesses()
+	osProcs, _ := cdp.Processes()
 	hints := discoverInstallCandidates()
 
+	seen := make(map[string]bool)
 	for _, p := range osProcs {
 		dir := filepath.Dir(p.ExePath)
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
 		if hasElectronResources(filepath.Join(dir, "resources")) {
 			hints = append(hints, installHint{Dir: dir, Exe: p.ExePath})
 		}
@@ -52,35 +47,26 @@ func (d *Driver) Scan(ctx context.Context) ([]target.App, error) {
 	sessions := target.LoadSessions()
 
 	apps := make([]target.App, len(layouts))
-	valid := make([]bool, len(layouts))
-
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for i, lay := range layouts {
-		wg.Add(1)
-		go func(idx int, l resolvedLayout) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				return
-			}
-			if app, ok := buildApp(l, osProcs, sessions); ok {
-				apps[idx] = app
-				valid[idx] = true
-			}
-		}(i, lay)
+		if ctx.Err() != nil {
+			break
+		}
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			apps[i], _ = buildApp(lay, osProcs, sessions)
+		})
 	}
 	wg.Wait()
 
 	var out []target.App
 	usedIDs := map[string]int{}
-	for i, ok := range valid {
-		if !ok {
+	for i, app := range apps {
+		if app.ID == "" {
 			continue
 		}
-		app := apps[i]
 		if count := usedIDs[app.ID]; count > 0 {
 			if pSlug := slugify(filepath.Base(layouts[i].RootDir)); pSlug != "" && pSlug != app.ID {
 				app.ID = pSlug
@@ -115,7 +101,7 @@ func resolveLayouts(hints []installHint) []resolvedLayout {
 		if seenRoot[rootKey] || shouldIgnoreDir(filepath.Base(cleanRoot)) {
 			continue
 		}
-
+		seenRoot[rootKey] = true
 		lay, ok := resolveSingleRoot(cleanRoot, h)
 		if !ok {
 			continue
@@ -124,7 +110,6 @@ func resolveLayouts(hints []installHint) []resolvedLayout {
 		if seenExe[exeKey] {
 			continue
 		}
-		seenRoot[rootKey] = true
 		seenExe[exeKey] = true
 		out = append(out, lay)
 	}
@@ -177,6 +162,9 @@ func resolveSingleRoot(root string, hint installHint) (resolvedLayout, bool) {
 }
 
 func hasElectronResources(resDir string) bool {
+	if info, err := os.Stat(resDir); err != nil || !info.IsDir() {
+		return false
+	}
 	for _, rel := range []string{"app.asar", "electron.asar"} {
 		if st, err := os.Stat(filepath.Join(resDir, rel)); err == nil && !st.IsDir() {
 			return true
@@ -253,7 +241,7 @@ func shouldIgnoreDir(name string) bool {
 	return false
 }
 
-func buildApp(lay resolvedLayout, osProcs []osProc, sessions map[string]target.Session) (target.App, bool) {
+func buildApp(lay resolvedLayout, osProcs []cdp.Process, sessions map[string]target.Session) (target.App, bool) {
 	fuses, err := ReadFuses(lay.ExePath)
 	if err != nil {
 		return target.App{}, false
@@ -291,32 +279,29 @@ func buildApp(lay resolvedLayout, osProcs []osProc, sessions map[string]target.S
 	return app, true
 }
 
-func isolatedProfileDir(appID string) string {
-	return filepath.Join(target.DataDir(), "profiles", appID)
-}
-
-func matchAppProcesses(app target.App, rootDir string, osProcs []osProc, sessions map[string]target.Session) ([]target.ProcInfo, int) {
+func matchAppProcesses(app target.App, rootDir string, osProcs []cdp.Process, sessions map[string]target.Session) ([]target.ProcInfo, int) {
 	exeBase := filepath.Base(app.ExePath)
 	rootPrefix := strings.ToLower(filepath.Clean(rootDir)) + string(filepath.Separator)
-	isoDir := strings.ToLower(filepath.Clean(isolatedProfileDir(app.ID)))
+	isoDir := strings.ToLower(filepath.Clean(cdp.ProfileDir(app.ID)))
 
 	var running []target.ProcInfo
 	var mainPorts []int
-	isoPrefix := isoDir + string(filepath.Separator)
+
 	for _, p := range osProcs {
-		cleanP := strings.ToLower(filepath.Clean(p.ExePath))
-		if !strings.EqualFold(cleanP, app.ExePath) &&
-			!(strings.EqualFold(filepath.Base(cleanP), exeBase) && strings.HasPrefix(cleanP, rootPrefix)) {
+		if !strings.EqualFold(filepath.Base(p.ExePath), exeBase) {
 			continue
 		}
-		cmdLine := queryProcessCmdLine(p.PID)
-		isMain := !strings.Contains(cmdLine, " --type=") && !strings.HasPrefix(cmdLine, "--type=")
-		ud := parseFlagValue(cmdLine, "--user-data-dir=")
+		if !strings.EqualFold(p.ExePath, app.ExePath) && !strings.HasPrefix(strings.ToLower(filepath.Clean(p.ExePath)), rootPrefix) {
+			continue
+		}
+		cmdLine := cdp.CommandLine(p.PID)
+		isMain := cdp.FlagValue(cmdLine, "--type=") == ""
+		ud := cdp.FlagValue(cmdLine, "--user-data-dir=")
 		cleanUD := strings.ToLower(filepath.Clean(ud))
-		isIso := ud != "" && (cleanUD == isoDir || strings.HasPrefix(cleanUD, isoPrefix))
+		isIso := ud != "" && cleanUD == isoDir
 		cdpPort := 0
 		if isMain {
-			cdpPort, _ = strconv.Atoi(parseFlagValue(cmdLine, "--remote-debugging-port="))
+			cdpPort, _ = strconv.Atoi(cdp.FlagValue(cmdLine, "--remote-debugging-port="))
 			if cdpPort > 0 && !isIso {
 				mainPorts = append(mainPorts, cdpPort)
 			}
@@ -331,11 +316,14 @@ func matchAppProcesses(app target.App, rootDir string, osProcs []osProc, session
 	if len(running) == 0 {
 		return nil, 0
 	}
+	if app.RequiresIsolation() {
+		return running, 0
+	}
 
 	if sess, ok := sessions[target.SessionKey(app.ID, false)]; ok && sess.Port > 0 {
 		mainPorts = append(mainPorts, sess.Port)
 	}
-	if p := readDevToolsActivePort(app.UserDataDir); p > 0 {
+	if p := cdp.ActivePort(app.UserDataDir); p > 0 {
 		mainPorts = append(mainPorts, p)
 	}
 
@@ -345,88 +333,18 @@ func matchAppProcesses(app target.App, rootDir string, osProcs []osProc, session
 			continue
 		}
 		seen[port] = true
-		if owner := listeningPIDOnPort(port); owner > 0 {
-			idx := indexOfPID(running, owner)
+		if owner := cdp.ListenerPID(port); owner > 0 {
+			idx := cdp.IndexOfPID(running, owner)
 			if idx < 0 || running[idx].Isolated {
 				continue
 			}
 			running[idx].CDPPort = port
 		}
-		if isCDPPortAlive(port) {
+		if cdp.Alive(port) {
 			return running, port
 		}
 	}
 	return running, 0
-}
-
-func indexOfPID(procs []target.ProcInfo, pid int) int {
-	for i, p := range procs {
-		if p.PID == pid {
-			return i
-		}
-	}
-	return -1
-}
-
-func mergeEnv(base, overrides []string) []string {
-	out := make([]string, 0, len(base)+len(overrides))
-	overrideKeys := map[string]bool{}
-	for _, kv := range overrides {
-		if k, _, ok := strings.Cut(kv, "="); ok {
-			overrideKeys[strings.ToUpper(k)] = true
-		}
-	}
-	for _, kv := range base {
-		if k, _, ok := strings.Cut(kv, "="); ok && overrideKeys[strings.ToUpper(k)] {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return append(out, overrides...)
-}
-
-func parseFlagValue(cmdLine, prefix string) string {
-	idx := strings.Index(cmdLine, prefix)
-	if idx < 0 {
-		return ""
-	}
-	rest := cmdLine[idx+len(prefix):]
-	if strings.HasPrefix(rest, `"`) {
-		rest = rest[1:]
-		if end := strings.IndexByte(rest, '"'); end >= 0 {
-			return rest[:end]
-		}
-		return rest
-	}
-	if end := strings.IndexAny(rest, " \t\r\n"); end >= 0 {
-		return rest[:end]
-	}
-	return rest
-}
-
-func readDevToolsActivePort(userDataDir string) int {
-	if userDataDir == "" {
-		return 0
-	}
-	raw, err := os.ReadFile(filepath.Join(userDataDir, "DevToolsActivePort"))
-	if err != nil {
-		return 0
-	}
-	line, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
-	port, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil || port <= 0 || port > 65535 {
-		return 0
-	}
-	return port
-}
-
-func isCDPPortAlive(port int) bool {
-	resp, err := probeHTTP.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/json/version")
-	if err != nil {
-		return false
-	}
-	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
 }
 
 func slugify(s string) string {
@@ -457,13 +375,11 @@ func AppFromExe(exePath string) (target.App, error) {
 	}
 	dir := filepath.Dir(abs)
 	resDir := filepath.Join(dir, "resources")
-	if _, err := os.Stat(resDir); err != nil {
-		resDir = ""
-	}
-	osProcs, _ := listOSProcesses()
+
+	osProcs, _ := cdp.Processes()
 	app, ok := buildApp(resolvedLayout{RootDir: dir, ExePath: abs, ResDir: resDir}, osProcs, target.LoadSessions())
-	if !ok {
-		return target.App{}, os.ErrInvalid
+	if !ok || (!app.Fuses.Present && !hasElectronResources(resDir)) {
+		return target.App{}, fmt.Errorf("%s is not an Electron runtime; use a browser ID or a CEF/WebView2 endpoint from scan", abs)
 	}
 	return app, nil
 }

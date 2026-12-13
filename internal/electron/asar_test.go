@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"voodoo/internal/cdp"
 	"voodoo/internal/target"
 )
 
@@ -75,6 +76,11 @@ func TestAsarPatchAlignmentIdempotentAndUndo(t *testing.T) {
 		if err := os.WriteFile(script1, []byte("window.__m = 1;"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := drv.Inject(t.Context(), app, target.InjectOptions{
+			ScriptPath: script1, Mode: target.ModeAsar, Attach: target.AttachOptions{Isolated: true},
+		}); err == nil || !strings.Contains(err.Error(), "--isolated") {
+			t.Fatalf("isolated installation patch: %v", err)
+		}
 		res1, err := drv.Inject(context.Background(), app, target.InjectOptions{
 			ScriptPath: script1,
 			Mode:       target.ModeAsar,
@@ -101,7 +107,7 @@ func TestAsarPatchAlignmentIdempotentAndUndo(t *testing.T) {
 		if err := json.Unmarshal(hdr.Files[mainName], &origEntry); err != nil {
 			t.Fatal(err)
 		}
-		if origEntry.Integrity == nil || origEntry.Integrity.Hash != sha256Hex(origMainBytes) {
+		if origEntry.Integrity == nil || origEntry.Integrity.Hash != cdp.SHA256(origMainBytes) {
 			t.Fatalf("original main entry integrity altered: %+v", origEntry.Integrity)
 		}
 		if dataBase >= sz {
@@ -124,12 +130,22 @@ func TestAsarPatchAlignmentIdempotentAndUndo(t *testing.T) {
 			t.Fatalf("second patch overwrote OrigSHA256: got %s want %s", res2.Patch.OrigSHA256, origSHA)
 		}
 
-		// Undo must restore exact original SHA-256 and remove .orig.bak.
+		if err := target.SaveSession(target.Session{AppID: app.ID, Isolated: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := drv.Undo(t.Context(), app, target.UndoOptions{Isolated: true}); err == nil {
+			t.Fatal("isolated undo accepted an offline installation patch")
+		}
+		if sha, err := fileSHA256(asarPath); err != nil || sha != res2.Patch.PatchedSHA256 {
+			t.Fatalf("isolated undo modified installation: %s, %v", sha, err)
+		}
+
+		// Plain undo must still restore the original SHA-256 and remove .orig.bak.
 		undoRes, err := drv.Undo(context.Background(), app, target.UndoOptions{})
 		if err != nil {
 			t.Fatalf("Undo: %v", err)
 		}
-		if undoRes.OrigSHA256 != origSHA {
+		if undoRes.Isolated || undoRes.OrigSHA256 != origSHA {
 			t.Fatalf("undo OrigSHA256 = %s, want %s", undoRes.OrigSHA256, origSHA)
 		}
 		restoredSHA, err := fileSHA256(asarPath)
@@ -189,73 +205,5 @@ func TestAsarIntegrityFuseRefusal(t *testing.T) {
 	}
 	if _, err := os.Stat(asarPath + ".orig.bak"); !os.IsNotExist(err) {
 		t.Fatalf("backup file created despite fuse refusal")
-	}
-}
-
-func TestIsEligiblePageTarget(t *testing.T) {
-	cases := []struct {
-		name string
-		t    target.CDPTarget
-		want bool
-	}{
-		{
-			name: "discord splash html",
-			t:    target.CDPTarget{Type: "page", Title: "Discord Updater", URL: "file:///C:/Users/letme/AppData/Local/Discord/app-1.0.9273/resources/app.asar/splash/index.html"},
-			want: false,
-		},
-		{
-			name: "discord updater title file url",
-			t:    target.CDPTarget{Type: "page", Title: "Discord Updater", URL: "file:///C:/Users/letme/AppData/Local/Discord/index.html"},
-			want: false,
-		},
-		{
-			name: "blank page",
-			t:    target.CDPTarget{Type: "page", URL: "about:blank"},
-			want: false,
-		},
-		{
-			name: "devtools",
-			t:    target.CDPTarget{Type: "page", URL: "devtools://devtools/bundled/inspector.html"},
-			want: false,
-		},
-		{
-			name: "service worker",
-			t:    target.CDPTarget{Type: "service_worker", URL: "https://discord.com/sw.js"},
-			want: false,
-		},
-		{
-			name: "discord main page",
-			t:    target.CDPTarget{Type: "page", Title: "Discord", URL: "https://discord.com/channels/@me"},
-			want: true,
-		},
-		{
-			name: "obsidian custom protocol",
-			t:    target.CDPTarget{Type: "page", Title: "Obsidian", URL: "app://obsidian.md/index.html"},
-			want: true,
-		},
-	}
-	for _, tc := range cases {
-		if got := isEligiblePageTarget(tc.t); got != tc.want {
-			t.Errorf("%s: isEligiblePageTarget(%+v) = %v, want %v", tc.name, tc.t, got, tc.want)
-		}
-	}
-}
-
-func TestBuildBundleDeterministicRev(t *testing.T) {
-	code := "console.log('hi');"
-	rev := sha256Hex([]byte(code))
-	cfg := bundleConfig{
-		App: "discord",
-		Sidecar: &bundleSidecar{
-			URL:   "http://127.0.0.1:17890",
-			WSURL: "ws://127.0.0.1:17890",
-			Token: "tok123",
-		},
-	}
-	b1 := buildBundle("hud.js", code, rev, cfg)
-	b2 := buildBundle("hud.js", code, rev, cfg)
-	if b1 != b2 || !strings.Contains(b1, rev) || !strings.Contains(b1, "voodoo://hud.js") ||
-		!strings.Contains(b1, `"app":"discord"`) || !strings.Contains(b1, `"http://127.0.0.1:17890"`) {
-		t.Fatalf("unexpected bundle output")
 	}
 }

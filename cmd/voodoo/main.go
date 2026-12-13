@@ -13,6 +13,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"voodoo/internal/cdp"
+	"voodoo/internal/chromium"
 	"voodoo/internal/clone"
 	"voodoo/internal/electron"
 	"voodoo/internal/mcp"
@@ -28,7 +30,7 @@ func main() {
 	}
 
 	ctx := context.Background()
-	drv := electron.New()
+	drv := drivers{target.KindElectron: electron.New(), target.KindChromium: chromium.New()}
 
 	var err error
 	switch os.Args[1] {
@@ -55,7 +57,7 @@ func main() {
 	case "mcp":
 		err = runMCP(ctx, drv)
 	case "_keep":
-		err = runKeep(os.Args[2:])
+		err = cdp.RunKeeper()
 	case "-h", "--help", "help":
 		printUsage()
 		return
@@ -84,7 +86,11 @@ Usage:
   voodoo heal <mod-path-or-id> [app] [--prompt] [--duration 500ms] [--target SUBSTR] [--port N] [--isolated] [--timeout 15s] [--json]
   voodoo clone <app-or-path> [--out dir] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
   voodoo sidecar [start|stop|status] [--port N] [--foreground] [--json]
-  voodoo mcp`)
+  voodoo mcp
+
+Chrome, Edge, Brave, Discord and Obsidian use dedicated profiles for live sessions.
+Select one page with --tab ID-or-substring. In Chromium, --url http(s)://... opens
+a page after apply hooks are ready. CEF and WebView2 endpoints require --port.`)
 }
 
 func runScan(ctx context.Context, drv target.Driver, args []string) error {
@@ -102,7 +108,7 @@ func runScan(ctx context.Context, drv target.Driver, args []string) error {
 		return writeJSON(apps)
 	}
 	if len(apps) == 0 {
-		fmt.Println("No Electron apps discovered.")
+		fmt.Println("No compatible apps discovered.")
 		return nil
 	}
 
@@ -122,6 +128,7 @@ func runScan(ctx context.Context, drv target.Driver, args []string) error {
 }
 
 type attachFlagValues struct {
+	tab, url *string
 	port     *int
 	relaunch *bool
 	isolated *bool
@@ -130,6 +137,8 @@ type attachFlagValues struct {
 
 func bindAttachFlags(fs *flag.FlagSet, defaultTimeout time.Duration) attachFlagValues {
 	return attachFlagValues{
+		tab:      fs.String("tab", "", "target tab ID or unique title/URL substring"),
+		url:      fs.String("url", "", "open HTTP(S) URL in an isolated browser tab"),
 		port:     fs.Int("port", 0, "CDP port (default auto 9222-9299)"),
 		relaunch: fs.Bool("relaunch", false, "gracefully close running instance and relaunch with CDP"),
 		isolated: fs.Bool("isolated", false, "launch side-by-side with isolated user data dir"),
@@ -139,6 +148,7 @@ func bindAttachFlags(fs *flag.FlagSet, defaultTimeout time.Duration) attachFlagV
 
 func (a attachFlagValues) options(extra []string) target.AttachOptions {
 	return target.AttachOptions{
+		Tab: *a.tab, URL: *a.url,
 		Port:      *a.port,
 		Relaunch:  *a.relaunch,
 		Isolated:  *a.isolated,
@@ -160,7 +170,7 @@ func runAttach(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated]")
 	}
 
-	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
+	app, err := resolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -227,7 +237,7 @@ func runInject(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo inject <app-or-path> <script.js> [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated]")
 	}
 
-	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
+	app, err := resolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -321,7 +331,7 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 	if *asar {
 		mode = target.ModeAsar
 	}
-	res, err := modpkg.Apply(ctx, drv, electronResolver(drv), modpkg.ApplyOptions{
+	res, err := modpkg.Apply(ctx, drv, appResolver(drv), modpkg.ApplyOptions{
 		Source:       fs.Arg(0),
 		AppQuery:     fs.Arg(1),
 		Mode:         mode,
@@ -377,7 +387,7 @@ func runHeal(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo heal <mod-path-or-id> [app] [--prompt] [--duration 500ms] [--isolated] [--json]")
 	}
 
-	rep, err := modpkg.Heal(ctx, drv, electronResolver(drv), modpkg.HealOptions{
+	rep, err := modpkg.Heal(ctx, drv, appResolver(drv), modpkg.HealOptions{
 		Source:        fs.Arg(0),
 		AppQuery:      fs.Arg(1),
 		Target:        *targetSub,
@@ -446,7 +456,7 @@ func runClone(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo clone <app-or-path> [--out dir] [--duration 5s] [--isolated] [--json]")
 	}
 
-	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
+	app, err := resolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -488,7 +498,7 @@ func runWatch(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo watch <app-or-path> <script.js> [--sidecar] [--port N] [--relaunch] [--isolated]")
 	}
 
-	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
+	app, err := resolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -514,7 +524,7 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo undo <app-or-path> [--isolated] [--relaunch]")
 	}
 
-	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
+	app, err := resolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -568,7 +578,7 @@ func runInspect(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("usage: voodoo inspect <app-or-path> [--dom] [--selector CSS] [--depth N] [--globals] [--modules] [--net] [--console] [--duration 5s] [--json]")
 	}
 
-	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
+	app, err := resolveApp(ctx, drv, fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -684,12 +694,19 @@ func runMCP(ctx context.Context, drv target.Driver) error {
 
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return mcp.Serve(sigCtx, os.Stdin, rpcOut, drv, electronResolver(drv))
+	return mcp.Serve(sigCtx, os.Stdin, rpcOut, drv, appResolver(drv))
 }
 
-func electronResolver(drv target.Driver) func(context.Context, string) (target.App, error) {
+func resolveApp(ctx context.Context, drv target.Driver, query string) (target.App, error) {
+	if app, ok, err := chromium.Resolve(ctx, query); ok || err != nil {
+		return app, err
+	}
+	return electron.ResolveApp(ctx, drv, query)
+}
+
+func appResolver(drv target.Driver) func(context.Context, string) (target.App, error) {
 	return func(c context.Context, q string) (target.App, error) {
-		return electron.ResolveApp(c, drv, q)
+		return resolveApp(c, drv, q)
 	}
 }
 
@@ -842,21 +859,6 @@ func printDOMNode(n *target.DOMNode, indent int) {
 	if n.MoreChildren > 0 {
 		fmt.Printf("%s  ... (+%d children)\n", pad, n.MoreChildren)
 	}
-}
-
-func runKeep(args []string) error {
-	fs := flag.NewFlagSet("_keep", flag.ContinueOnError)
-	appID := fs.String("app", "", "")
-	wsURL := fs.String("ws", "", "")
-	scriptPath := fs.String("script", "", "")
-	isolated := fs.Bool("isolated", false, "")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *appID == "" || *wsURL == "" || *scriptPath == "" {
-		return errors.New("_keep requires --app, --ws, and --script")
-	}
-	return electron.RunKeeper(*appID, *wsURL, *scriptPath, *isolated)
 }
 
 func writeJSON(v any) error {

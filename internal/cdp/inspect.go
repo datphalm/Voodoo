@@ -1,4 +1,4 @@
-package electron
+package cdp
 
 import (
 	"context"
@@ -36,17 +36,13 @@ type pageSession struct {
 }
 
 func (ps *pageSession) close() {
-	if ps.sessionID != "" && ps.client != nil {
-		detCtx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
-		_ = ps.client.Call(detCtx, "", "Target.detachFromTarget", map[string]any{"sessionId": ps.sessionID}, nil)
-		cancel()
-	}
-	if ps.client != nil {
-		_ = ps.client.Close()
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	ps.client.detach(ctx, ps.sessionID)
+	_ = ps.client.Close()
 }
 
-func (d *Driver) Inspect(ctx context.Context, app target.App, opts target.InspectOptions) (*target.InspectResult, error) {
+func (d *Runtime) Inspect(ctx context.Context, app target.App, opts target.InspectOptions) (*target.InspectResult, error) {
 	if !opts.DOM && !opts.Globals && !opts.Modules && !opts.Net && !opts.Console {
 		opts.DOM = true
 		opts.Globals = true
@@ -119,7 +115,7 @@ func (d *Driver) Inspect(ctx context.Context, app target.App, opts target.Inspec
 	return res, nil
 }
 
-func (d *Driver) Eval(ctx context.Context, app target.App, opts target.EvalOptions) (*target.EvalResult, error) {
+func (d *Runtime) Eval(ctx context.Context, app target.App, opts target.EvalOptions) (*target.EvalResult, error) {
 	expr := strings.TrimSpace(opts.Expression)
 	if expr == "" {
 		return nil, errors.New("expression is required")
@@ -169,12 +165,18 @@ func (d *Driver) Eval(ctx context.Context, app target.App, opts target.EvalOptio
 	}, nil
 }
 
-func (d *Driver) openPageSession(ctx context.Context, app target.App, attachOpts target.AttachOptions, targetFilter string) (*pageSession, error) {
-	attachRes, err := d.resolveInspectAttach(ctx, app, attachOpts)
+func (d *Runtime) openPageSession(ctx context.Context, app target.App, attachOpts target.AttachOptions, targetFilter string) (*pageSession, error) {
+	if attachOpts.Tab != "" {
+		targetFilter = attachOpts.Tab
+	}
+	attachRes, err := d.resolveAttach(ctx, app, attachOpts, true)
 	if err != nil {
 		return nil, err
 	}
 
+	if attachOpts.URL != "" && len(attachRes.Targets) == 1 {
+		targetFilter = attachRes.Targets[0].ID
+	}
 	client, err := DialCDP(ctx, attachRes.BrowserWSURL)
 	if err != nil {
 		return nil, err
@@ -195,19 +197,18 @@ func (d *Driver) openPageSession(ctx context.Context, app target.App, attachOpts
 		return nil, err
 	}
 
+	if attachOpts.Tab != "" && len(matches) != 1 {
+		_ = client.Close()
+		return nil, fmt.Errorf("--tab %q matched %d pages; use the full target ID", attachOpts.Tab, len(matches))
+	}
 	chosen := matches[0]
 	var others []target.CDPTarget
 	if len(matches) > 1 {
 		others = matches[1:]
 	}
 
-	var attachResp struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := client.Call(ctx, "", "Target.attachToTarget", map[string]any{
-		"targetId": chosen.ID,
-		"flatten":  true,
-	}, &attachResp); err != nil {
+	sid, err := client.attach(ctx, chosen.ID)
+	if err != nil {
 		_ = client.Close()
 		return nil, fmt.Errorf("attach to page %s: %w", chosen.ID, err)
 	}
@@ -216,7 +217,7 @@ func (d *Driver) openPageSession(ctx context.Context, app target.App, attachOpts
 	return &pageSession{
 		attach:     attachRes,
 		client:     client,
-		sessionID:  attachResp.SessionID,
+		sessionID:  sid,
 		page:       chosen,
 		otherPages: others,
 	}, nil
@@ -225,22 +226,14 @@ func (d *Driver) openPageSession(ctx context.Context, app target.App, attachOpts
 func waitEligiblePages(ctx context.Context, client *CDPClient, filter string, timeout time.Duration) ([]target.CDPTarget, error) {
 	filterLower := strings.ToLower(strings.TrimSpace(filter))
 	collect := func() []target.CDPTarget {
-		var resp struct {
-			TargetInfos []cdpTargetInfo `json:"targetInfos"`
-		}
-		if err := client.Call(ctx, "", "Target.getTargets", nil, &resp); err != nil {
-			return nil
-		}
+		infos, _ := client.targets(ctx)
 		var out []target.CDPTarget
-		for _, ti := range resp.TargetInfos {
+		for _, ti := range infos {
 			t := ti.asTarget()
-			if !isEligiblePageTarget(t) {
+			if !isEligiblePageTarget(t) && !(t.Type == "page" && t.URL == "about:blank" && filterLower != "") {
 				continue
 			}
-			if filterLower != "" &&
-				!strings.Contains(strings.ToLower(t.ID), filterLower) &&
-				!strings.Contains(strings.ToLower(t.Title), filterLower) &&
-				!strings.Contains(strings.ToLower(t.URL), filterLower) {
+			if !tabMatches(t, filterLower) {
 				continue
 			}
 			out = append(out, t)

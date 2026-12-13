@@ -129,7 +129,8 @@ func (p *tomlParser) parseSection() (string, error) {
 	}
 	name := strings.TrimSpace(p.src[start:p.pos])
 	p.pos++
-	if name == "" || strings.ContainsFunc(name, func(r rune) bool { return !isBareChar(r) }) {
+	key := strings.TrimPrefix(name, "intercept.")
+	if key == "" || strings.ContainsFunc(key, func(r rune) bool { return !isBareChar(r) }) {
 		return "", fmt.Errorf("line %d: invalid section name %q", line, name)
 	}
 	return name, p.expectLineEnd()
@@ -189,7 +190,7 @@ func (p *tomlParser) parseBasicString() (string, error) {
 			p.pos++
 			return b.String(), nil
 		}
-		if ch == '\n' || ch == '\r' {
+		if ch < ' ' && ch != '\t' || ch == 0x7f {
 			break
 		}
 		if ch != '\\' {
@@ -222,7 +223,7 @@ func (p *tomlParser) parseBasicString() (string, error) {
 				return "", fmt.Errorf("line %d: invalid \\u escape", line)
 			}
 			cp, err := strconv.ParseUint(p.src[p.pos:p.pos+4], 16, 32)
-			if err != nil {
+			if err != nil || !utf8.ValidRune(rune(cp)) {
 				return "", fmt.Errorf("line %d: invalid \\u escape", line)
 			}
 			b.WriteRune(rune(cp))
@@ -245,7 +246,7 @@ func (p *tomlParser) parseLiteralString() (string, error) {
 			p.pos++
 			return out, nil
 		}
-		if ch == '\n' || ch == '\r' {
+		if ch < ' ' && ch != '\t' || ch == 0x7f {
 			break
 		}
 		p.pos++

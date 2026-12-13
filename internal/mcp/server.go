@@ -8,12 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
+	"voodoo/internal/cdp"
 	"voodoo/internal/modpkg"
 	"voodoo/internal/target"
 )
@@ -66,20 +65,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, drv target.Driver, 
 		return errors.New("mcp server requires driver and app resolver")
 	}
 
-	var writeMu sync.Mutex
-	send := func(resp rpcResponse) error {
-		b, err := json.Marshal(resp)
-		if err != nil {
-			return err
-		}
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		if _, err := out.Write(b); err != nil {
-			return err
-		}
-		_, err = out.Write([]byte("\n"))
-		return err
-	}
+	send := json.NewEncoder(out).Encode
 
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 64*1024), maxScanTokenBytes)
@@ -95,11 +81,13 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, drv target.Driver, 
 
 		var req rpcRequest
 		if err := json.Unmarshal(line, &req); err != nil {
-			_ = send(rpcResponse{
+			if err := send(rpcResponse{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage("null"),
 				Error:   &rpcError{Code: -32700, Message: "parse error: " + err.Error()},
-			})
+			}); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -139,7 +127,7 @@ func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve Ap
 		return map[string]any{
 			"protocolVersion": proto,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "voodoo", "version": "0.3.0"},
+			"serverInfo":      map[string]any{"name": "voodoo", "version": "0.2.0"},
 		}, nil
 
 	case "ping":
@@ -181,7 +169,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		var apps []target.App
 		apps, err = drv.Scan(ctx)
 		if err == nil && a.RunningOnly {
-			var filtered []target.App
+			filtered := make([]target.App, 0, len(apps))
 			for _, app := range apps {
 				if len(app.Running) > 0 {
 					filtered = append(filtered, app)
@@ -191,8 +179,22 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		}
 		out = apps
 
+	case "manage_intercepts":
+		var a struct {
+			App, Action, Name string
+			Isolated          bool
+		}
+		if json.Unmarshal(rawArgs, &a) != nil || strings.TrimSpace(a.App) == "" || (a.Action != "list" && a.Action != "enable" && a.Action != "disable") {
+			return nil, &rpcError{Code: -32602, Message: "manage_intercepts requires app and action (list, enable, disable)"}
+		}
+		var app target.App
+		if app, err = resolve(ctx, a.App); err == nil {
+			out, err = cdp.ManageIntercepts(ctx, app, a.Isolated, a.Action, a.Name)
+		}
 	case "attach_app":
 		var a struct {
+			URL      string `json:"url"`
+			Tab      string `json:"tab"`
 			App      string `json:"app"`
 			Isolated bool   `json:"isolated"`
 			Relaunch bool   `json:"relaunch"`
@@ -203,7 +205,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		}
 		var app target.App
 		if app, err = resolve(ctx, a.App); err == nil {
-			out, err = drv.Attach(ctx, app, target.AttachOptions{
+			out, err = drv.Attach(ctx, app, target.AttachOptions{Tab: a.Tab, URL: a.URL,
 				Port:     a.Port,
 				Relaunch: a.Relaunch,
 				Isolated: a.Isolated,
@@ -212,6 +214,8 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 
 	case "inspect_runtime":
 		var a struct {
+			Port       int      `json:"port"`
+			Tab        string   `json:"tab"`
 			App        string   `json:"app"`
 			Probes     []string `json:"probes"`
 			Selector   string   `json:"selector"`
@@ -227,7 +231,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			Selector: a.Selector,
 			Depth:    a.Depth,
 			Target:   a.Target,
-			Attach:   target.AttachOptions{Isolated: a.Isolated},
+			Attach:   target.AttachOptions{Tab: a.Tab, Port: a.Port, Isolated: a.Isolated},
 		}
 		for _, p := range a.Probes {
 			switch strings.ToLower(strings.TrimSpace(p)) {
@@ -259,6 +263,8 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 
 	case "eval_in_app":
 		var a struct {
+			Port       int    `json:"port"`
+			Tab        string `json:"tab"`
 			App        string `json:"app"`
 			Expression string `json:"expression"`
 			Target     string `json:"target"`
@@ -272,12 +278,15 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			out, err = drv.Eval(ctx, app, target.EvalOptions{
 				Expression: a.Expression,
 				Target:     a.Target,
-				Attach:     target.AttachOptions{Isolated: a.Isolated},
+				Attach:     target.AttachOptions{Tab: a.Tab, Port: a.Port, Isolated: a.Isolated},
 			})
 		}
 
 	case "apply_mod":
 		var a struct {
+			Port       int    `json:"port"`
+			URL        string `json:"url"`
+			Tab        string `json:"tab"`
 			App        string `json:"app"`
 			ModPath    string `json:"mod_path"`
 			Code       string `json:"code"`
@@ -291,13 +300,11 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			return nil, &rpcError{Code: -32602, Message: "invalid apply_mod arguments"}
 		}
 		if modPath := strings.TrimSpace(a.ModPath); modPath != "" {
-			out, err = modpkg.Apply(ctx, drv, func(c context.Context, q string) (target.App, error) {
-				return resolve(c, q)
-			}, modpkg.ApplyOptions{
+			out, err = modpkg.Apply(ctx, drv, resolve, modpkg.ApplyOptions{
 				Source:       modPath,
 				AppQuery:     strings.TrimSpace(a.App),
 				ForceSidecar: a.Sidecar,
-				Attach: target.AttachOptions{
+				Attach: target.AttachOptions{Tab: a.Tab, URL: a.URL, Port: a.Port,
 					Isolated: a.Isolated,
 					Relaunch: a.Relaunch,
 				},
@@ -321,7 +328,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 					ScriptPath: scriptPath,
 					Mode:       target.ModeCDP,
 					Sidecar:    a.Sidecar,
-					Attach: target.AttachOptions{
+					Attach: target.AttachOptions{Tab: a.Tab, URL: a.URL, Port: a.Port,
 						Isolated: a.Isolated,
 						Relaunch: a.Relaunch,
 					},
@@ -331,6 +338,8 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 
 	case "heal_mod":
 		var a struct {
+			Port          int    `json:"port"`
+			Tab           string `json:"tab"`
 			Mod           string `json:"mod"`
 			App           string `json:"app"`
 			Isolated      bool   `json:"isolated"`
@@ -343,13 +352,11 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		if a.IncludePrompt != nil {
 			incPrompt = *a.IncludePrompt
 		}
-		out, err = modpkg.Heal(ctx, drv, func(c context.Context, q string) (target.App, error) {
-			return resolve(c, q)
-		}, modpkg.HealOptions{
+		out, err = modpkg.Heal(ctx, drv, resolve, modpkg.HealOptions{
 			Source:        strings.TrimSpace(a.Mod),
 			AppQuery:      strings.TrimSpace(a.App),
 			IncludePrompt: incPrompt,
-			Attach:        target.AttachOptions{Isolated: a.Isolated},
+			Attach:        target.AttachOptions{Tab: a.Tab, Port: a.Port, Isolated: a.Isolated},
 		})
 
 	case "rollback_mod":
@@ -397,28 +404,15 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 }
 
 func stageModFile(appID string, isolated bool, name, code string) (string, error) {
-	dir := filepath.Join(target.DataDir(), "mods")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
 	file := sanitizeModName(name)
 	if file == "" {
 		if isolated {
-			file = appID + "-isolated.mcp.js"
-		} else {
-			file = appID + ".mcp.js"
+			appID += "-isolated"
 		}
+		file = appID + ".mcp.js"
 	}
-	dst := filepath.Join(dir, file)
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, []byte(code), 0o600); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return "", err
-	}
-	return dst, nil
+	dst := filepath.Join(target.DataDir(), "mods", file)
+	return dst, target.AtomicWriteFile(dst, []byte(code), 0o600)
 }
 
 func sanitizeModName(name string) string {
@@ -449,7 +443,7 @@ func toolSchemas() []toolDef {
 	return []toolDef{
 		{
 			Name:        "scan_apps",
-			Description: "Discover installed and running Electron apps, Electron Fuses, attach vectors, and active CDP ports.",
+			Description: "Discover Electron, installed Chromium browsers, and live CEF/WebView2 CDP endpoints.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -464,6 +458,8 @@ func toolSchemas() []toolDef {
 				"type":     "object",
 				"required": []string{"app"},
 				"properties": map[string]any{
+					"tab":      map[string]any{"type": "string", "description": "Single tab ID or unique URL/title substring."},
+					"url":      map[string]any{"type": "string", "description": "Navigate a Chromium tab to HTTP(S) after hooks are ready."},
 					"app":      map[string]any{"type": "string", "description": "App ID, name, or executable path."},
 					"isolated": map[string]any{"type": "boolean", "description": "Use an isolated side-by-side user data profile."},
 					"relaunch": map[string]any{"type": "boolean", "description": "Close existing non-CDP instance and relaunch with CDP enabled."},
@@ -478,6 +474,8 @@ func toolSchemas() []toolDef {
 				"type":     "object",
 				"required": []string{"app"},
 				"properties": map[string]any{
+					"tab":         map[string]any{"type": "string", "description": "Single tab ID or unique URL/title substring."},
+					"port":        map[string]any{"type": "integer", "description": "Explicit loopback CDP port for a live embedded endpoint."},
 					"app":         map[string]any{"type": "string", "description": "App ID, name, or executable path."},
 					"probes":      map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"dom", "globals", "modules", "net", "console"}}, "description": "Probes to run (default: dom, globals, modules)."},
 					"selector":    map[string]any{"type": "string", "description": "CSS selector root for DOM probe (default: body)."},
@@ -495,6 +493,8 @@ func toolSchemas() []toolDef {
 				"type":     "object",
 				"required": []string{"app", "expression"},
 				"properties": map[string]any{
+					"tab":        map[string]any{"type": "string", "description": "Single tab ID or unique URL/title substring."},
+					"port":       map[string]any{"type": "integer", "description": "Explicit loopback CDP port for a live embedded endpoint."},
 					"app":        map[string]any{"type": "string", "description": "App ID, name, or executable path."},
 					"expression": map[string]any{"type": "string", "description": "JavaScript expression or async body to evaluate."},
 					"target":     map[string]any{"type": "string", "description": "Optional substring matching target ID, title, or URL."},
@@ -504,10 +504,13 @@ func toolSchemas() []toolDef {
 		},
 		{
 			Name:        "apply_mod",
-			Description: "Inject or live-update a packaged mod (mod_path) or reversible JS script into a running app with automatic teardown, CSP bypass, and reload persistence.",
+			Description: "Inject or live-update a packaged mod (mod_path) or reversible JS script into a running app with automatic teardown and reload persistence.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"tab":         map[string]any{"type": "string", "description": "Single tab ID or unique URL/title substring."},
+					"url":         map[string]any{"type": "string", "description": "Navigate a Chromium tab to HTTP(S) after hooks are ready."},
+					"port":        map[string]any{"type": "integer", "description": "Explicit loopback CDP port for a live embedded endpoint."},
 					"app":         map[string]any{"type": "string", "description": "App ID, name, or executable path (optional when mod_path declares targets)."},
 					"mod_path":    map[string]any{"type": "string", "description": "Path to a packaged mod directory, mod.toml, https:// URL, or cached mod ID."},
 					"code":        map[string]any{"type": "string", "description": "Inline JS mod code (has access to voodoo.style/mount/listen/patch/onCleanup)."},
@@ -526,6 +529,8 @@ func toolSchemas() []toolDef {
 				"type":     "object",
 				"required": []string{"mod"},
 				"properties": map[string]any{
+					"tab":            map[string]any{"type": "string", "description": "Single tab ID or unique URL/title substring."},
+					"port":           map[string]any{"type": "integer", "description": "Explicit loopback CDP port for a live embedded endpoint."},
 					"mod":            map[string]any{"type": "string", "description": "Mod directory, mod.toml path, https:// URL, or active mod ID."},
 					"app":            map[string]any{"type": "string", "description": "Optional target app ID, name, or executable path."},
 					"isolated":       map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
@@ -545,6 +550,14 @@ func toolSchemas() []toolDef {
 					"relaunch": map[string]any{"type": "boolean", "description": "Close running instance if needed to restore ASAR."},
 				},
 			},
+		},
+		{
+			Name:        "manage_intercepts",
+			Description: "List, enable or disable scoped Fetch rules in a running mod. Omit name for all rules.",
+			InputSchema: map[string]any{"type": "object", "required": []string{"app", "action"}, "properties": map[string]any{
+				"app": map[string]any{"type": "string"}, "isolated": map[string]any{"type": "boolean"}, "name": map[string]any{"type": "string"},
+				"action": map[string]any{"type": "string", "enum": []string{"list", "enable", "disable"}},
+			}},
 		},
 	}
 }

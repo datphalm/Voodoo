@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,23 +23,7 @@ const (
 	maxEntryBytes    = 2 * 1024 * 1024
 )
 
-var (
-	validCaps = map[string]bool{
-		"sidecar": true,
-		"room":    true,
-		"bus":     true,
-		"state":   true,
-		"relay":   true,
-		"net":     true,
-	}
-	daemonCaps = map[string]bool{
-		"sidecar": true,
-		"room":    true,
-		"bus":     true,
-		"state":   true,
-		"relay":   true,
-	}
-)
+var daemonCaps = map[string]bool{"sidecar": true, "room": true, "bus": true, "state": true, "relay": true}
 
 type ModMeta struct {
 	ID           string   `json:"id"`
@@ -56,8 +42,9 @@ type Anchors struct {
 }
 
 type Manifest struct {
-	Mod     ModMeta `json:"mod"`
-	Anchors Anchors `json:"anchors"`
+	Intercepts []target.Intercept `json:"intercepts,omitempty"`
+	Mod        ModMeta            `json:"mod"`
+	Anchors    Anchors            `json:"anchors"`
 }
 
 type LoadedMod struct {
@@ -90,12 +77,25 @@ type ApplyResult struct {
 }
 
 func ParseManifest(data []byte) (Manifest, error) {
+	if len(data) > maxManifestBytes {
+		return Manifest{}, fmt.Errorf("mod.toml exceeds %d byte manifest cap", maxManifestBytes)
+	}
 	raw, err := ParseTOML(data)
 	if err != nil {
 		return Manifest{}, err
 	}
-	for k := range raw {
-		if k != "mod" && k != "anchors" {
+	var m Manifest
+	for k, v := range raw {
+		if name, ok := strings.CutPrefix(k, "intercept."); ok {
+			if len(m.Intercepts) >= 64 {
+				return Manifest{}, errors.New("mod.toml: too many intercept rules (max 64)")
+			}
+			rule, err := parseIntercept(name, v)
+			if err != nil {
+				return Manifest{}, fmt.Errorf("mod.toml: [%s]: %w", k, err)
+			}
+			m.Intercepts = append(m.Intercepts, rule)
+		} else if k != "mod" && k != "anchors" {
 			return Manifest{}, fmt.Errorf("mod.toml: unsupported top-level key or section %q", k)
 		}
 	}
@@ -105,7 +105,7 @@ func ParseManifest(data []byte) (Manifest, error) {
 		return Manifest{}, errors.New("mod.toml: missing [mod] section")
 	}
 
-	var m Manifest
+	slices.SortFunc(m.Intercepts, func(a, b target.Intercept) int { return strings.Compare(a.Name, b.Name) })
 	strFields := map[string]*string{
 		"id": &m.Mod.ID, "name": &m.Mod.Name, "version": &m.Mod.Version,
 		"description": &m.Mod.Description, "entry": &m.Mod.Entry,
@@ -178,7 +178,7 @@ func ParseManifest(data []byte) (Manifest, error) {
 		if c == "" {
 			continue
 		}
-		if !validCaps[c] {
+		if c != "net" && !daemonCaps[c] {
 			return Manifest{}, fmt.Errorf("mod.toml: unsupported capability %q", rawCap)
 		}
 		if !seenCap[c] {
@@ -190,7 +190,59 @@ func ParseManifest(data []byte) (Manifest, error) {
 	return m, nil
 }
 
+func parseIntercept(name string, section any) (target.Intercept, error) {
+	r := target.Intercept{Name: name}
+	tbl, ok := section.(map[string]any)
+	if !ok || !isValidModID(name) {
+		return r, errors.New("invalid intercept section")
+	}
+	fields := map[string]*string{"url": &r.URL, "resource_type": &r.ResourceType, "stage": &r.Stage, "replace_from": &r.ReplaceFrom, "replace_to": &r.ReplaceTo, "body_file": &r.BodyFile, "content_type": &r.ContentType, "sandbox": &r.Sandbox}
+	for k, v := range tbl {
+		if k == "regex" {
+			if r.Regex, ok = v.(bool); !ok {
+				return r, errors.New("regex must be a boolean")
+			}
+			continue
+		}
+		val, ok := v.(string)
+		if !ok {
+			return r, fmt.Errorf("%s must be a string", k)
+		}
+		if k == "body" {
+			r.Body = []byte(val)
+			continue
+		}
+		if fields[k] == nil {
+			return r, fmt.Errorf("unknown key %q", k)
+		}
+		if (k == "replace_from" || k == "body_file") && val == "" {
+			return r, fmt.Errorf("empty %s", k)
+		}
+		*fields[k] = val
+	}
+	if r.BodyFile != "" && (r.Body != nil || r.BodyFile == "." || !filepath.IsLocal(r.BodyFile) || strings.ContainsAny(r.BodyFile, "\\:\x00") || !fs.ValidPath(r.BodyFile)) {
+		return r, errors.New("body_file must be a relative path inside the mod and cannot be combined with body")
+	}
+	if r.Stage == "" {
+		if r.ReplaceFrom != "" {
+			r.Stage = "Response"
+		} else {
+			r.Stage = "Request"
+		}
+	}
+	if r.ContentType == "" && r.Stage == "Request" {
+		r.ContentType = "application/json"
+	}
+	_, _, err := r.Compile()
+	return r, err
+}
+
 func (m Manifest) NeedsSidecar() bool {
+	for _, r := range m.Intercepts {
+		if r.Sandbox != "" {
+			return true
+		}
+	}
 	for _, c := range m.Mod.Capabilities {
 		if daemonCaps[c] {
 			return true
@@ -237,12 +289,14 @@ func Load(ctx context.Context, source string, client *http.Client) (*LoadedMod, 
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(absManifest)
+	f, err := os.Open(absManifest)
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > maxManifestBytes {
-		return nil, fmt.Errorf("%s exceeds %d byte manifest cap", absManifest, maxManifestBytes)
+	raw, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	f.Close()
+	if err != nil {
+		return nil, err
 	}
 	m, err := ParseManifest(raw)
 	if err != nil {
@@ -250,6 +304,44 @@ func Load(ctx context.Context, source string, client *http.Client) (*LoadedMod, 
 	}
 
 	dir := filepath.Dir(absManifest)
+	total := 0
+	for _, r := range m.Intercepts {
+		total += len(r.Body)
+	}
+	checkedCache := false
+	for i := range m.Intercepts {
+		r := &m.Intercepts[i]
+		if r.BodyFile == "" {
+			continue
+		}
+		if !checkedCache {
+			root := filepath.Join(target.DataDir(), "cache", "mods")
+			realRoot, _ := filepath.EvalSymlinks(root)
+			realPath, err := filepath.EvalSymlinks(absManifest)
+			if err != nil || under(root, absManifest) || (realRoot != "" && under(realRoot, realPath)) {
+				return nil, errors.New("cached mods cannot use local body_file")
+			}
+			checkedCache = true
+		}
+		f, err := os.OpenInRoot(dir, filepath.FromSlash(r.BodyFile))
+		if err != nil {
+			return nil, fmt.Errorf("body_file: %w", err)
+		}
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > int64(target.MaxInterceptBody-total) {
+			f.Close()
+			return nil, errors.New("body_file must be regular; total mock bodies limited to 10 MiB")
+		}
+		r.Body, err = io.ReadAll(io.LimitReader(f, int64(target.MaxInterceptBody-total)+1))
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		total += len(r.Body)
+		if total > target.MaxInterceptBody {
+			return nil, errors.New("mock bodies exceed 10 MiB")
+		}
+	}
 	entryPath, err := resolveContainedFile(dir, m.Mod.Entry)
 	if err != nil {
 		return nil, err
@@ -274,6 +366,11 @@ func Load(ctx context.Context, source string, client *http.Client) (*LoadedMod, 
 	}, nil
 }
 
+func under(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 func Apply(ctx context.Context, drv target.Driver, resolve func(context.Context, string) (target.App, error), opts ApplyOptions) (*ApplyResult, error) {
 	loaded, err := Load(ctx, opts.Source, opts.HTTPClient)
 	if err != nil {
@@ -284,45 +381,43 @@ func Apply(ctx context.Context, drv target.Driver, resolve func(context.Context,
 		return nil, err
 	}
 
-	useSidecar := opts.ForceSidecar || loaded.Manifest.NeedsSidecar()
-	autoSidecar := !opts.ForceSidecar && loaded.Manifest.NeedsSidecar()
-	mode := opts.Mode
-	if mode == "" {
-		mode = target.ModeCDP
+	inject := target.InjectOptions{
+		ScriptPath: loaded.EntryPath, Intercepts: loaded.Manifest.Intercepts,
+		Mode: opts.Mode, DryRun: opts.DryRun, Watch: opts.Watch && !opts.DryRun, Attach: opts.Attach,
+	}
+	if inject.Mode == "" {
+		inject.Mode = target.ModeCDP
 	}
 
-	if opts.Watch {
-		if len(apps) != 1 {
-			return nil, errors.New("--watch requires a single target app")
-		}
-		app := apps[0]
-		if !opts.DryRun {
-			iso := opts.Attach.Isolated || (app.ActivePort == 0 && len(app.Running) > 0 && app.Running[0].Isolated)
-			_ = target.SaveAppliedMod(buildAppliedRecord(app.ID, iso, mode, loaded))
-		}
-		return nil, drv.Watch(ctx, app, target.InjectOptions{
-			ScriptPath: loaded.EntryPath,
-			Mode:       mode,
-			Watch:      true,
-			Sidecar:    useSidecar,
-			Attach:     opts.Attach,
-		})
+	if inject.Mode != target.ModeCDP && (inject.Watch || len(inject.Intercepts) != 0) {
+		return nil, errors.New("watch and intercepts require live CDP")
+	}
+	if inject.Watch && len(apps) != 1 {
+		return nil, errors.New("--watch requires a single target app")
 	}
 
+	sandbox := slices.ContainsFunc(inject.Intercepts, func(r target.Intercept) bool { return r.Sandbox != "" })
+	autoSidecar := false
 	results := make([]*target.InjectResult, 0, len(apps))
 	for _, app := range apps {
-		res, err := drv.Inject(ctx, app, target.InjectOptions{
-			ScriptPath: loaded.EntryPath,
-			Mode:       mode,
-			DryRun:     opts.DryRun,
-			Sidecar:    useSidecar,
-			Attach:     opts.Attach,
-		})
+		// In browser tabs state, rooms and bus are origin-local. Only sandbox calls need Go.
+		inject.Sidecar = opts.ForceSidecar || sandbox || (app.Kind != target.KindChromium && loaded.Manifest.NeedsSidecar())
+		autoSidecar = autoSidecar || (!opts.ForceSidecar && inject.Sidecar)
+		if inject.Watch {
+			iso := opts.Attach.Isolated || app.RequiresIsolation() || (app.ActivePort == 0 && len(app.Running) > 0 && app.Running[0].Isolated)
+			if err := target.SaveAppliedMod(buildAppliedRecord(app.ID, iso, inject.Mode, loaded)); err != nil {
+				return nil, err
+			}
+			return nil, drv.Watch(ctx, app, inject)
+		}
+		res, err := drv.Inject(ctx, app, inject)
 		if err != nil {
 			return nil, err
 		}
 		if !opts.DryRun && res != nil {
-			_ = target.SaveAppliedMod(buildAppliedRecord(app.ID, res.Isolated, res.Mode, loaded))
+			if err := target.SaveAppliedMod(buildAppliedRecord(app.ID, res.Isolated, res.Mode, loaded)); err != nil {
+				return nil, fmt.Errorf("injected into %s but could not record mod: %w", app.ID, err)
+			}
 		}
 		results = append(results, res)
 	}
@@ -469,6 +564,11 @@ func loadRemote(ctx context.Context, rawURL string, baseClient *http.Client) (*L
 		return nil, err
 	}
 
+	for _, r := range m.Intercepts {
+		if r.BodyFile != "" {
+			return nil, errors.New("remote mods cannot use local body_file")
+		}
+	}
 	entryURL, err := resolveRemoteEntryURL(finalManifestURL, m.Mod.Entry)
 	if err != nil {
 		return nil, err
@@ -509,7 +609,7 @@ func fetchBoundedHTTPS(ctx context.Context, hc *http.Client, rawURL string, capB
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("User-Agent", "voodoo/0.1")
+	req.Header.Set("User-Agent", "voodoo/0.2")
 
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -555,7 +655,7 @@ func resolveRemoteEntryURL(manifestURL *url.URL, entry string) (string, error) {
 
 func validateEntryPath(entry string) (string, error) {
 	raw := strings.TrimSpace(entry)
-	if raw == "" || strings.ContainsAny(raw, `\:?*`) || strings.HasPrefix(raw, "/") || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
+	if raw == "" || strings.ContainsAny(raw, "\\:?*#\x00\r\n") || !filepath.IsLocal(raw) {
 		return "", errors.New("must be a relative path inside the mod directory")
 	}
 	for _, seg := range strings.Split(raw, "/") {

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"voodoo/internal/target"
 )
 
 const (
@@ -209,7 +211,7 @@ func (st *stateStore) handleSave(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, gErr.Error())
 			return
 		}
-		if err := atomicWriteFile(blobPath, gzBytes, 0o600); err != nil {
+		if err := target.AtomicWriteFile(blobPath, gzBytes, 0o600); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -340,7 +342,7 @@ func (st *stateStore) writeIndexLocked(idx SlotIndex) error {
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(st.indexPath(idx.App, idx.Slot), raw, 0o600)
+	return target.AtomicWriteFile(st.indexPath(idx.App, idx.Slot), raw, 0o600)
 }
 
 func (st *stateStore) countSlotsLocked(app string) int {
