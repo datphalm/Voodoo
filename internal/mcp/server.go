@@ -14,6 +14,9 @@ import (
 
 	"voodoo/internal/cdp"
 	"voodoo/internal/modpkg"
+	"voodoo/internal/session"
+	"voodoo/internal/sidecar"
+	"voodoo/internal/studio"
 	"voodoo/internal/target"
 )
 
@@ -127,7 +130,7 @@ func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve Ap
 		return map[string]any{
 			"protocolVersion": proto,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "voodoo", "version": "0.2.0"},
+			"serverInfo":      map[string]any{"name": "voodoo", "version": "0.3.0"},
 		}, nil
 
 	case "ping":
@@ -144,7 +147,21 @@ func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve Ap
 		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
 			return nil, &rpcError{Code: -32602, Message: "invalid tools/call params"}
 		}
-		return handleToolCall(ctx, p.Name, p.Arguments, drv, resolve)
+		start := time.Now()
+		result, rpcErr := handleToolCall(ctx, p.Name, p.Arguments, drv, resolve)
+		if tool, ok := result.(callToolResult); ok {
+			status := "ok"
+			if tool.IsError {
+				status = "error"
+			}
+			event := studio.Event{Kind: "mcp", Name: p.Name, Status: status, DurationMS: float64(time.Since(start).Microseconds()) / 1000}
+			logctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			defer cancel()
+			if sc, _ := sidecar.Active(logctx); sc != nil && sc.ControlToken != "" {
+				_, _ = sidecar.Call(logctx, sc, "mcp.event", event)
+			}
+		}
+		return result, rpcErr
 
 	default:
 		return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}
@@ -294,7 +311,8 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			Name       string `json:"name"`
 			Isolated   bool   `json:"isolated"`
 			Relaunch   bool   `json:"relaunch"`
-			Sidecar    bool   `json:"sidecar"`
+			Lock       bool
+			Sidecar    bool `json:"sidecar"`
 		}
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil {
 			return nil, &rpcError{Code: -32602, Message: "invalid apply_mod arguments"}
@@ -302,6 +320,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		if modPath := strings.TrimSpace(a.ModPath); modPath != "" {
 			out, err = modpkg.Apply(ctx, drv, resolve, modpkg.ApplyOptions{
 				Source:       modPath,
+				Lock:         a.Lock,
 				AppQuery:     strings.TrimSpace(a.App),
 				ForceSidecar: a.Sidecar,
 				Attach: target.AttachOptions{Tab: a.Tab, URL: a.URL, Port: a.Port,
@@ -310,6 +329,9 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 				},
 			})
 			break
+		}
+		if a.Lock {
+			return nil, &rpcError{Code: -32602, Message: "lock requires a packaged mod_path"}
 		}
 		if strings.TrimSpace(a.App) == "" {
 			return nil, &rpcError{Code: -32602, Message: "apply_mod requires app (or mod_path with explicit targets)"}
@@ -343,7 +365,8 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			Mod           string `json:"mod"`
 			App           string `json:"app"`
 			Isolated      bool   `json:"isolated"`
-			IncludePrompt *bool  `json:"include_prompt"`
+			Deep          bool
+			IncludePrompt *bool `json:"include_prompt"`
 		}
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.Mod) == "" {
 			return nil, &rpcError{Code: -32602, Message: "heal_mod requires mod"}
@@ -356,11 +379,13 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			Source:        strings.TrimSpace(a.Mod),
 			AppQuery:      strings.TrimSpace(a.App),
 			IncludePrompt: incPrompt,
+			Deep:          a.Deep,
 			Attach:        target.AttachOptions{Tab: a.Tab, Port: a.Port, Isolated: a.Isolated},
 		})
 
 	case "rollback_mod":
 		var a struct {
+			ModID    string `json:"mod_id"`
 			App      string `json:"app"`
 			Isolated bool   `json:"isolated"`
 			Relaunch bool   `json:"relaunch"`
@@ -370,6 +395,10 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		}
 		var app target.App
 		if app, err = resolve(ctx, a.App); err == nil {
+			if a.ModID != "" {
+				out, err = session.Do(ctx, "undo.mod", session.Request{Target: session.TargetKey(app.ID, a.Isolated), Name: a.ModID})
+				break
+			}
 			out, err = drv.Undo(ctx, app, target.UndoOptions{
 				Isolated: a.Isolated,
 				Relaunch: a.Relaunch,
@@ -377,7 +406,11 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		}
 
 	default:
-		return nil, &rpcError{Code: -32602, Message: "unknown tool: " + name}
+		var invalid string
+		out, err, invalid = runtimeTool(ctx, name, rawArgs)
+		if invalid != "" {
+			return nil, &rpcError{Code: -32602, Message: invalid}
+		}
 	}
 
 	if err != nil {
@@ -440,7 +473,7 @@ func sanitizeModName(name string) string {
 }
 
 func toolSchemas() []toolDef {
-	return []toolDef{
+	tools := []toolDef{
 		{
 			Name:        "scan_apps",
 			Description: "Discover Electron, installed Chromium browsers, and live CEF/WebView2 CDP endpoints.",
@@ -512,6 +545,7 @@ func toolSchemas() []toolDef {
 					"url":         map[string]any{"type": "string", "description": "Navigate a Chromium tab to HTTP(S) after hooks are ready."},
 					"port":        map[string]any{"type": "integer", "description": "Explicit loopback CDP port for a live embedded endpoint."},
 					"app":         map[string]any{"type": "string", "description": "App ID, name, or executable path (optional when mod_path declares targets)."},
+					"lock":        map[string]any{"type": "boolean", "description": "Verify the packaged voodoo.lock before apply."},
 					"mod_path":    map[string]any{"type": "string", "description": "Path to a packaged mod directory, mod.toml, https:// URL, or cached mod ID."},
 					"code":        map[string]any{"type": "string", "description": "Inline JS mod code (has access to voodoo.style/mount/listen/patch/onCleanup)."},
 					"script_path": map[string]any{"type": "string", "description": "Path to a local JS mod file (used when mod_path and code are omitted)."},
@@ -534,6 +568,7 @@ func toolSchemas() []toolDef {
 					"mod":            map[string]any{"type": "string", "description": "Mod directory, mod.toml path, https:// URL, or active mod ID."},
 					"app":            map[string]any{"type": "string", "description": "Optional target app ID, name, or executable path."},
 					"isolated":       map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
+					"deep":           map[string]any{"type": "boolean", "description": "Match structural anchors against the session baseline."},
 					"include_prompt": map[string]any{"type": "boolean", "description": "Include repair prompt even when healthy (default true)."},
 				},
 			},
@@ -547,6 +582,7 @@ func toolSchemas() []toolDef {
 				"properties": map[string]any{
 					"app":      map[string]any{"type": "string", "description": "App ID, name, or executable path."},
 					"isolated": map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
+					"mod_id":   map[string]any{"type": "string", "description": "Remove just this packaged mod."},
 					"relaunch": map[string]any{"type": "boolean", "description": "Close running instance if needed to restore ASAR."},
 				},
 			},
@@ -560,4 +596,5 @@ func toolSchemas() []toolDef {
 			}},
 		},
 	}
+	return append(tools, runtimeSchemas()...)
 }

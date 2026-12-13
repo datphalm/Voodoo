@@ -12,6 +12,7 @@ import (
 )
 
 type HealOptions struct {
+	Deep          bool
 	Source        string
 	AppQuery      string
 	Target        string
@@ -21,6 +22,7 @@ type HealOptions struct {
 }
 
 type AnchorCheck struct {
+	Structural string   `json:"structural,omitempty"`
 	Kind       string   `json:"kind"`
 	Target     string   `json:"target"`
 	OK         bool     `json:"ok"`
@@ -82,6 +84,12 @@ func Heal(ctx context.Context, drv target.Driver, resolve func(context.Context, 
 		if err != nil {
 			return nil, fmt.Errorf("anchor diagnostic eval failed: %w", err)
 		}
+		if opts.Deep {
+			checks, err = deepChecks(ctx, loaded.Manifest.Mod.ID, app.ID, insp, anc, checks)
+			if err != nil {
+				return nil, fmt.Errorf("deep anchor comparison: %w", err)
+			}
+		}
 		if insp.Runtime != nil && len(insp.Runtime.Bridges) > 0 {
 			enrichBridgeCandidates(checks, insp.Runtime.Bridges)
 		}
@@ -96,6 +104,15 @@ func Heal(ctx context.Context, drv target.Driver, resolve func(context.Context, 
 
 	exceptions := collectModExceptions(insp.Console, loaded.Manifest.Mod.ID, loaded.EntryPath)
 	modActive := insp.Runtime != nil && insp.Runtime.Voodoo != nil && insp.Runtime.Voodoo.Active
+	if session, ok := target.LoadSessions()[target.SessionKey(app.ID, insp.Isolated)]; ok && session.Managed {
+		modActive = false
+		for _, record := range target.LoadAppliedMods() {
+			if record.AppID == app.ID && record.Isolated == insp.Isolated && record.ModID == loaded.Manifest.Mod.ID {
+				modActive = true
+				break
+			}
+		}
+	}
 	status := "healthy"
 	if missing > 0 || len(exceptions) > 0 {
 		status = "broken"

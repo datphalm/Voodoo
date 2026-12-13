@@ -36,13 +36,14 @@ const (
 var probeHTTP = &http.Client{Timeout: 250 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 type Info struct {
-	PID       int       `json:"pid"`
-	Addr      string    `json:"addr"`
-	Port      int       `json:"port"`
-	URL       string    `json:"url"`
-	WSURL     string    `json:"wsUrl"`
-	Token     string    `json:"token"`
-	StartedAt time.Time `json:"startedAt"`
+	ControlToken string    `json:"controlToken,omitempty"`
+	PID          int       `json:"pid"`
+	Addr         string    `json:"addr"`
+	Port         int       `json:"port"`
+	URL          string    `json:"url"`
+	WSURL        string    `json:"wsUrl"`
+	Token        string    `json:"token"`
+	StartedAt    time.Time `json:"startedAt"`
 }
 
 type Status struct {
@@ -62,12 +63,14 @@ type Status struct {
 }
 
 type Config struct {
+	Control func(*Server) Control
 	Port    int
 	DataDir string
 	Token   string
 }
 
 type Server struct {
+	control     Control
 	info        Info
 	ln          net.Listener
 	httpSrv     *http.Server
@@ -120,9 +123,19 @@ func StartServer(cfg Config) (*Server, error) {
 	s.rooms = &roomHub{baseCtx: baseCtx, wg: &s.wg, rooms: make(map[string]*room)}
 	s.bus = &busHub{baseCtx: baseCtx, wg: &s.wg, peers: make(map[string]*busPeer)}
 
+	if cfg.Control != nil {
+		s.info.ControlToken = randHex(32)
+		if s.info.ControlToken == "" {
+			baseCancel()
+			ln.Close()
+			return nil, errors.New("control token generation failed")
+		}
+		s.control = cfg.Control(s)
+		s.bus.event = s.control.Event
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.Status()) })
-	mux.HandleFunc("POST /api/stop", s.handleStop)
+
 	mux.HandleFunc("GET /ws/room/{room}", s.rooms.handleWS)
 	mux.HandleFunc("GET /ws/bus", s.bus.handleWS)
 	mux.HandleFunc("POST /api/bus", s.bus.handleHTTPPublish)
@@ -135,7 +148,21 @@ func StartServer(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/relay", s.handleRelay)
 	mux.HandleFunc("GET /api/sandbox/time", sandboxTime)
 
-	s.httpSrv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: s.withAuthAndCORS(mux)}
+	routes := http.NewServeMux()
+	routes.HandleFunc("/api/control", s.controlRequest)
+	if cfg.Control != nil {
+		routes.HandleFunc("POST /api/stop", func(w http.ResponseWriter, r *http.Request) {
+			if !s.authorizedControl(r) {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			s.handleStop(w, r)
+		})
+	} else {
+		mux.HandleFunc("POST /api/stop", s.handleStop)
+	}
+	routes.Handle("/", s.withAuthAndCORS(mux))
+	s.httpSrv = &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, Handler: routes}
 	go func() { _ = s.httpSrv.Serve(s.ln) }()
 	return s, nil
 }
@@ -173,6 +200,9 @@ func (s *Server) Close() error {
 		_ = s.httpSrv.Close()
 		_ = s.ln.Close()
 		s.wg.Wait()
+		if s.control.Close != nil {
+			err = errors.Join(err, s.control.Close())
+		}
 		close(s.stopCh)
 	})
 	return err
@@ -226,7 +256,13 @@ func Active(ctx context.Context) (*Info, *Status) {
 	}
 	st, err := probeStatus(ctx, info)
 	if err != nil {
-		removeInfoIfMatches(dataDir, info.PID, info.Token)
+		// Cancellation or a busy listener is not proof that the owner exited.
+		if ctx.Err() == nil && connectionRefused(err) {
+			if lock, lockErr := claim(filepath.Join(dataDir, ".sidecar.lock")); lockErr == nil {
+				removeInfoIfMatches(dataDir, info.PID, info.Token)
+				lock.Close()
+			}
+		}
 		return nil, nil
 	}
 	return &info, st
@@ -255,6 +291,9 @@ func Ensure(ctx context.Context, port int) (*Info, *Status, error) {
 
 	for deadline := time.Now().Add(2500 * time.Millisecond); time.Now().Before(deadline); {
 		if info, st := Active(ctx); info != nil {
+			if port > 0 && info.Port != port {
+				return nil, nil, fmt.Errorf("sidecar already running on %s (requested port %d)", info.Addr, port)
+			}
 			return info, st, nil
 		}
 		select {
@@ -266,7 +305,7 @@ func Ensure(ctx context.Context, port int) (*Info, *Status, error) {
 	return nil, nil, errors.New("timed out waiting for detached sidecar startup")
 }
 
-func ServeForeground(ctx context.Context, port int) error {
+func ServeForeground(ctx context.Context, port int, control func(*Server) Control) error {
 	if info, _ := Active(ctx); info != nil {
 		if port > 0 && info.Port != port {
 			return fmt.Errorf("sidecar already running on %s (requested port %d)", info.Addr, port)
@@ -279,12 +318,20 @@ func ServeForeground(ctx context.Context, port int) error {
 		bindPort = DefaultPort
 	}
 	dataDir := target.DataDir()
-	srv, err := StartServer(Config{Port: bindPort, DataDir: dataDir})
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		return err
+	}
+	lock, err := claim(filepath.Join(dataDir, ".sidecar.lock"))
+	if err != nil {
+		return fmt.Errorf("sidecar already starting or stopping: %w", err)
+	}
+	defer lock.Close()
+	srv, err := StartServer(Config{Port: bindPort, DataDir: dataDir, Control: control})
 	if err != nil && port == 0 {
 		if info, _ := Active(ctx); info != nil {
 			return nil
 		}
-		srv, err = StartServer(Config{Port: 0, DataDir: dataDir})
+		srv, err = StartServer(Config{Port: 0, DataDir: dataDir, Control: control})
 	}
 	if err != nil {
 		return err
@@ -315,20 +362,53 @@ func Stop(ctx context.Context) (*Status, error) {
 	if !ok {
 		return &Status{Running: false}, nil
 	}
-	if req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.URL+"/api/stop", nil); err == nil {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.URL+"/api/stop", nil)
+	if err != nil {
+		return nil, err
+	}
+	if info.ControlToken != "" {
+		req.Header.Set("Authorization", "Bearer "+info.ControlToken)
+	} else {
 		req.Header.Set("X-Voodoo-Token", info.Token)
-		if resp, err := probeHTTP.Do(req); err == nil {
-			resp.Body.Close()
+	}
+	resp, err := controlHTTP.Do(req)
+	if err != nil {
+		if !connectionRefused(err) {
+			return nil, err
+		}
+	} else {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("sidecar stop: HTTP %d", resp.StatusCode)
 		}
 	}
-	removeInfoIfMatches(dataDir, info.PID, info.Token)
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
-		if _, err := probeStatus(ctx, info); err != nil {
-			break
+	// The foreground owner removes metadata only after all managed resources close.
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		// Polling with ReadFile denies FILE_SHARE_DELETE and can block the
+		// owner's unlink. Only touch metadata again under the startup lock.
+		if lock, lockErr := claim(filepath.Join(dataDir, ".sidecar.lock")); lockErr == nil {
+			err := removeInfoIfMatches(dataDir, info.PID, info.Token)
+			lock.Close()
+			if err != nil {
+				return nil, err
+			}
+			return &Status{Running: false, PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
 		}
-		time.Sleep(25 * time.Millisecond)
+		if _, err := os.Stat(filepath.Join(dataDir, infoFile)); errors.Is(err, os.ErrNotExist) {
+			return &Status{Running: false, PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+			return nil, errors.New("timed out waiting for Sidecar cleanup")
+		case <-tick.C:
+		}
 	}
-	return &Status{Running: false, PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
 }
 
 func probeStatus(ctx context.Context, info Info) (*Status, error) {
@@ -372,9 +452,20 @@ func loadInfo(dataDir string) (Info, bool) {
 	return info, true
 }
 
-func removeInfoIfMatches(dataDir string, pid int, token string) {
-	if info, ok := loadInfo(dataDir); ok && info.PID == pid && info.Token == token {
-		_ = os.Remove(filepath.Join(dataDir, infoFile))
+func removeInfoIfMatches(dataDir string, pid int, token string) error {
+	for attempt := 0; ; attempt++ {
+		info, ok := loadInfo(dataDir)
+		if !ok || info.PID != pid || info.Token != token {
+			return nil
+		}
+		err := os.Remove(filepath.Join(dataDir, infoFile))
+		if err == nil || os.IsNotExist(err) {
+			return nil
+		}
+		if attempt == 5 {
+			return err
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 }
 

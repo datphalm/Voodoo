@@ -438,7 +438,7 @@ func TestSidecarLifecycleHelpers(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- ServeForeground(ctx, 0)
+		errCh <- ServeForeground(ctx, 0, nil)
 	}()
 
 	var info *Info
@@ -471,4 +471,33 @@ func TestSidecarLifecycleHelpers(t *testing.T) {
 		t.Fatalf("expected inactive sidecar after stop, got %+v", info2)
 	}
 	_ = fmt.Sprint()
+}
+
+func TestStaleMetadataCleanup(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s, err := StartServer(Config{DataDir: target.DataDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := s.Info()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(target.DataDir(), infoFile)
+	if err := target.AtomicWriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale metadata remained: %v", err)
+	}
 }

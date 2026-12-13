@@ -114,7 +114,7 @@ func TestServePipeRoundTrip(t *testing.T) {
 		t.Fatalf("numeric ID did not round-trip: %#v", initResp["id"])
 	}
 	initRes := initResp["result"].(map[string]any)
-	if info := initRes["serverInfo"].(map[string]any); info["version"] != "0.2.0" {
+	if info := initRes["serverInfo"].(map[string]any); info["version"] != "0.3.0" {
 		t.Fatalf("unexpected server version: %v", info)
 	}
 	if initRes["protocolVersion"] != "2025-03-26" {
@@ -130,11 +130,11 @@ func TestServePipeRoundTrip(t *testing.T) {
 		t.Fatalf("string ID did not round-trip: %#v", listResp["id"])
 	}
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 8 {
-		t.Fatalf("expected 8 tools, got %d", len(tools))
+	if len(tools) != 18 {
+		t.Fatalf("expected 18 tools, got %d", len(tools))
 	}
 
-	for i, want := range []string{"scan_apps", "attach_app", "inspect_runtime", "eval_in_app", "apply_mod", "heal_mod", "rollback_mod", "manage_intercepts"} {
+	for i, want := range []string{"scan_apps", "attach_app", "inspect_runtime", "eval_in_app", "apply_mod", "heal_mod", "rollback_mod", "manage_intercepts", "query_graph", "inspect_vdp", "diff_state", "manage_branches", "inspect_wire", "inspect_wasm", "manage_expose", "compile_wish", "studio_status", "doctor_report"} {
 		if got := tools[i].(map[string]any)["name"]; got != want {
 			t.Fatalf("tool %d = %v, want %s", i+1, got, want)
 		}

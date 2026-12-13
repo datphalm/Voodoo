@@ -23,6 +23,7 @@ type busPeer struct {
 }
 
 type busHub struct {
+	event   func(string, string, json.RawMessage)
 	baseCtx context.Context
 	wg      *sync.WaitGroup
 	mu      sync.RWMutex
@@ -49,6 +50,9 @@ func (b *busHub) publish(topic, fromApp, fromID string, rawData json.RawMessage)
 		rawData = json.RawMessage("null")
 	}
 
+	if b.event != nil && fromID != "host" {
+		b.event(topic, fromApp, rawData)
+	}
 	b.mu.RLock()
 	var targets []*busPeer
 	for _, p := range b.peers {

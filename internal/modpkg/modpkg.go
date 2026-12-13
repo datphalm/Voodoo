@@ -15,6 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"voodoo/internal/cdp"
+	"voodoo/internal/runtime"
+	"voodoo/internal/sandbox"
 	"voodoo/internal/target"
 )
 
@@ -23,29 +26,9 @@ const (
 	maxEntryBytes    = 2 * 1024 * 1024
 )
 
-var daemonCaps = map[string]bool{"sidecar": true, "room": true, "bus": true, "state": true, "relay": true}
-
-type ModMeta struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Version      string   `json:"version"`
-	Description  string   `json:"description,omitempty"`
-	Entry        string   `json:"entry"`
-	Targets      []string `json:"targets"`
-	Capabilities []string `json:"capabilities,omitempty"`
-}
-
-type Anchors struct {
-	Selectors []string `json:"selectors,omitempty"`
-	Globals   []string `json:"globals,omitempty"`
-	Bridges   []string `json:"bridges,omitempty"`
-}
-
-type Manifest struct {
-	Intercepts []target.Intercept `json:"intercepts,omitempty"`
-	Mod        ModMeta            `json:"mod"`
-	Anchors    Anchors            `json:"anchors"`
-}
+type ModMeta = runtime.ModMeta
+type Anchors = runtime.Anchors
+type Manifest = runtime.Manifest
 
 type LoadedMod struct {
 	Manifest     Manifest
@@ -57,6 +40,8 @@ type LoadedMod struct {
 }
 
 type ApplyOptions struct {
+	SourceHWND   uintptr
+	Lock         bool
 	Source       string
 	AppQuery     string
 	Mode         target.InjectMode
@@ -96,7 +81,9 @@ func ParseManifest(data []byte) (Manifest, error) {
 			}
 			m.Intercepts = append(m.Intercepts, rule)
 		} else if k != "mod" && k != "anchors" {
-			return Manifest{}, fmt.Errorf("mod.toml: unsupported top-level key or section %q", k)
+			if err := decodeSection(&m, k, v); err != nil {
+				return Manifest{}, fmt.Errorf("mod.toml: [%s]: %w", k, err)
+			}
 		}
 	}
 
@@ -112,7 +99,17 @@ func ParseManifest(data []byte) (Manifest, error) {
 	}
 	sliceFields := map[string]*[]string{"targets": &m.Mod.Targets, "capabilities": &m.Mod.Capabilities}
 	for k, v := range modTbl {
-		if dst := strFields[k]; dst != nil {
+		if k == "schema" || k == "priority" {
+			n, valid := v.(int64)
+			if !valid || n < -1<<31 || n > 1<<31-1 || (k == "schema" && n != 3) {
+				return Manifest{}, fmt.Errorf("mod.toml: invalid mod.%s", k)
+			}
+			if k == "schema" {
+				m.Mod.Schema = int(n)
+			} else {
+				m.Mod.Priority = int32(n)
+			}
+		} else if dst := strFields[k]; dst != nil {
 			if *dst, ok = v.(string); !ok {
 				return Manifest{}, fmt.Errorf("mod.toml: mod.%s must be a string", k)
 			}
@@ -124,6 +121,13 @@ func ParseManifest(data []byte) (Manifest, error) {
 			return Manifest{}, fmt.Errorf("mod.toml: unknown [mod] key %q", k)
 		}
 	}
+
+	_, hasPriority := modTbl["priority"]
+	if m.Mod.Schema != 3 && (hasPriority || len(m.Rules) > 0 || len(m.Drivers) > 0 || m.Expose != nil || m.Layer != nil || m.Lock != nil) {
+		return Manifest{}, errors.New("mod.toml: v0.3 fields require mod.schema = 3")
+	}
+	slices.SortFunc(m.Rules, func(a, b runtime.Rule) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(m.Drivers, func(a, b runtime.DriverSpec) int { return strings.Compare(a.Name, b.Name) })
 
 	if rawAnchors, exists := raw["anchors"]; exists {
 		ancTbl, ok := rawAnchors.(map[string]any)
@@ -157,14 +161,16 @@ func ParseManifest(data []byte) (Manifest, error) {
 		m.Mod.Version = "0.1.0"
 	}
 	m.Mod.Description = strings.TrimSpace(m.Mod.Description)
-	if m.Mod.Entry == "" {
+	if m.Mod.Entry == "" && (m.Mod.Schema != 3 || (len(m.Rules) == 0 && len(m.Drivers) == 0 && m.Expose == nil && m.Layer == nil && len(m.Intercepts) == 0)) {
 		m.Mod.Entry = "mod.js"
 	}
-	cleanEntry, err := validateEntryPath(m.Mod.Entry)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("mod.toml: invalid mod.entry %q: %w", m.Mod.Entry, err)
+	if m.Mod.Entry != "" {
+		cleanEntry, err := validateEntryPath(m.Mod.Entry)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("mod.toml: invalid mod.entry %q: %w", m.Mod.Entry, err)
+		}
+		m.Mod.Entry = cleanEntry
 	}
-	m.Mod.Entry = cleanEntry
 
 	m.Mod.Targets = nonEmptyTrimmed(m.Mod.Targets)
 	if len(m.Mod.Targets) == 0 {
@@ -178,13 +184,13 @@ func ParseManifest(data []byte) (Manifest, error) {
 		if c == "" {
 			continue
 		}
-		if c != "net" && !daemonCaps[c] {
-			return Manifest{}, fmt.Errorf("mod.toml: unsupported capability %q", rawCap)
-		}
 		if !seenCap[c] {
 			seenCap[c] = true
 			caps = append(caps, c)
 		}
+	}
+	if _, err := sandbox.NewGate(m.Mod.Schema, caps); err != nil {
+		return Manifest{}, fmt.Errorf("mod.toml: %w", err)
 	}
 	m.Mod.Capabilities = caps
 	return m, nil
@@ -235,36 +241,6 @@ func parseIntercept(name string, section any) (target.Intercept, error) {
 	}
 	_, _, err := r.Compile()
 	return r, err
-}
-
-func (m Manifest) NeedsSidecar() bool {
-	for _, r := range m.Intercepts {
-		if r.Sandbox != "" {
-			return true
-		}
-	}
-	for _, c := range m.Mod.Capabilities {
-		if daemonCaps[c] {
-			return true
-		}
-	}
-	return false
-}
-
-func (m Manifest) MatchesApp(app target.App) bool {
-	for _, t := range m.Mod.Targets {
-		if t == "*" {
-			return true
-		}
-		q := normalizeTargetName(t)
-		if q == "" {
-			continue
-		}
-		if strings.EqualFold(app.ID, q) || strings.EqualFold(app.Name, q) || strings.EqualFold(app.Name, t) {
-			return true
-		}
-	}
-	return false
 }
 
 func Load(ctx context.Context, source string, client *http.Client) (*LoadedMod, error) {
@@ -342,6 +318,9 @@ func Load(ctx context.Context, source string, client *http.Client) (*LoadedMod, 
 			return nil, errors.New("mock bodies exceed 10 MiB")
 		}
 	}
+	if m.Mod.Entry == "" {
+		return &LoadedMod{Manifest: m, Dir: dir, ManifestPath: absManifest, Source: absManifest}, nil
+	}
 	entryPath, err := resolveContainedFile(dir, m.Mod.Entry)
 	if err != nil {
 		return nil, err
@@ -376,12 +355,25 @@ func Apply(ctx context.Context, drv target.Driver, resolve func(context.Context,
 	if err != nil {
 		return nil, err
 	}
+	if err := loaded.Validate(opts.Lock); err != nil {
+		return nil, err
+	}
+	if opts.SourceHWND != 0 && !slices.ContainsFunc(loaded.Manifest.Rules, func(r runtime.Rule) bool { return r.Action == "graft.attach" }) {
+		return nil, errors.New("--source requires a graft.attach rule")
+	}
+	if opts.Watch && (opts.Lock || loaded.Manifest.Lock != nil && loaded.Manifest.Lock.Required) {
+		return nil, errors.New("locked packages cannot hot-reload unverified files")
+	}
+	if loaded.Manifest.Mod.Schema == 3 && (opts.Watch || opts.Mode == target.ModeAsar) {
+		return nil, errors.New("schema 3 requires the live CDP mod stack")
+	}
 	apps, err := resolveApplyTargets(ctx, drv, resolve, loaded.Manifest, opts)
 	if err != nil {
 		return nil, err
 	}
 
 	inject := target.InjectOptions{
+		SourceHWND: opts.SourceHWND,
 		ScriptPath: loaded.EntryPath, Intercepts: loaded.Manifest.Intercepts,
 		Mode: opts.Mode, DryRun: opts.DryRun, Watch: opts.Watch && !opts.DryRun, Attach: opts.Attach,
 	}
@@ -410,11 +402,16 @@ func Apply(ctx context.Context, drv target.Driver, resolve func(context.Context,
 			}
 			return nil, drv.Watch(ctx, app, inject)
 		}
+		if inject.Mode == target.ModeCDP {
+			record := buildAppliedRecord(app.ID, false, inject.Mode, loaded)
+			inject.Mod = &record
+			inject.Locked = opts.Lock
+		}
 		res, err := drv.Inject(ctx, app, inject)
 		if err != nil {
 			return nil, err
 		}
-		if !opts.DryRun && res != nil {
+		if !opts.DryRun && res != nil && !res.Managed {
 			if err := target.SaveAppliedMod(buildAppliedRecord(app.ID, res.Isolated, res.Mode, loaded)); err != nil {
 				return nil, fmt.Errorf("injected into %s but could not record mod: %w", app.ID, err)
 			}
@@ -564,6 +561,9 @@ func loadRemote(ctx context.Context, rawURL string, baseClient *http.Client) (*L
 		return nil, err
 	}
 
+	if m.Mod.Schema == 3 {
+		return nil, errors.New("download and review schema 3 packages locally before running host rules")
+	}
 	for _, r := range m.Intercepts {
 		if r.BodyFile != "" {
 			return nil, errors.New("remote mods cannot use local body_file")
@@ -718,10 +718,30 @@ func isValidModID(id string) bool {
 	return true
 }
 
-func normalizeTargetName(s string) string {
-	t := strings.ToLower(strings.TrimSpace(s))
-	if t == "vscode" || t == "vs-code" {
-		return "code"
+func (l *LoadedMod) Validate(locked bool) error {
+	manifest := l.Manifest
+	if _, err := cdp.BinaryRules(&manifest, nil); err != nil {
+		return err
 	}
-	return t
+	if err := runtime.Validate(manifest); err != nil {
+		return err
+	}
+	if l.Manifest.Mod.Schema == 3 {
+		if manifest.Layer != nil && !manifest.Layer.ClickThrough {
+			return errors.New("package overlays must be click-through")
+		}
+		if manifest.Layer == nil && slices.ContainsFunc(manifest.Rules, func(r runtime.Rule) bool { return r.Action == "graft.attach" }) {
+			return errors.New("graft requires a package layer")
+		}
+		cache := filepath.Join(target.DataDir(), "cache", "mods")
+		real, _ := filepath.EvalSymlinks(l.ManifestPath)
+		root, _ := filepath.EvalSymlinks(cache)
+		if l.Cached || under(cache, l.ManifestPath) || root != "" && under(root, real) {
+			return errors.New("schema 3 host actions require a local mod package")
+		}
+	}
+	if locked || l.Manifest.Lock != nil && l.Manifest.Lock.Required {
+		return runtime.VerifyLock(l.Dir)
+	}
+	return nil
 }

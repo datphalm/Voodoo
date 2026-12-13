@@ -45,6 +45,7 @@ type attachedPage struct {
 type liveSession struct {
 	appID, tabID, navURL string
 	browser              bool
+	managed              bool
 	fetch                *interceptor
 
 	client *CDPClient
@@ -71,7 +72,7 @@ func startLiveSession(ctx context.Context, k keeperConfig, bundle string, sc *si
 	sessCtx, cancel := context.WithCancel(context.Background())
 	ls := &liveSession{
 		client: client,
-		appID:  k.AppID, tabID: k.TabID, navURL: k.URL, browser: k.Browser,
+		appID:  k.AppID, tabID: k.TabID, navURL: k.URL, browser: k.Browser, managed: k.Managed,
 		ctx:       sessCtx,
 		cancel:    cancel,
 		bundle:    bundle,
@@ -80,7 +81,7 @@ func startLiveSession(ctx context.Context, k keeperConfig, bundle string, sc *si
 		readyCh:   make(chan struct{}, 1),
 	}
 
-	if len(k.Intercepts) > 0 {
+	if len(k.Intercepts) > 0 || k.Managed {
 		ls.fetch, err = newInterceptor(ls, k.Intercepts, k.WSURL, sc)
 		if err != nil {
 			ls.Close()
@@ -343,7 +344,7 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 			return
 		}
 	}
-	if !ls.browser {
+	if !ls.browser && !ls.managed {
 		_ = ls.client.Call(callCtx, sid, "Page.setBypassCSP", map[string]any{"enabled": true}, nil)
 	}
 	if ls.fetch != nil {
@@ -530,6 +531,9 @@ func validKeeper(s target.Session) bool {
 }
 
 func notifyKeeper(ctx context.Context, sess target.Session) (int, bool, error) {
+	if sess.Managed {
+		return stopManaged(ctx, sess)
+	}
 	if !validKeeper(sess) {
 		return 0, false, nil
 	}
@@ -570,10 +574,14 @@ type bundleSidecar struct {
 }
 
 type bundleConfig struct {
-	Browser bool           `json:"browser,omitempty"`
-	Tab     string         `json:"tab,omitempty"`
-	App     string         `json:"app"`
-	Sidecar *bundleSidecar `json:"sidecar,omitempty"`
+	Mod          string         `json:"mod,omitempty"`
+	Schema       int            `json:"schema,omitempty"`
+	Priority     int32          `json:"priority,omitempty"`
+	Capabilities []string       `json:"capabilities,omitempty"`
+	Browser      bool           `json:"browser,omitempty"`
+	Tab          string         `json:"tab,omitempty"`
+	App          string         `json:"app"`
+	Sidecar      *bundleSidecar `json:"sidecar,omitempty"`
 }
 
 func resolveSidecar(ctx context.Context, autoStart bool) (*sidecar.Info, error) {

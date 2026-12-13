@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>voodoo Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="mark" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M1 5h7l8 14 8-14h7L18 28h-4L1 5Zm10 0h10l-5 9Z"/></symbol>
+    <symbol id="activity" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="graph" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></symbol>
+    <symbol id="wire" viewBox="0 0 24 24"><path d="M8 5H4v14h4M16 5h4v14h-4M9 10v4m3-6v8m3-6v4"/></symbol>
+    <symbol id="branches" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 7.5v9c0-7 12-2 12-9"/></symbol>
+    <symbol id="mods" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="mcp" viewBox="0 0 24 24"><path d="M4 5h16v14H4ZM8 9l3 3-3 3m6 0h3"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+    <symbol id="target" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-1.6 6M20 4v7h-7"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
+    <symbol id="undo" viewBox="0 0 24 24"><path d="M4 9h10a6 6 0 0 1 0 12H9M10 3 4 9l6 6"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="m6 4 14 8-14 8Z"/></symbol>
+    <symbol id="clear" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></symbol>
+  </svg>
+  <div id="gate">
+    <form id="login">
+      <div class="brand"><svg><use href="#mark"/></svg>voodoo <span>Studio</span></div>
+      <h1>Connect to Studio</h1>
+      <p>Enter the session token from <code>voodoo studio start</code>. It stays in this tab until you disconnect or reload.</p>
+      <label for="token">Session token</label>
+      <input id="token" type="password" required autofocus spellcheck="false" autocomplete="off" maxlength="256">
+      <button class="primary">Connect <svg><use href="#right"/></svg></button>
+      <div role="alert" id="login-error"></div>
+      <noscript>Enable JavaScript to connect.</noscript>
+    </form>
+  </div>
+  <div id="studio" hidden>
+    <aside>
+      <div class="brand"><svg><use href="#mark"/></svg>voodoo <span>Studio</span></div>
+      <nav aria-label="Workspace">
+        <button data-panel="activity" aria-current="page"><svg><use href="#activity"/></svg>Activity</button>
+        <button data-panel="graph"><svg><use href="#graph"/></svg>Semantic graph</button>
+        <button data-panel="wire"><svg><use href="#wire"/></svg>Wire inspector</button>
+        <button data-panel="branches"><svg><use href="#branches"/></svg>Branches</button>
+        <button data-panel="mods"><svg><use href="#mods"/></svg>Mod stack</button>
+        <button data-panel="mcp"><svg><use href="#mcp"/></svg>MCP activity</button>
+      </nav>
+      <div class="sidebar-end">
+        <span class="mono" id="address"></span>
+        <button id="disconnect"><svg><use href="#lock"/></svg>Disconnect</button>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <label class="scope"><svg><use href="#target"/></svg><select id="scope" aria-label="Active target"></select></label>
+        <span id="status" role="status">Connecting</span>
+        <button id="reload" title="Refresh targets and current view" aria-label="Refresh"><svg><use href="#refresh"/></svg></button>
+        <button id="logout" title="Disconnect" aria-label="Disconnect"><svg><use href="#lock"/></svg></button>
+      </header>
+      <div class="content">
+        <div class="heading"><h1 id="heading">Activity</h1><span id="feedback" role="status"></span></div>
+        <section id="panel-activity" aria-label="Activity">
+          <div class="split overview">
+            <article>
+              <div class="bar"><h2>Connected targets</h2><span class="count" id="target-count"></span></div>
+              <div id="targets" class="scroll"></div>
+            </article>
+            <article class="rate">
+              <div class="bar"><h2>Bus traffic</h2><span class="muted">Last 60 seconds</span></div>
+              <div class="metric"><strong id="rate">0</strong> events / s</div>
+              <svg viewBox="0 0 360 58" preserveAspectRatio="none" id="chart" role="img" aria-label="Events per second over one minute"></svg>
+            </article>
+          </div>
+          <article id="bus-log"></article>
+        </section>
+        <section id="panel-graph" aria-label="Semantic graph" hidden>
+          <div class="split graph-grid">
+            <article>
+              <div class="bar">
+                <label class="filter"><svg><use href="#search"/></svg><input type="search" id="node-filter" placeholder="Find a node" aria-label="Find a node"></label>
+                <span class="count" id="node-count"></span>
+              </div>
+              <div id="nodes" class="scroll"></div>
+            </article>
+            <article><div class="bar"><h2>Node inspector</h2><button id="copy-node" disabled>Copy ID</button></div><div id="node-info" class="scroll"></div></article>
+          </div>
+        </section>
+        <section id="panel-wire" aria-label="Wire inspector" hidden>
+          <article>
+            <form id="decode">
+              <div class="bar">
+                <select id="format" aria-label="Binary format"><option value="wasm">WebAssembly</option><option value="protobuf">Protobuf</option><option value="msgpack">MessagePack</option></select>
+                <select id="frames" aria-label="Captured frames"></select>
+                <button type="button" id="choose">Open file</button>
+                <input id="file" type="file" hidden>
+                <button class="primary">Inspect</button>
+              </div>
+              <textarea id="hex" maxlength="31457280" aria-label="Hexadecimal input" spellcheck="false" placeholder="Paste hexadecimal bytes or drop a file here"></textarea>
+              <div id="file-info" class="mono">Maximum file size 10 MiB</div>
+            </form>
+          </article>
+          <div class="split wire-grid">
+            <article><div class="bar"><h2>Decoded structure</h2></div><div id="decoded" class="scroll"></div></article>
+            <article><div class="bar"><h2>Bytes</h2><span class="mono" id="size"></span></div><pre id="dump" class="scroll"></pre></article>
+          </div>
+        </section>
+        <section id="panel-branches" aria-label="State branches" hidden>
+          <article><div class="bar"><h2>Branch history</h2><span class="current-key">Checked out</span></div><div id="dag" class="scroll"></div></article>
+          <article><div class="bar"><h2>Branches</h2><span class="count" id="branch-count"></span></div><div id="branch-list"></div></article>
+        </section>
+        <section id="panel-mods" aria-label="Mod stack" hidden>
+          <article><div class="bar"><h2>Active mods</h2><span class="count" id="mod-count"></span><span class="muted">In execution order</span></div><div id="mod-list"></div></article>
+        </section>
+        <section id="panel-mcp" aria-label="MCP tool activity" hidden>
+          <article id="mcp-log"></article>
+        </section>
+      </div>
+    </main>
+    <dialog id="confirm">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-text"></p>
+        <div class="actions"><button value="cancel" autofocus>Cancel</button><button id="accept" value="ok" class="primary"></button></div>
+      </form>
+    </dialog>
+  </div>
+</body>
+</html>

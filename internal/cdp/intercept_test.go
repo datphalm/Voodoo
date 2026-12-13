@@ -14,17 +14,18 @@ import (
 
 	"github.com/coder/websocket"
 
+	"voodoo/internal/runtime"
 	"voodoo/internal/target"
 )
 
 func TestBoundedRewrite(t *testing.T) {
 	for _, rx := range []*regexp.Regexp{nil, regexp.MustCompile("a+")} {
-		r := rule{Intercept: target.Intercept{ReplaceFrom: "a", ReplaceTo: "b"}, replace: rx}
-		if got := string(r.rewrite([]byte("a,a"))); got != "b,b" {
+		r := target.Intercept{ReplaceFrom: "a", ReplaceTo: "b", Regex: rx != nil}
+		if got, err := runtime.RewriteBody([]byte("a,a"), r, rx); err != nil || string(got) != "b,b" {
 			t.Error(got)
 		}
 		r.ReplaceTo = strings.Repeat("x", 1<<15)
-		if r.rewrite(bytes.Repeat([]byte("a,"), 400)) != nil {
+		if _, err := runtime.RewriteBody(bytes.Repeat([]byte("a,"), 400), r, rx); err == nil {
 			t.Fatal("rewrite exceeded cap")
 		}
 	}

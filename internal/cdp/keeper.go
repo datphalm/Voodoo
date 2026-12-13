@@ -22,7 +22,7 @@ import (
 
 type keeperConfig struct {
 	AppID, WSURL, ScriptPath, TabID, URL string
-	Isolated, Browser                    bool
+	Isolated, Browser, Managed           bool
 	Timeout                              time.Duration
 	Intercepts                           []target.Intercept
 }
@@ -37,15 +37,18 @@ func (d *Runtime) Inject(ctx context.Context, app target.App, opts target.Inject
 	if opts.Mode == target.ModeAsar {
 		return nil, errors.New("ASAR requires an Electron target")
 	}
-	if opts.ScriptPath == "" {
+	path := opts.ScriptPath
+	var err error
+	if path != "" {
+		path, err = filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		if stat, err := os.Stat(path); err != nil || !stat.Mode().IsRegular() {
+			return nil, fmt.Errorf("invalid script path %q", path)
+		}
+	} else if opts.Mod == nil {
 		return nil, errors.New("script path is required")
-	}
-	path, err := filepath.Abs(opts.ScriptPath)
-	if err != nil {
-		return nil, err
-	}
-	if stat, err := os.Stat(path); err != nil || !stat.Mode().IsRegular() {
-		return nil, fmt.Errorf("invalid script path %q", path)
 	}
 	if err := ValidateURL(opts.Attach.URL); err != nil {
 		return nil, err
@@ -53,6 +56,15 @@ func (d *Runtime) Inject(ctx context.Context, app target.App, opts target.Inject
 	browser := app.Kind == target.KindChromium
 	if !browser && opts.Attach.URL != "" {
 		return nil, errors.New("--url requires Chromium")
+	}
+	if opts.DryRun {
+		if opts.Attach.Port < 0 || opts.Attach.Port > 65535 {
+			return nil, errors.New("invalid CDP port")
+		}
+		if browser && (opts.Attach.Relaunch || app.ActivePort != 0 && (opts.Attach.Isolated || opts.Attach.Port != app.ActivePort)) {
+			return nil, errors.New("invalid Chromium attach options")
+		}
+		return &target.InjectResult{AppID: app.ID, Mode: target.ModeCDP, Isolated: opts.Attach.Isolated || app.RequiresIsolation(), Port: opts.Attach.Port, ScriptPath: path, DryRun: true, ElapsedMs: float64(time.Since(start).Microseconds()) / 1000}, nil
 	}
 	if opts.Attach.Timeout <= 0 {
 		opts.Attach.Timeout = 20 * time.Second
@@ -63,17 +75,16 @@ func (d *Runtime) Inject(ctx context.Context, app target.App, opts target.Inject
 	if err != nil {
 		return nil, err
 	}
-	out := &target.InjectResult{AppID: app.ID, Mode: target.ModeCDP, Isolated: res.Isolated, PID: res.PID, Port: res.Port, ScriptPath: path, DryRun: opts.DryRun}
-	if opts.DryRun {
-		out.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000
-		return out, nil
-	}
+	out := &target.InjectResult{AppID: app.ID, Mode: target.ModeCDP, Isolated: res.Isolated, PID: res.PID, Port: res.Port, ScriptPath: path}
 	config := keeperConfig{AppID: app.ID, WSURL: res.BrowserWSURL, ScriptPath: path, Isolated: res.Isolated, Browser: browser, URL: opts.Attach.URL, Timeout: opts.Attach.Timeout, Intercepts: opts.Intercepts}
 	if browser || opts.Attach.Tab != "" {
 		if err := SelectTab(ctx, res, opts.Attach, true); err != nil {
 			return nil, err
 		}
 		config.TabID = res.Targets[0].ID
+	}
+	if opts.Mod != nil && !opts.Watch {
+		return installManaged(ctx, opts, config, out, start)
 	}
 	sc, err := resolveSidecar(ctx, opts.Sidecar)
 	if err != nil {
@@ -133,6 +144,16 @@ func UndoLive(ctx context.Context, app target.App, opts target.UndoOptions) (*ta
 	pages, ok, err := notifyKeeper(ctx, prev)
 	if err != nil {
 		return nil, false, err
+	}
+	// Graph watches, branches and native resources can outlive the last
+	// package, or be created without a page-script keeper at all.
+	if !prev.Managed && prev.AppID != "" {
+		n, released, err := stopManaged(ctx, prev)
+		if err != nil {
+			return nil, false, err
+		}
+		pages = max(pages, n)
+		ok = ok || released
 	}
 	if !ok && (app.Kind != target.KindChromium || prev.TabID != "") {
 		if res, reused := Reuse(ctx, app, target.AttachOptions{Isolated: isolated}); reused {

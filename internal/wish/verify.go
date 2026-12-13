@@ -1,0 +1,113 @@
+package wish
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"voodoo/internal/graph"
+	"voodoo/internal/modpkg"
+)
+
+// Verify revalidates the artifact against the current node. Only the generated
+// declarative rule can run here. Bus delivery is explicit and cannot be recalled.
+func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish func(context.Context, string, json.RawMessage) error) (err error) {
+	m, err := modpkg.ParseManifest(manifest)
+	if err != nil {
+		return err
+	}
+	if len(m.Mod.Targets) != 1 || len(m.Rules) != 1 {
+		return errors.New("expected a single compiled wish rule")
+	}
+	r := m.Rules[0]
+	var args arguments
+	if err := json.Unmarshal([]byte(r.Args), &args); err != nil {
+		return err
+	}
+	spec := Spec{ID: m.Mod.ID, Target: m.Mod.Targets[0], Priority: m.Mod.Priority, Selector: r.Selector, Action: r.Action, Name: args.Name, Topic: args.Topic, Value: args.Value, Args: args.Args}
+	var n graph.Node
+	if r.Action == "bus.publish" {
+		if publish == nil {
+			return errors.New("wish verification needs a bus publisher")
+		}
+		spec.Value = args.Data
+	} else {
+		if p == nil {
+			return errors.New("wish verification needs a live graph")
+		}
+		nodes, err := p.Query(ctx, graph.Selector{CSS: r.Selector})
+		if err != nil {
+			return err
+		}
+		for _, candidate := range nodes {
+			if args.Node != "" && args.Node != candidate.ID {
+				continue
+			}
+			if n.ID != "" {
+				return errors.New("ambiguous wish selector")
+			}
+			n = candidate
+		}
+		spec.Snapshot = []graph.Node{n}
+	}
+	compiled, err := Compile(ctx, spec, nil)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(bytes.ReplaceAll(manifest, []byte("\r\n"), []byte("\n")), compiled.Manifest) {
+		return errors.New("manifest differs from generated wish artifact")
+	}
+	if r.Action == "bus.publish" {
+		return publish(ctx, args.Topic, args.Data)
+	}
+	ctx = graph.WithOwner(ctx, "wish")
+	var result graph.Effect
+	var before graph.StateCell
+	ref := graph.CellRef{Node: n.ID, Name: args.Name}
+	if r.Action == "graph.write" {
+		before, err = p.Read(ctx, ref)
+		if err != nil {
+			return err
+		}
+		if !before.Writable {
+			return errors.New("state is no longer writable")
+		}
+		result, err = p.Write(ctx, graph.Write{Cell: ref, Value: args.Value, Expected: &before.Revision})
+	} else {
+		result, err = p.Invoke(ctx, graph.Action{Node: n.ID, Name: args.Name, Args: args.Args})
+	}
+	if result.UndoID == "" {
+		return errors.Join(err, errors.New("missing rollback handle"))
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if undoErr := p.Rollback(cleanup, result.UndoID); undoErr != nil {
+			err = errors.Join(err, undoErr)
+			return
+		}
+		if r.Action == "graph.write" {
+			cell, readErr := p.Read(cleanup, ref)
+			if readErr != nil || !sameJSON(cell.Value, before.Value) {
+				err = errors.Join(err, readErr, errors.New("state restoration mismatch"))
+			}
+		}
+	}()
+	if err != nil {
+		return err
+	}
+	if r.Action == "graph.write" {
+		after, readErr := p.Read(ctx, ref)
+		if readErr != nil {
+			return readErr
+		}
+		if !sameJSON(after.Value, args.Value) {
+			return errors.New("state verification failed")
+		}
+	} else if result.Value != nil && !json.Valid(result.Value) {
+		return errors.New("invalid action result")
+	}
+	return nil
+}

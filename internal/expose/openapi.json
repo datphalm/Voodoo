@@ -1,0 +1,55 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "voodoo session", "version": "0.3.0"},
+  "security": [{"bearer": []}],
+  "paths": {
+    "/graph": {"get": {
+      "operationId": "queryGraph",
+      "parameters": [
+        {"in":"query","name":"selector","schema":{"type":"string"}},
+        {"in":"query","name":"kind","schema":{"enum":["cdp","uia","vdp"]}},
+        {"in":"query","name":"provider","schema":{"type":"string"}}
+      ],
+      "responses": {"200":{"$ref":"#/components/responses/Nodes"}}
+    }},
+    "/graph/query": {"post": {
+      "operationId":"matchGraph",
+      "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Selector"}}}},
+      "responses":{"200":{"$ref":"#/components/responses/Nodes"}}
+    }},
+    "/state/read": {"post": {
+      "operationId":"readCell",
+      "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CellRef"}}}},
+      "responses":{"200":{"description":"Projected cell","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Cell"}}}}}
+    }},
+    "/state/write": {"post": {
+      "operationId":"writeCell",
+      "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["cell","value"],"properties":{"cell":{"$ref":"#/components/schemas/CellRef"},"value":{},"expected":{"type":"integer","minimum":0}}}}}},
+      "responses":{"200":{"$ref":"#/components/responses/Effect"}}
+    }},
+    "/actions/invoke": {"post": {
+      "operationId":"invokeAction",
+      "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["node","name"],"properties":{"node":{"type":"string"},"name":{"type":"string"},"args":{}}}}}},
+      "responses":{"200":{"$ref":"#/components/responses/Effect"}}
+    }},
+    "/bus/publish": {"post": {
+      "operationId":"publishEvent",
+      "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["topic","data"],"properties":{"topic":{"type":"string","maxLength":128},"data":{}}}}}},
+      "responses":{"200":{"description":"Published topic"}}
+    }},
+    "/events":{"get":{"operationId":"streamEvents","description":"WebSocket upgrade with an Authorization bearer header. Receives one graph or bus event per UTF-8 JSON message.","responses":{"101":{"description":"Subscribed"}}}}
+  },
+  "components": {
+    "securitySchemes":{"bearer":{"type":"http","scheme":"bearer"}},
+    "responses": {
+      "Nodes":{"description":"Visible nodes","content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Node"}}}}},
+      "Effect":{"description":"Result with private undo handle withheld","content":{"application/json":{"schema":{"type":"object","properties":{"value":{}}}}}}
+    },
+    "schemas":{
+      "Selector":{"type":"object","properties":{"provider":{"type":"string"},"kind":{"enum":["cdp","uia","vdp"]},"css":{"type":"string"},"attributes":{"type":"object"}}},
+      "CellRef":{"type":"object","required":["node","name"],"properties":{"node":{"type":"string"},"name":{"type":"string"}}},
+      "Cell":{"type":"object","properties":{"name":{"type":"string"},"value":{},"revision":{"type":"integer"},"writable":{"type":"boolean"}}},
+      "Node":{"type":"object","properties":{"id":{"type":"string"},"parent":{"type":"string"},"provider":{"type":"string"},"kind":{"type":"string"},"role":{"type":"string"},"name":{"type":"string"},"attributes":{"type":"object"},"actions":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"schema":{},"reversible":{"type":"boolean"}}}},"cells":{"type":"array","items":{"$ref":"#/components/schemas/Cell"}},"revision":{"type":"integer"}}}
+    }
+  }
+}

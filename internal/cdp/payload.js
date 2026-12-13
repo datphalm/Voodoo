@@ -11,18 +11,53 @@
     : null;
   const scSig = sc ? (sc.url + "|" + sc.token.slice(0, 8)) : "";
 
-  const prev = window.__voodoo;
+  const modID = cfg.mod || "";
+  let root = window.__voodoo;
+  if (modID && !root?.mods) {
+    root?.teardown?.();
+    root = {
+      mods: new Map(), chains: new WeakMap(), doc: document, app: appId, active: true,
+      fetch: window.fetch?.bind(window), ws: window.WebSocket,
+      teardown() {
+        for (const mod of [...this.mods.values()].reverse()) mod.teardown();
+        this.active = false;
+        if (window.__voodoo === this) delete window.__voodoo;
+      },
+      refresh() {
+        const last = [...this.mods.values()].at(-1);
+        for (const key of ["rev", "script", "sidecar", "sidecarSig"]) this[key] = last?.[key];
+      }
+    };
+    window.__voodoo = root;
+  }
+  const prev = modID ? root.mods.get(modID) : root;
   if (prev && prev.active && prev.rev === REV && prev.sidecarSig === scSig && prev.doc === document) {
     return { ok: true, dedup: true, rev: REV };
   }
-  // Tear down prior mod BEFORE capturing native primitives so hot-reload never snapshots patched hooks.
-  if (prev && typeof prev.teardown === "function") {
-    try { prev.teardown(); } catch (_) {}
+  if (prev && typeof prev.teardown === "function") prev.teardown();
+
+  const NativeFetch = modID ? root.fetch : window.fetch?.bind(window);
+  const NativeWS = modID ? root.ws : window.WebSocket;
+  const chains = modID ? root.chains : new WeakMap();
+
+  function compose(chain) {
+    let value = chain.original;
+    for (const patch of chain.entries) {
+      if (!("output" in patch) || patch.input !== value) {
+        const next = patch.wrapper(value);
+        patch.input = value;
+        patch.output = next;
+      }
+      value = patch.output;
+    }
+    if (chain.entries.length) {
+      if (!Reflect.set(chain.obj, chain.key, value) || chain.obj[chain.key] !== value) throw Error("Cannot patch " + String(chain.key));
+    } else {
+      if (chain.descriptor) Object.defineProperty(chain.obj, chain.key, chain.descriptor);
+      else delete chain.obj[chain.key];
+      chains.get(chain.obj).delete(chain.key);
+    }
   }
-
-  const NativeFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
-  const NativeWS = typeof window.WebSocket === "function" ? window.WebSocket : null;
-
   const ac = new AbortController();
   const nodes = new Set();
   const cleanups = [];
@@ -56,14 +91,12 @@
       timeouts.clear();
       for (const obs of observers) { try { obs.disconnect(); } catch (_) {} }
       observers.clear();
-      while (patches.length > 0) {
-        const p = patches.pop();
-        try {
-          if (p.hadOwn) p.obj[p.key] = p.orig;
-          else delete p.obj[p.key];
-        } catch (_) {}
+      while (patches.length) {
+        const patch = patches.pop();
+        removeArrayItem(patch.chain.entries, patch);
+        try { compose(patch.chain); } catch (err) { console.error(err); }
       }
-      if (typeof window.__voodooCleanup === "function") {
+      if (!modID && typeof window.__voodooCleanup === "function") {
         const fn = window.__voodooCleanup;
         delete window.__voodooCleanup;
         try { fn(); } catch (_) {}
@@ -73,11 +106,16 @@
       }
       for (const el of nodes) { try { el.remove(); } catch (_) {} }
       nodes.clear();
-      try { document.querySelectorAll("[data-voodoo]").forEach(function (el) { el.remove(); }); } catch (_) {}
-      if (window.__voodoo === state) delete window.__voodoo;
+      if (modID) {
+        if (root.mods.get(modID) === state) root.mods.delete(modID);
+        root.refresh();
+      } else if (window.__voodoo === state) delete window.__voodoo;
     }
   };
-  window.__voodoo = state;
+  if (modID) {
+    root.mods.set(modID, state);
+    root.refresh();
+  } else window.__voodoo = state;
 
   function requireSidecar() {
     if (!sc) throw new Error("voodoo sidecar is not active — run 'voodoo sidecar start' or inject with '--sidecar'");
@@ -245,10 +283,22 @@
       return observer;
     },
     patch: function (obj, key, wrapper) {
-      const hadOwn = Object.prototype.hasOwnProperty.call(obj, key);
+      if (!state.active) throw Error("Mod is stopping");
+      let table = chains.get(obj);
+      if (!table) chains.set(obj, table = new Map());
+      let chain = table.get(key);
+      if (!chain) {
+        const descriptor = Object.getOwnPropertyDescriptor(obj, key);
+        if (descriptor && !("value" in descriptor)) throw Error("Accessor patches require an explicit cleanup");
+        chain = {obj, key, descriptor, original: obj[key], entries: []};
+        table.set(key, chain);
+      }
       const orig = obj[key];
-      patches.push({ obj: obj, key: key, hadOwn: hadOwn, orig: orig });
-      obj[key] = wrapper(orig);
+      const patch = {chain, wrapper, modID, priority: cfg.priority || 0};
+      chain.entries.push(patch);
+      chain.entries.sort((a,b) => a.priority-b.priority || (a.modID < b.modID ? -1 : a.modID > b.modID ? 1 : 0));
+      try { compose(chain); } catch (err) { removeArrayItem(chain.entries, patch); compose(chain); throw err; }
+      patches.push(patch);
       return orig;
     },
     room: function (roomId, opts) {
@@ -611,6 +661,15 @@
         }
       };
     };
+  }
+
+  if (cfg.schema === 3) {
+    const caps = new Set(cfg.capabilities);
+    if (!caps.has("bus")) delete api.bus;
+    if (!caps.has("state")) delete api.state;
+    if (!caps.has("room")) delete api.room;
+    delete api.sidecar;
+    delete api.net;
   }
 
   if (document.readyState === "loading" && !document.body) {

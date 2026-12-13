@@ -19,6 +19,7 @@ import (
 	"voodoo/internal/electron"
 	"voodoo/internal/mcp"
 	"voodoo/internal/modpkg"
+	"voodoo/internal/session"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
 )
@@ -34,6 +35,8 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
+	case "vdp", "graph", "diff", "branch", "replay", "expose", "wish", "layer", "graft", "ghost", "uia", "relay", "studio", "doctor", "wasm", "proto":
+		err = runV3(ctx, os.Args[1], os.Args[2:])
 	case "scan":
 		err = runScan(ctx, drv, os.Args[2:])
 	case "attach":
@@ -79,14 +82,26 @@ Usage:
   voodoo scan [--json]
   voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json] [-- args...]
   voodoo inject <app-or-path> <script.js> [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
-  voodoo apply <dir-or-toml-or-url> [app] [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
+  voodoo apply <dir-or-toml-or-url> [app] [--lock] [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
   voodoo watch <app-or-path> <script.js> [--sidecar] [--port N] [--relaunch] [--isolated] [--timeout 20s]
-  voodoo undo <app-or-path> [--isolated] [--relaunch] [--json]
+  voodoo undo [app-or-path|mod-id] [--mod id] [--app app] [--isolated] [--relaunch] [--json]
   voodoo inspect <app-or-path> [--dom] [--selector CSS] [--depth N] [--globals] [--modules] [--net] [--console] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
-  voodoo heal <mod-path-or-id> [app] [--prompt] [--duration 500ms] [--target SUBSTR] [--port N] [--isolated] [--timeout 15s] [--json]
+  voodoo heal <mod-path-or-id> [app] [--deep] [--prompt] [--duration 500ms] [--target SUBSTR] [--port N] [--isolated] [--timeout 15s] [--json]
   voodoo clone <app-or-path> [--out dir] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
   voodoo sidecar [start|stop|status] [--port N] [--foreground] [--json]
   voodoo mcp
+
+Runtime commands:
+  voodoo vdp connect|list|disconnect        voodoo graph query|read|write|invoke|watch
+  voodoo wasm inspect|export-memory|set-global|count|restore
+  voodoo proto inspect|edit                 voodoo replay record|serve|stop
+  voodoo diff capture|compare|drop               voodoo branch list|fork|checkout|rewind|diff|merge|checkpoint
+  voodoo expose start|status|stop           voodoo wish compile|verify
+  voodoo layer attach|list|detach           voodoo graft attach|list|detach
+  voodoo ghost click|key|text               voodoo uia tree|query
+  voodoo relay serve|join|leave|status             voodoo studio start|status|stop
+  voodoo doctor [--out report.json]
+  voodoo <command> --help
 
 Chrome, Edge, Brave, Discord and Obsidian use dedicated profiles for live sessions.
 Select one page with --tab ID-or-substring. In Chromium, --url http(s)://... opens
@@ -310,6 +325,8 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 	reordered, passthrough := splitPassthrough(args)
 	fs := flag.NewFlagSet("apply", flag.ContinueOnError)
 	af := bindAttachFlags(fs, 20*time.Second)
+	source := fs.Uint64("source", 0, "explicit graft source HWND, decimal or 0x...")
+	lock := fs.Bool("lock", false, "verify voodoo.lock before any target mutation")
 	watch := fs.Bool("watch", false, "watch mod entry and hot-reload on save")
 	useSidecar := fs.Bool("sidecar", false, "force local sidecar superpower server")
 	asar := fs.Bool("asar", false, "offline reversible ASAR/unpacked patch fallback")
@@ -317,7 +334,7 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 	jsonOut := fs.Bool("json", false, "output JSON")
 
 	bools := map[string]bool{
-		"watch": true, "sidecar": true, "asar": true, "dry-run": true,
+		"lock": true, "watch": true, "sidecar": true, "asar": true, "dry-run": true,
 		"relaunch": true, "isolated": true, "json": true,
 	}
 	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
@@ -331,8 +348,13 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 	if *asar {
 		mode = target.ModeAsar
 	}
+	if *source > 1<<32-1 {
+		return errors.New("invalid source HWND")
+	}
 	res, err := modpkg.Apply(ctx, drv, appResolver(drv), modpkg.ApplyOptions{
+		SourceHWND:   uintptr(*source),
 		Source:       fs.Arg(0),
+		Lock:         *lock,
 		AppQuery:     fs.Arg(1),
 		Mode:         mode,
 		Watch:        *watch,
@@ -374,12 +396,13 @@ func runHeal(ctx context.Context, drv target.Driver, args []string) error {
 	reordered, passthrough := splitPassthrough(args)
 	fs := flag.NewFlagSet("heal", flag.ContinueOnError)
 	af := bindAttachFlags(fs, 15*time.Second)
+	deep := fs.Bool("deep", false, "recover selectors and JS anchors from a live baseline")
 	promptOnly := fs.Bool("prompt", false, "emit agent-ready repair prompt")
 	duration := fs.Duration("duration", 500*time.Millisecond, "console/exception capture window")
 	targetSub := fs.String("target", "", "substring filter matching target ID, title, or URL")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	bools := map[string]bool{"prompt": true, "relaunch": true, "isolated": true, "json": true}
+	bools := map[string]bool{"deep": true, "prompt": true, "relaunch": true, "isolated": true, "json": true}
 	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
 		return err
 	}
@@ -393,6 +416,7 @@ func runHeal(ctx context.Context, drv target.Driver, args []string) error {
 		Target:        *targetSub,
 		Duration:      *duration,
 		IncludePrompt: *promptOnly,
+		Deep:          *deep,
 		Attach:        af.options(passthrough),
 	})
 	if err != nil {
@@ -513,6 +537,8 @@ func runWatch(ctx context.Context, drv target.Driver, args []string) error {
 
 func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 	fs := flag.NewFlagSet("undo", flag.ContinueOnError)
+	mod := fs.String("mod", "", "specific package ID")
+	appName := fs.String("app", "", "limit mod undo to this target")
 	isolated := fs.Bool("isolated", false, "target isolated session")
 	relaunch := fs.Bool("relaunch", false, "close running instance if needed to restore ASAR")
 	jsonOut := fs.Bool("json", false, "output JSON")
@@ -520,13 +546,49 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 	if err := fs.Parse(reorderFlags(args, map[string]bool{"isolated": true, "relaunch": true, "json": true})); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: voodoo undo <app-or-path> [--isolated] [--relaunch]")
+	if fs.NArg() > 1 || *mod != "" && fs.NArg() != 0 {
+		return errors.New("usage: voodoo undo [app-or-mod-id] or --mod id [--app app]")
 	}
-
-	app, err := resolveApp(ctx, drv, fs.Arg(0))
-	if err != nil {
-		return err
+	if fs.NArg() == 0 && *mod == "" {
+		if *appName != "" || *isolated {
+			return errors.New("specify an app or mod")
+		}
+		result, err := session.UndoAll(ctx, drv, appResolver(drv), *relaunch)
+		if err != nil {
+			return err
+		}
+		return writeJSON(result)
+	}
+	var app target.App
+	var err error
+	if *mod == "" {
+		app, err = resolveApp(ctx, drv, fs.Arg(0))
+		if err != nil {
+			*mod = fs.Arg(0)
+		}
+	}
+	if *mod != "" {
+		for _, rec := range target.LoadAppliedMods() {
+			if rec.ModID != *mod || (*appName != "" && rec.AppID != *appName) || (*isolated && !rec.Isolated) {
+				continue
+			}
+			if rec.Mode == target.ModeAsar {
+				a, e := resolveApp(ctx, drv, rec.AppID)
+				if e != nil {
+					return e
+				}
+				result, e := drv.Undo(ctx, a, target.UndoOptions{Relaunch: *relaunch})
+				if e != nil {
+					return e
+				}
+				return writeJSON(result)
+			}
+		}
+		result, e := session.Do(ctx, "undo.mod", session.Request{Target: session.TargetKey(*appName, *isolated), Name: *mod})
+		if e != nil {
+			return e
+		}
+		return writeJSON(result)
 	}
 	res, err := drv.Undo(ctx, app, target.UndoOptions{
 		Isolated: *isolated,
@@ -627,7 +689,7 @@ func runSidecar(ctx context.Context, args []string) error {
 		if *foreground {
 			sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return sidecar.ServeForeground(sigCtx, *port)
+			return sidecar.ServeForeground(sigCtx, *port, session.New)
 		}
 		_, st, err := sidecar.Ensure(ctx, *port)
 		if err != nil {

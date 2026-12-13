@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"voodoo/internal/runtime"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
 )
@@ -40,6 +41,8 @@ type header struct {
 }
 
 type rule struct {
+	mod    string
+	binary *BinaryRule
 	target.Intercept
 	pattern, replace *regexp.Regexp
 	enabled          atomic.Bool
@@ -47,7 +50,7 @@ type rule struct {
 }
 type interceptor struct {
 	client   *CDPClient
-	rules    []*rule
+	rules    atomic.Pointer[[]*rule]
 	sc       *sidecar.Info
 	cdpPort  string
 	mu       sync.Mutex
@@ -60,18 +63,15 @@ func newInterceptor(ls *liveSession, rules []target.Intercept, wsURL string, sc 
 		return nil, err
 	}
 	f := &interceptor{client: ls.client, sc: sc, cdpPort: u.Port()}
+	compiled := make([]*rule, 0, len(rules))
 	for _, r := range rules {
-		pattern, replace, err := r.Compile()
+		x, err := compileRule(r, sc)
 		if err != nil {
 			return nil, err
 		}
-		if r.Sandbox != "" && sc == nil {
-			return nil, errors.New("sandbox requires a running Sidecar")
-		}
-		x := &rule{Intercept: r, pattern: pattern, replace: replace}
-		x.enabled.Store(true)
-		f.rules = append(f.rules, x)
+		compiled = append(compiled, x)
 	}
+	f.rules.Store(&compiled)
 	for range 8 {
 		ls.wg.Go(func() {
 			for {
@@ -89,6 +89,41 @@ func newInterceptor(ls *liveSession, rules []target.Intercept, wsURL string, sc 
 	return f, nil
 }
 
+func compileRule(r target.Intercept, sc *sidecar.Info) (*rule, error) {
+	pattern, replace, err := r.Compile()
+	if err != nil {
+		return nil, err
+	}
+	if r.Sandbox != "" && sc == nil {
+		return nil, errors.New("sandbox requires a running Sidecar")
+	}
+	x := &rule{Intercept: r, pattern: pattern, replace: replace}
+	x.enabled.Store(true)
+	return x, nil
+}
+
+func (f *interceptor) setRules(ctx context.Context, rules []*rule) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	old := f.rules.Swap(&rules)
+	if err := f.configureAll(ctx); err != nil {
+		f.rules.Store(old)
+		repair, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return errors.Join(err, f.configureAll(repair))
+	}
+	return nil
+}
+
+func (f *interceptor) configureAll(ctx context.Context) error {
+	var err error
+	f.sessions.Range(func(sid, _ any) bool {
+		err = f.configure(ctx, sid.(string))
+		return err == nil
+	})
+	return err
+}
+
 func (f *interceptor) attach(ctx context.Context, sid string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -96,10 +131,18 @@ func (f *interceptor) attach(ctx context.Context, sid string) error {
 	return f.configure(ctx, sid)
 }
 func (f *interceptor) configure(ctx context.Context, sid string) error {
-	patterns := make([]map[string]string, 0, len(f.rules))
-	for _, r := range f.rules {
+	patterns := make([]map[string]string, 0, len(*f.rules.Load()))
+	for _, r := range *f.rules.Load() {
 		if r.enabled.Load() {
-			patterns = append(patterns, map[string]string{"urlPattern": strings.ReplaceAll(r.URL, "?", "\\?"), "resourceType": r.ResourceType, "requestStage": r.Stage})
+			add := func(kind string) {
+				patterns = append(patterns, map[string]string{"urlPattern": strings.ReplaceAll(r.URL, "?", "\\?"), "resourceType": kind, "requestStage": r.Stage})
+			}
+			add(r.ResourceType)
+			if r.ResourceType == "Fetch" {
+				add("XHR")
+			} else if r.ResourceType == "XHR" {
+				add("Fetch")
+			}
 		}
 	}
 	if len(patterns) == 0 {
@@ -172,24 +215,29 @@ func (f *interceptor) handle(parent context.Context, p *paused) {
 	}
 	ctx, cancel := context.WithDeadline(parent, p.deadline.Add(-100*time.Millisecond))
 	defer cancel()
-	for _, r := range f.rules {
-		// Chromium may label window.fetch as XHR even for an explicit Fetch pattern.
-		sameType := r.ResourceType == p.ResourceType || ((r.ResourceType == "Fetch" || r.ResourceType == "XHR") && (p.ResourceType == "Fetch" || p.ResourceType == "XHR"))
-		if !r.enabled.Load() || !sameType || (r.Stage == "Request") != (code == 0) || !r.pattern.MatchString(p.Request.URL) {
+	var body []byte
+	var headers []header
+	var hit []*rule
+	read := false
+	for _, r := range *f.rules.Load() {
+		sameType := r.ResourceType == p.ResourceType || (r.ResourceType == "Fetch" || r.ResourceType == "XHR") && (p.ResourceType == "Fetch" || p.ResourceType == "XHR")
+		if !r.enabled.Load() || !sameType || (r.Stage == "Request") != (p.ResponseStatusCode == 0) || !r.pattern.MatchString(p.Request.URL) {
 			continue
 		}
-		body := r.Body
-		headers := []header{{"Content-Type", r.ContentType}, {"Cache-Control", "no-store"}}
 		if code == 0 {
 			code = 200
+			body = r.Body
 			if r.Sandbox != "" {
 				body, err = sidecar.SandboxTime(ctx, f.sc, u.Query().Get("offset"))
 				if err != nil {
 					return
 				}
 			}
-		} else {
-			headers = headers[:0]
+			headers = []header{{"Content-Type", r.ContentType}, {"Cache-Control", "no-store"}}
+			hit = append(hit, r)
+			break
+		}
+		if !read {
 			for _, h := range p.ResponseHeaders {
 				switch strings.ToLower(h.Name) {
 				case "content-length":
@@ -197,11 +245,6 @@ func (f *interceptor) handle(parent context.Context, p *paused) {
 						return
 					}
 				case "content-encoding", "transfer-encoding", "etag", "content-md5", "digest":
-				case "content-type":
-					if r.ContentType != "" {
-						h.Value = r.ContentType
-					}
-					headers = append(headers, h)
 				default:
 					headers = append(headers, h)
 				}
@@ -210,28 +253,51 @@ func (f *interceptor) handle(parent context.Context, p *paused) {
 			if err != nil {
 				return
 			}
-			if ctx.Err() != nil {
-				return
-			}
-			body = r.rewrite(body)
-			if body == nil {
-				return
-			}
+			read = true
 		}
-		if ctx.Err() != nil || len(body) > target.MaxInterceptBody {
+		if ctx.Err() != nil {
 			return
 		}
-		params := map[string]any{"requestId": p.RequestID, "responseCode": code, "responseHeaders": headers, "body": base64.StdEncoding.EncodeToString(body)}
-		if !p.timer.Stop() {
-			return
-		}
-		if err := f.client.Call(ctx, p.sid, "Fetch.fulfillRequest", params, nil); err != nil {
-			f.client.resume(p)
+		var next []byte
+		if r.binary != nil {
+			next, err = r.binary.transform(body)
 		} else {
-			r.hits.Add(1)
+			next, err = runtime.RewriteBody(body, r.Intercept, r.replace)
 		}
+		if err != nil {
+			return
+		}
+		if next == nil {
+			if r.binary != nil {
+				r.hits.Add(1)
+			}
+			continue
+		}
+		if r.ContentType != "" {
+			for i := range headers {
+				if strings.EqualFold(headers[i].Name, "content-type") {
+					headers[i].Value = r.ContentType
+				}
+			}
+		}
+		body = next
+		hit = append(hit, r)
+	}
+	if len(hit) == 0 || ctx.Err() != nil || len(body) > target.MaxInterceptBody {
 		return
 	}
+	params := map[string]any{"requestId": p.RequestID, "responseCode": code, "responseHeaders": headers, "body": base64.StdEncoding.EncodeToString(body)}
+	if !p.timer.Stop() {
+		return
+	}
+	if err := f.client.Call(ctx, p.sid, "Fetch.fulfillRequest", params, nil); err != nil {
+		f.client.resume(p)
+		return
+	}
+	for _, r := range hit {
+		r.hits.Add(1)
+	}
+
 }
 
 func (f *interceptor) response(ctx context.Context, p *paused) ([]byte, error) {
@@ -256,38 +322,8 @@ func (f *interceptor) response(ctx context.Context, p *paused) ([]byte, error) {
 	return nil, errors.New("intercept body exceeds 10 MiB")
 }
 
-func (r *rule) rewrite(body []byte) []byte {
-	from, to := []byte(r.ReplaceFrom), []byte(r.ReplaceTo)
-	if r.replace == nil {
-		n := bytes.Count(body, from)
-		if n == 0 || int64(len(body))+int64(n)*int64(len(to)-len(from)) > target.MaxInterceptBody {
-			return nil
-		}
-		return bytes.ReplaceAll(body, from, to)
-	}
-	// Cap match bookkeeping before expanding a replacement thousands of times.
-	spans := r.replace.FindAllIndex(body, 4097)
-	if len(spans) == 0 || len(spans) > 4096 {
-		return nil
-	}
-	size := len(body)
-	for _, span := range spans {
-		size += len(to) - (span[1] - span[0])
-		if size > target.MaxInterceptBody {
-			return nil
-		}
-	}
-	out := make([]byte, 0, size)
-	offset := 0
-	for _, span := range spans {
-		out = append(out, body[offset:span[0]]...)
-		out = append(out, to...)
-		offset = span[1]
-	}
-	return append(out, body[offset:]...)
-}
-
 type InterceptStatus struct {
+	Mod     string `json:"mod,omitempty"`
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
 	Hits    uint64 `json:"hits"`
@@ -299,49 +335,55 @@ func (ls *liveSession) manage(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "no intercepts in the active mod", 400)
 		return
 	}
-	action, name := req.URL.Query().Get("action"), req.URL.Query().Get("name")
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var status []InterceptStatus
-	for _, r := range f.rules {
-		if name != "" && name != r.Name {
-			continue
-		}
-		switch action {
-		case "list":
-		case "enable", "disable":
-			r.enabled.Store(action == "enable")
-		default:
-			http.Error(w, "invalid action", 400)
-			return
-		}
-		status = append(status, InterceptStatus{r.Name, r.enabled.Load(), r.hits.Load()})
-	}
-	if len(status) == 0 {
-		http.Error(w, "unknown intercept", 404)
+	status, err := f.manage(req.Context(), req.URL.Query().Get("action"), req.URL.Query().Get("name"))
+	if err != nil {
+		http.Error(w, err.Error(), 400)
 		return
-	}
-	if action != "list" {
-		ctx, cancel := context.WithTimeout(req.Context(), time.Second)
-		defer cancel()
-		var err error
-		f.sessions.Range(func(sid, _ any) bool {
-			err = f.configure(ctx, sid.(string))
-			return err == nil
-		})
-		if err != nil {
-			http.Error(w, err.Error(), 502)
-			return
-		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(status)
+}
+
+func (f *interceptor) manage(ctx context.Context, action, name string) ([]InterceptStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if action != "list" && action != "enable" && action != "disable" {
+		return nil, errors.New("invalid action")
+	}
+	var status []InterceptStatus
+	before := make(map[*rule]bool)
+	for _, r := range *f.rules.Load() {
+		if name != "" && name != r.Name && name != r.mod+"/"+r.Name {
+			continue
+		}
+		if action != "list" {
+			before[r] = r.enabled.Swap(action == "enable")
+		}
+		status = append(status, InterceptStatus{Name: r.Name, Mod: r.mod, Enabled: r.enabled.Load(), Hits: r.hits.Load()})
+	}
+	if len(status) == 0 {
+		return nil, errors.New("unknown intercept")
+	}
+	if action != "list" {
+		if err := f.configureAll(ctx); err != nil {
+			for r, enabled := range before {
+				r.enabled.Store(enabled)
+			}
+			repair, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			return nil, errors.Join(err, f.configureAll(repair))
+		}
+	}
+	return status, nil
 }
 
 func ManageIntercepts(ctx context.Context, app target.App, isolated bool, action, name string) ([]InterceptStatus, error) {
 	s, ok := target.LoadSessions()[target.SessionKey(app.ID, isolated || app.RequiresIsolation())]
 	if !ok || !validKeeper(s) {
 		return nil, errors.New("no active keeper")
+	}
+	if s.Managed {
+		return managedIntercepts(ctx, s, action, name)
 	}
 	params := url.Values{"action": {action}, "name": {name}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+s.KeeperAddr+"/intercepts?"+params.Encode(), nil)
