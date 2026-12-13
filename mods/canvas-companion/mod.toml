@@ -1,0 +1,12 @@
+[mod]
+id = "canvas-companion"
+name = "Canvas Companion"
+version = "0.2.0"
+description = "A tiny hand-drawn sky swimmer that follows your pointer, bobs as you type and waves to nearby peers."
+entry = "mod.js"
+targets = ["*"]
+capabilities = ["state", "bus", "room"]
+
+[anchors]
+selectors = ["body"]
+globals = ["HTMLCanvasElement", "requestAnimationFrame"]

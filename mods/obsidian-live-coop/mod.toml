@@ -1,0 +1,12 @@
+[mod]
+id = "obsidian-live-coop"
+name = "Obsidian Live Co-op"
+version = "0.2.0"
+description = "Share the open note between two consenting Obsidian windows with live edits and a peer caret."
+entry = "mod.js"
+targets = ["obsidian"]
+capabilities = ["room"]
+
+[anchors]
+selectors = [".workspace", ".markdown-source-view"]
+globals = ["app", "WebSocket"]

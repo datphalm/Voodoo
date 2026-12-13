@@ -1,11 +1,13 @@
 package modpkg
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -291,9 +293,8 @@ func TestShowcaseModsNoInnerHTML(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read mods dir: %v", err)
 	}
-	if len(entries) < 3 {
-		t.Fatalf("expected at least 3 showcase mods, got %d", len(entries))
-	}
+	node, _ := exec.LookPath("node")
+	want := map[string]bool{"cursor-party": true, "discord-obsidian-fusion": true, "telemetry-shield": true, "time-sandbox": true, "obsidian-live-coop": true, "canvas-companion": true}
 	for _, ent := range entries {
 		if !ent.IsDir() {
 			continue
@@ -302,6 +303,10 @@ func TestShowcaseModsNoInnerHTML(t *testing.T) {
 		if err != nil {
 			t.Fatalf("showcase mod %s failed Load: %v", ent.Name(), err)
 		}
+		if loaded.Manifest.Mod.ID != ent.Name() || len(loaded.Manifest.Anchors.Selectors) == 0 {
+			t.Errorf("expected matching ID and selector anchors in %s", loaded.ManifestPath)
+		}
+		delete(want, ent.Name())
 		rawJS, err := os.ReadFile(loaded.EntryPath)
 		if err != nil {
 			t.Fatalf("read %s: %v", loaded.EntryPath, err)
@@ -312,9 +317,19 @@ func TestShowcaseModsNoInnerHTML(t *testing.T) {
 				t.Fatalf("showcase mod %s contains banned %q", ent.Name(), banned)
 			}
 		}
-		lines := strings.Count(string(rawJS), "\n") + 1
+		if node != "" {
+			cmd := exec.Command(node, "-e", "new (async()=>{}).constructor('voodoo', require('fs').readFileSync(0, 'utf8'))")
+			cmd.Stdin = bytes.NewReader(rawJS)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("%s: %v: %s", loaded.EntryPath, err, output)
+			}
+		}
+		lines := bytes.Count(bytes.TrimSuffix(rawJS, []byte("\n")), []byte("\n")) + 1
 		if lines > 200 {
 			t.Fatalf("showcase mod %s exceeds 200 LOC (%d lines)", ent.Name(), lines)
 		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing showcase mods: %v", want)
 	}
 }

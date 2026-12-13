@@ -1,0 +1,19 @@
+[mod]
+id = "time-sandbox"
+name = "Time Sandbox"
+version = "0.2.0"
+description = "Shift a tab's clock and mock the local /api/time endpoint without changing system time."
+entry = "mod.js"
+targets = ["*"]
+capabilities = ["net", "state"]
+
+[anchors]
+selectors = ["body"]
+globals = ["Date", "fetch"]
+
+[intercept.clock]
+url = "http://127.0.0.1:*/api/time*"
+resource_type = "Fetch"
+stage = "Request"
+sandbox = "time"
+content_type = "application/json"
