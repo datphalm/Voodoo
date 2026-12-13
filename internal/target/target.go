@@ -94,7 +94,7 @@ type CDPTarget struct {
 	Type                 string `json:"type"`
 	Title                string `json:"title"`
 	URL                  string `json:"url"`
-	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl,omitempty"`
 }
 
 type AttachResult struct {
@@ -171,6 +171,159 @@ type UndoResult struct {
 	OrigSHA256       string `json:"origSha256,omitempty"`
 }
 
+type InspectOptions struct {
+	DOM      bool
+	Globals  bool
+	Modules  bool
+	Net      bool
+	Console  bool
+	Selector string
+	Depth    int
+	Duration time.Duration
+	Target   string
+	Attach   AttachOptions
+}
+
+type DOMNode struct {
+	Tag          string            `json:"tag"`
+	ID           string            `json:"id,omitempty"`
+	Classes      []string          `json:"classes,omitempty"`
+	Attrs        map[string]string `json:"attrs,omitempty"`
+	Rect         string            `json:"rect,omitempty"`
+	Text         string            `json:"text,omitempty"`
+	Children     []*DOMNode        `json:"children,omitempty"`
+	MoreChildren int               `json:"moreChildren,omitempty"`
+}
+
+type DOMSummary struct {
+	Title          string   `json:"title,omitempty"`
+	URL            string   `json:"url"`
+	ReadyState     string   `json:"readyState"`
+	Viewport       string   `json:"viewport,omitempty"`
+	TotalElements  int      `json:"totalElements"`
+	Selector       string   `json:"selector"`
+	Matched        bool     `json:"matched"`
+	EmittedNodes   int      `json:"emittedNodes"`
+	TruncatedNodes int      `json:"truncatedNodes,omitempty"`
+	Root           *DOMNode `json:"root,omitempty"`
+}
+
+type VoodooState struct {
+	Active bool   `json:"active"`
+	Script string `json:"script,omitempty"`
+	Rev    string `json:"rev,omitempty"`
+}
+
+type BridgeInfo struct {
+	Name   string   `json:"name"`
+	Frozen bool     `json:"frozen,omitempty"`
+	Keys   []string `json:"keys,omitempty"`
+}
+
+type BundlerInfo struct {
+	Kind       string   `json:"kind"`
+	Global     string   `json:"global,omitempty"`
+	Chunks     int      `json:"chunks,omitempty"`
+	Modules    int      `json:"modules,omitempty"`
+	Root       string   `json:"root,omitempty"`
+	Components []string `json:"components,omitempty"`
+	Detail     string   `json:"detail,omitempty"`
+}
+
+type GlobalEntry struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Preview string `json:"preview,omitempty"`
+}
+
+type RuntimeSummary struct {
+	NodeIntegration    bool          `json:"nodeIntegration,omitempty"`
+	Voodoo             *VoodooState  `json:"voodoo,omitempty"`
+	Bridges            []BridgeInfo  `json:"bridges,omitempty"`
+	Bundlers           []BundlerInfo `json:"bundlers,omitempty"`
+	TotalCustomGlobals int           `json:"totalCustomGlobals,omitempty"`
+	Globals            []GlobalEntry `json:"globals,omitempty"`
+}
+
+type HTTPExchange struct {
+	Method          string            `json:"method"`
+	URL             string            `json:"url"`
+	Type            string            `json:"type,omitempty"`
+	Status          int               `json:"status,omitempty"`
+	MimeType        string            `json:"mimeType,omitempty"`
+	DurationMs      float64           `json:"durationMs,omitempty"`
+	EncodedBytes    int64             `json:"encodedBytes,omitempty"`
+	Error           string            `json:"error,omitempty"`
+	ReqHeaders      map[string]string `json:"reqHeaders,omitempty"`
+	RespHeaders     map[string]string `json:"respHeaders,omitempty"`
+	PostDataPreview string            `json:"postDataPreview,omitempty"`
+	BodyPreview     string            `json:"bodyPreview,omitempty"`
+}
+
+type WSFrame struct {
+	Direction    string `json:"direction"`
+	URL          string `json:"url"`
+	Opcode       int    `json:"opcode"`
+	PayloadBytes int    `json:"payloadBytes"`
+	Preview      string `json:"preview,omitempty"`
+	Time         string `json:"time,omitempty"`
+}
+
+type NetSummary struct {
+	DurationMs    int64          `json:"durationMs"`
+	TotalRequests int            `json:"totalRequests"`
+	IgnoredStatic int            `json:"ignoredStatic,omitempty"`
+	Requests      []HTTPExchange `json:"requests,omitempty"`
+	TotalWSFrames int            `json:"totalWsFrames"`
+	WebSockets    []string       `json:"webSockets,omitempty"`
+	WSFrames      []WSFrame      `json:"wsFrames,omitempty"`
+}
+
+type ConsoleEntry struct {
+	Level  string `json:"level"`
+	Text   string `json:"text"`
+	Source string `json:"source,omitempty"`
+	Time   string `json:"time,omitempty"`
+}
+
+type ConsoleSummary struct {
+	DurationMs   int64          `json:"durationMs"`
+	TotalEntries int            `json:"totalEntries"`
+	Entries      []ConsoleEntry `json:"entries,omitempty"`
+}
+
+type InspectResult struct {
+	AppID      string          `json:"appId"`
+	Isolated   bool            `json:"isolated,omitempty"`
+	PID        int             `json:"pid,omitempty"`
+	Port       int             `json:"port"`
+	Page       CDPTarget       `json:"page"`
+	OtherPages []CDPTarget     `json:"otherPages,omitempty"`
+	ElapsedMs  float64         `json:"elapsedMs"`
+	DOM        *DOMSummary     `json:"dom,omitempty"`
+	Runtime    *RuntimeSummary `json:"runtime,omitempty"`
+	Network    *NetSummary     `json:"network,omitempty"`
+	Console    *ConsoleSummary `json:"console,omitempty"`
+}
+
+type EvalOptions struct {
+	Expression string
+	Target     string
+	Attach     AttachOptions
+}
+
+type EvalResult struct {
+	AppID     string          `json:"appId"`
+	Isolated  bool            `json:"isolated,omitempty"`
+	PID       int             `json:"pid,omitempty"`
+	Port      int             `json:"port"`
+	Page      CDPTarget       `json:"page"`
+	Type      string          `json:"type"`
+	Value     json.RawMessage `json:"value,omitempty"`
+	Truncated bool            `json:"truncated,omitempty"`
+	ElapsedMs float64         `json:"elapsedMs"`
+}
+
 type Session struct {
 	AppID        string    `json:"appId"`
 	PID          int       `json:"pid"`
@@ -193,6 +346,8 @@ type Driver interface {
 	Inject(ctx context.Context, app App, opts InjectOptions) (*InjectResult, error)
 	Watch(ctx context.Context, app App, opts InjectOptions) error
 	Undo(ctx context.Context, app App, opts UndoOptions) (*UndoResult, error)
+	Inspect(ctx context.Context, app App, opts InspectOptions) (*InspectResult, error)
+	Eval(ctx context.Context, app App, opts EvalOptions) (*EvalResult, error)
 }
 
 func DataDir() string {

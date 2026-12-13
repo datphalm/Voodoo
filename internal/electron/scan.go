@@ -2,6 +2,7 @@ package electron
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -465,4 +466,46 @@ func AppFromExe(exePath string) (target.App, error) {
 		return target.App{}, os.ErrInvalid
 	}
 	return app, nil
+}
+
+// ResolveApp resolves a target app by executable path, ID, display name, or unique partial match.
+func ResolveApp(ctx context.Context, drv target.Driver, query string) (target.App, error) {
+	if st, err := os.Stat(query); err == nil && !st.IsDir() {
+		return AppFromExe(query)
+	}
+	apps, err := drv.Scan(ctx)
+	if err != nil {
+		return target.App{}, err
+	}
+
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return target.App{}, fmt.Errorf("target app query is required; run `voodoo scan` to list apps")
+	}
+	if q == "vscode" || q == "vs-code" {
+		q = "code"
+	}
+
+	var partial []target.App
+	for _, a := range apps {
+		if strings.EqualFold(a.ID, q) || strings.EqualFold(a.Name, q) {
+			return a, nil
+		}
+		if strings.Contains(strings.ToLower(a.ID), q) ||
+			strings.Contains(strings.ToLower(a.Name), q) ||
+			strings.Contains(strings.ToLower(filepath.Base(a.ExePath)), q) {
+			partial = append(partial, a)
+		}
+	}
+	if len(partial) == 1 {
+		return partial[0], nil
+	}
+	if len(partial) > 1 {
+		ids := make([]string, len(partial))
+		for i, a := range partial {
+			ids[i] = a.ID
+		}
+		return target.App{}, fmt.Errorf("ambiguous target %q matched: %s", query, strings.Join(ids, ", "))
+	}
+	return target.App{}, fmt.Errorf("target %q not found; run `voodoo scan` to inspect installed apps", query)
 }

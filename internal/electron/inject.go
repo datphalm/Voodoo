@@ -334,6 +334,11 @@ func (d *Driver) resolveLiveAttach(ctx context.Context, app target.App, opts tar
 	if opts.Timeout <= 0 {
 		opts.Timeout = 20 * time.Second
 	}
+	if !opts.Isolated && !opts.Relaunch && opts.Port == 0 && len(filterProcsByIsolation(app.Running, false)) == 0 {
+		if res, ok := tryReuseSession(ctx, app, target.AttachOptions{Isolated: true, Timeout: opts.Timeout}); ok {
+			return ensureBrowserWS(ctx, res)
+		}
+	}
 	res, err := d.Attach(ctx, app, opts)
 	if err != nil {
 		if app.AsarPath != "" && app.Fuses.AsarIntegrity != target.FuseEnabled && !opts.Relaunch && !opts.Isolated {
@@ -341,6 +346,25 @@ func (d *Driver) resolveLiveAttach(ctx context.Context, app target.App, opts tar
 		}
 		return nil, err
 	}
+	return ensureBrowserWS(ctx, res)
+}
+
+func (d *Driver) resolveInspectAttach(ctx context.Context, app target.App, opts target.AttachOptions) (*target.AttachResult, error) {
+	if opts.Timeout <= 0 {
+		opts.Timeout = 15 * time.Second
+	}
+	if !opts.Isolated && !opts.Relaunch && opts.Port == 0 {
+		if res, ok := tryReuseSession(ctx, app, opts); ok {
+			return ensureBrowserWS(ctx, res)
+		}
+		if res, ok := tryReuseSession(ctx, app, target.AttachOptions{Isolated: true, Timeout: opts.Timeout}); ok {
+			return ensureBrowserWS(ctx, res)
+		}
+	}
+	return d.resolveLiveAttach(ctx, app, opts)
+}
+
+func ensureBrowserWS(ctx context.Context, res *target.AttachResult) (*target.AttachResult, error) {
 	if res.BrowserWSURL == "" {
 		ver, err := fetchCDPVersion(ctx, res.Port)
 		if err != nil || ver.WebSocketDebuggerURL == "" {
@@ -685,21 +709,15 @@ func (ls *liveSession) signalReady() {
 }
 
 func evalBundledModWithRetry(ctx context.Context, c *CDPClient, sessionID, bundle string) error {
-	for attempt := 0; attempt < 3; attempt++ {
-		err := evalBundledMod(ctx, c, sessionID, bundle)
-		if err == nil {
-			return nil
-		}
-		msg := err.Error()
-		if attempt < 2 && (strings.Contains(msg, "Execution context was destroyed") || strings.Contains(msg, "Cannot find context")) {
-			select {
-			case <-time.After(120 * time.Millisecond):
-				continue
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
+	var res struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := evalScriptWithRetry(ctx, c, sessionID, bundle, &res, 3); err != nil {
 		return err
+	}
+	if !res.OK && res.Error != "" {
+		return errors.New(res.Error)
 	}
 	return nil
 }

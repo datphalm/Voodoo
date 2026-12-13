@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -272,6 +273,26 @@ func evalScript(ctx context.Context, c *CDPClient, sessionID, expr string, out a
 	}
 	if out != nil && len(resp.Result.Value) > 0 && string(resp.Result.Value) != "null" {
 		return json.Unmarshal(resp.Result.Value, out)
+	}
+	return nil
+}
+
+func evalScriptWithRetry(ctx context.Context, c *CDPClient, sessionID, expr string, out any, maxAttempts int) error {
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		err := evalScript(ctx, c, sessionID, expr, out)
+		if err == nil {
+			return nil
+		}
+		msg := err.Error()
+		if attempt+1 < maxAttempts && (strings.Contains(msg, "Execution context was destroyed") || strings.Contains(msg, "Cannot find context")) {
+			select {
+			case <-time.After(120 * time.Millisecond):
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return err
 	}
 	return nil
 }
