@@ -1,0 +1,12 @@
+[mod]
+id = "discord-obsidian-fusion"
+name = "Discord-Obsidian Fusion"
+version = "0.1.0"
+description = "Cross-app snippet beaming, status pings, and Time-Machine snapshots across Discord and Obsidian"
+entry = "mod.js"
+targets = ["discord", "obsidian"]
+capabilities = ["bus", "state"]
+
+[anchors]
+selectors = ["body"]
+globals = ["getSelection"]

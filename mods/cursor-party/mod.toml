@@ -1,0 +1,12 @@
+[mod]
+id = "cursor-party"
+name = "Cursor Party"
+version = "0.1.0"
+description = "Live 60Hz shared cursors, reaction bursts, and mini-chat across Electron apps"
+entry = "mod.js"
+targets = ["*"]
+capabilities = ["room"]
+
+[anchors]
+selectors = ["body"]
+globals = ["WebSocket", "requestAnimationFrame"]

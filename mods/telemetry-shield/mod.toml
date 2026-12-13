@@ -1,0 +1,13 @@
+[mod]
+id = "telemetry-shield"
+name = "Telemetry Shield"
+version = "0.1.0"
+description = "Real-time fetch/XHR/beacon interceptor neutralizing Discord telemetry & Sentry probes with a live HUD"
+entry = "mod.js"
+targets = ["discord"]
+capabilities = ["net"]
+
+[anchors]
+selectors = ["#app-mount"]
+globals = ["webpackChunkdiscord_app", "GLOBAL_ENV"]
+bridges = ["DiscordNative"]
