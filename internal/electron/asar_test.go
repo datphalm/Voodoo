@@ -244,9 +244,18 @@ func TestIsEligiblePageTarget(t *testing.T) {
 func TestBuildBundleDeterministicRev(t *testing.T) {
 	code := "console.log('hi');"
 	rev := sha256Hex([]byte(code))
-	b1 := buildBundle("hud.js", code, rev)
-	b2 := buildBundle("hud.js", code, rev)
-	if b1 != b2 || !strings.Contains(b1, rev) || !strings.Contains(b1, "voodoo://hud.js") {
+	cfg := bundleConfig{
+		App: "discord",
+		Sidecar: &bundleSidecar{
+			URL:   "http://127.0.0.1:17890",
+			WSURL: "ws://127.0.0.1:17890",
+			Token: "tok123",
+		},
+	}
+	b1 := buildBundle("hud.js", code, rev, cfg)
+	b2 := buildBundle("hud.js", code, rev, cfg)
+	if b1 != b2 || !strings.Contains(b1, rev) || !strings.Contains(b1, "voodoo://hud.js") ||
+		!strings.Contains(b1, `"app":"discord"`) || !strings.Contains(b1, `"http://127.0.0.1:17890"`) {
 		t.Fatalf("unexpected bundle output")
 	}
 }

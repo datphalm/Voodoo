@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
 )
 
@@ -96,19 +97,31 @@ func (d *Driver) Inject(ctx context.Context, app target.App, opts target.InjectO
 	}
 
 	if opts.DryRun {
+		drySc := ""
+		if info, _ := sidecar.Active(ctx); info != nil {
+			drySc = info.URL
+		}
 		return &target.InjectResult{
 			AppID:      app.ID,
 			Mode:       target.ModeCDP,
 			Isolated:   res.Isolated,
 			PID:        res.PID,
 			Port:       res.Port,
+			SidecarURL: drySc,
 			ScriptPath: absScript,
 			ElapsedMs:  float64(time.Since(start).Microseconds()) / 1000.0,
 			DryRun:     true,
 		}, nil
 	}
 
-	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), sha256Hex(scriptBytes))
+	scInfo, err := resolveSidecar(ctx, opts.Sidecar)
+	if err != nil {
+		return nil, err
+	}
+	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), sha256Hex(scriptBytes), bundleConfig{
+		App:     app.ID,
+		Sidecar: bundleSidecarFromInfo(scInfo),
+	})
 	ls, err := startLiveSession(ctx, res.BrowserWSURL, bundle)
 	if err != nil {
 		return nil, err
@@ -129,12 +142,17 @@ func (d *Driver) Inject(ctx context.Context, app target.App, opts target.InjectO
 		fmt.Fprintf(os.Stderr, "voodoo: warning: persistence keeper failed to start (%v)\n", err)
 	}
 
+	sidecarURL := ""
+	if scInfo != nil {
+		sidecarURL = scInfo.URL
+	}
 	return &target.InjectResult{
 		AppID:      app.ID,
 		Mode:       target.ModeCDP,
 		Isolated:   res.Isolated,
 		PID:        res.PID,
 		Port:       res.Port,
+		SidecarURL: sidecarURL,
 		ScriptPath: absScript,
 		ElapsedMs:  float64(time.Since(start).Microseconds()) / 1000.0,
 		Pages:      pages,
@@ -166,7 +184,14 @@ func (d *Driver) Watch(ctx context.Context, app target.App, opts target.InjectOp
 	}
 
 	curRev := sha256Hex(scriptBytes)
-	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), curRev)
+	scInfo, err := resolveSidecar(ctx, opts.Sidecar)
+	if err != nil {
+		return err
+	}
+	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), curRev, bundleConfig{
+		App:     app.ID,
+		Sidecar: bundleSidecarFromInfo(scInfo),
+	})
 
 	t0 := time.Now()
 	ls, err := startLiveSession(ctx, res.BrowserWSURL, bundle)
@@ -245,7 +270,11 @@ func (d *Driver) Watch(ctx context.Context, app target.App, opts target.InjectOp
 			if newRev == curRev {
 				continue
 			}
-			newBundle := buildBundle(filepath.Base(absScript), string(data), newRev)
+			reloadSc, _ := resolveSidecar(ctx, opts.Sidecar)
+			newBundle := buildBundle(filepath.Base(absScript), string(data), newRev, bundleConfig{
+				App:     app.ID,
+				Sidecar: bundleSidecarFromInfo(reloadSc),
+			})
 			reloadStart := time.Now()
 			reloadCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			n, reloadErr := ls.Reload(reloadCtx, newBundle)
@@ -269,7 +298,11 @@ func RunKeeper(appID, wsURL, scriptPath string, isolated bool) error {
 	if err != nil {
 		return err
 	}
-	bundle := buildBundle(filepath.Base(scriptPath), string(data), sha256Hex(data))
+	scInfo, _ := sidecar.Active(context.Background())
+	bundle := buildBundle(filepath.Base(scriptPath), string(data), sha256Hex(data), bundleConfig{
+		App:     appID,
+		Sidecar: bundleSidecarFromInfo(scInfo),
+	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -891,12 +924,40 @@ func clearKeeperIfOwner(appID string, isolated bool, pid int) {
 	}
 }
 
-func buildBundle(scriptName, userCode, revSHA256 string) string {
+type bundleSidecar struct {
+	URL   string `json:"url"`
+	WSURL string `json:"wsUrl"`
+	Token string `json:"token"`
+}
+
+type bundleConfig struct {
+	App     string         `json:"app"`
+	Sidecar *bundleSidecar `json:"sidecar,omitempty"`
+}
+
+func resolveSidecar(ctx context.Context, autoStart bool) (*sidecar.Info, error) {
+	if autoStart {
+		info, _, err := sidecar.Ensure(ctx, 0)
+		return info, err
+	}
+	info, _ := sidecar.Active(ctx)
+	return info, nil
+}
+
+func bundleSidecarFromInfo(info *sidecar.Info) *bundleSidecar {
+	if info == nil {
+		return nil
+	}
+	return &bundleSidecar{URL: info.URL, WSURL: info.WSURL, Token: info.Token}
+}
+
+func buildBundle(scriptName, userCode, revSHA256 string, cfg bundleConfig) string {
 	revJSON, _ := json.Marshal(revSHA256)
 	nameJSON, _ := json.Marshal(scriptName)
+	cfgJSON, _ := json.Marshal(cfg)
 	cleanName := strings.ReplaceAll(scriptName, " ", "_")
-	return fmt.Sprintf("(%s)(%s, %s, async function(voodoo) {\n%s\n})\n//# sourceURL=voodoo://%s",
-		strings.TrimSpace(payloadJS), string(revJSON), string(nameJSON), userCode, cleanName)
+	return fmt.Sprintf("(%s)(%s, %s, async function(voodoo) {\n%s\n}, %s)\n//# sourceURL=voodoo://%s",
+		strings.TrimSpace(payloadJS), string(revJSON), string(nameJSON), userCode, string(cfgJSON), cleanName)
 }
 
 func sha256Hex(b []byte) string {

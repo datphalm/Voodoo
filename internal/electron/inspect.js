@@ -316,6 +316,9 @@
         script: String(window.__voodoo.script || ""),
         rev: String(window.__voodoo.rev || "")
       };
+      if (window.__voodoo.sidecar && window.__voodoo.sidecar.url) {
+        rt.voodoo.sidecarUrl = String(window.__voodoo.sidecar.url);
+      }
     }
 
     function previewVal(v) {

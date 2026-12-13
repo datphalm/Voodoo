@@ -124,6 +124,7 @@ type InjectOptions struct {
 	Mode       InjectMode
 	Watch      bool
 	DryRun     bool
+	Sidecar    bool
 	Attach     AttachOptions
 }
 
@@ -151,6 +152,7 @@ type InjectResult struct {
 	Isolated   bool           `json:"isolated,omitempty"`
 	PID        int            `json:"pid,omitempty"`
 	Port       int            `json:"port,omitempty"`
+	SidecarURL string         `json:"sidecarUrl,omitempty"`
 	ScriptPath string         `json:"scriptPath"`
 	ElapsedMs  float64        `json:"elapsedMs"`
 	DryRun     bool           `json:"dryRun,omitempty"`
@@ -209,9 +211,10 @@ type DOMSummary struct {
 }
 
 type VoodooState struct {
-	Active bool   `json:"active"`
-	Script string `json:"script,omitempty"`
-	Rev    string `json:"rev,omitempty"`
+	Active     bool   `json:"active"`
+	Script     string `json:"script,omitempty"`
+	Rev        string `json:"rev,omitempty"`
+	SidecarURL string `json:"sidecarUrl,omitempty"`
 }
 
 type BridgeInfo struct {

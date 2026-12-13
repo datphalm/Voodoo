@@ -116,7 +116,11 @@ func (d *Driver) injectAsar(_ context.Context, app target.App, absScript string,
 		return nil, err
 	}
 
-	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), sha256Hex(scriptBytes))
+	scInfo, _ := resolveSidecar(context.Background(), opts.Sidecar)
+	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), sha256Hex(scriptBytes), bundleConfig{
+		App:     app.ID,
+		Sidecar: bundleSidecarFromInfo(scInfo),
+	})
 	var rec target.PatchRecord
 	if isAsar {
 		rec, err = patchAsarFile(app.ID, targetPath, absScript, bundle)
