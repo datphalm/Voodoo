@@ -14,7 +14,7 @@ type tomlParser struct {
 	line int
 }
 
-// ParseTOML parses a minimal TOML subset (top-level keys, [section] headers, strings, string arrays, booleans, comments).
+// ParseTOML parses a minimal TOML subset (top-level keys, [section] headers, strings, string arrays, decimal integers, booleans, comments).
 func ParseTOML(data []byte) (map[string]any, error) {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if !utf8.Valid(data) {
@@ -129,9 +129,10 @@ func (p *tomlParser) parseSection() (string, error) {
 	}
 	name := strings.TrimSpace(p.src[start:p.pos])
 	p.pos++
-	key := strings.TrimPrefix(name, "intercept.")
-	if key == "" || strings.ContainsFunc(key, func(r rune) bool { return !isBareChar(r) }) {
-		return "", fmt.Errorf("line %d: invalid section name %q", line, name)
+	for key := range strings.SplitSeq(name, ".") {
+		if key == "" || strings.ContainsFunc(key, func(r rune) bool { return !isBareChar(r) }) {
+			return "", fmt.Errorf("line %d: invalid section name %q", line, name)
+		}
 	}
 	return name, p.expectLineEnd()
 }
@@ -175,7 +176,16 @@ func (p *tomlParser) parseValue() (any, error) {
 		case "false":
 			return false, nil
 		default:
-			return nil, fmt.Errorf("line %d: unsupported value %q (expected quoted string, string array, or boolean)", line, tok)
+			digits := tok
+			if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') {
+				digits = digits[1:]
+			}
+			if len(digits) > 0 && (len(digits) == 1 || digits[0] != '0') && digits[0] != '_' && digits[len(digits)-1] != '_' && !strings.Contains(digits, "__") {
+				if n, err := strconv.ParseInt(strings.ReplaceAll(tok, "_", ""), 10, 64); err == nil {
+					return n, nil
+				}
+			}
+			return nil, fmt.Errorf("line %d: unsupported value %q", line, tok)
 		}
 	}
 }

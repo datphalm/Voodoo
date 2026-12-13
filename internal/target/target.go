@@ -139,6 +139,9 @@ const (
 )
 
 type InjectOptions struct {
+	SourceHWND uintptr
+	Mod        *AppliedMod
+	Locked     bool
 	Intercepts []Intercept
 	ScriptPath string
 	Mode       InjectMode
@@ -180,17 +183,19 @@ type AppliedMod struct {
 }
 
 type InjectResult struct {
-	AppID      string         `json:"appId"`
-	Mode       InjectMode     `json:"mode"`
-	Isolated   bool           `json:"isolated,omitempty"`
-	PID        int            `json:"pid,omitempty"`
-	Port       int            `json:"port,omitempty"`
-	SidecarURL string         `json:"sidecarUrl,omitempty"`
-	ScriptPath string         `json:"scriptPath"`
-	ElapsedMs  float64        `json:"elapsedMs"`
-	DryRun     bool           `json:"dryRun,omitempty"`
-	Pages      []InjectedPage `json:"pages,omitempty"`
-	Patch      *PatchRecord   `json:"patch,omitempty"`
+	Managed    bool              `json:"managed,omitempty"`
+	Endpoints  map[string]string `json:"endpoints,omitempty"`
+	AppID      string            `json:"appId"`
+	Mode       InjectMode        `json:"mode"`
+	Isolated   bool              `json:"isolated,omitempty"`
+	PID        int               `json:"pid,omitempty"`
+	Port       int               `json:"port,omitempty"`
+	SidecarURL string            `json:"sidecarUrl,omitempty"`
+	ScriptPath string            `json:"scriptPath"`
+	ElapsedMs  float64           `json:"elapsedMs"`
+	DryRun     bool              `json:"dryRun,omitempty"`
+	Pages      []InjectedPage    `json:"pages,omitempty"`
+	Patch      *PatchRecord      `json:"patch,omitempty"`
 }
 
 type UndoOptions struct {
@@ -361,6 +366,7 @@ type EvalResult struct {
 }
 
 type Session struct {
+	Managed      bool      `json:"managed,omitempty"`
 	AppID        string    `json:"appId"`
 	PID          int       `json:"pid"`
 	Port         int       `json:"port"`
@@ -432,7 +438,7 @@ func (k Session) RegisterKeeper() error {
 			return false, os.ErrExist
 		}
 		s.KeeperPID, s.KeeperAddr, s.KeeperToken = k.KeeperPID, k.KeeperAddr, k.KeeperToken
-		s.ScriptPath, s.TabID = k.ScriptPath, k.TabID
+		s.ScriptPath, s.TabID, s.Managed = k.ScriptPath, k.TabID, k.Managed
 		s.UpdatedAt = time.Now().UTC()
 		sessions[key] = s
 		return true, nil
@@ -446,7 +452,7 @@ func (k Session) ClearKeeper() {
 		if k.KeeperToken == "" || s.KeeperToken != k.KeeperToken {
 			return false, nil
 		}
-		s.KeeperPID, s.KeeperAddr, s.KeeperToken, s.ScriptPath, s.TabID = 0, "", "", "", ""
+		s.KeeperPID, s.KeeperAddr, s.KeeperToken, s.ScriptPath, s.TabID, s.Managed = 0, "", "", "", "", false
 		s.UpdatedAt = time.Now().UTC()
 		sessions[key] = s
 		return true, nil
@@ -471,11 +477,39 @@ func SaveAppliedMod(m AppliedMod) error {
 		m.Isolated = false
 	}
 	m.AppliedAt = time.Now().UTC()
-	return setRecord("applied.json", SessionKey(m.AppID, m.Isolated), &m)
+	return editRecords("applied.json", func(records map[string]AppliedMod) (bool, error) {
+		key := SessionKey(m.AppID, m.Isolated)
+		if m.Mode == ModeCDP {
+			for k, old := range records {
+				if old.AppID == m.AppID && old.Isolated == m.Isolated && old.ModID == m.ModID && old.Mode == m.Mode {
+					records[k] = m
+					return true, nil
+				}
+			}
+			if _, ok := records[key]; ok {
+				key += ":" + m.ModID
+			}
+		}
+		records[key] = m
+		return true, nil
+	})
 }
 
 func DeleteAppliedMod(appID string, isolated bool) error {
-	return setRecord[AppliedMod]("applied.json", SessionKey(appID, isolated), nil)
+	return DeleteModRecord(appID, isolated, "")
+}
+
+func DeleteModRecord(appID string, isolated bool, modID string) error {
+	return editRecords("applied.json", func(records map[string]AppliedMod) (bool, error) {
+		changed := false
+		for k, r := range records {
+			if r.AppID == appID && r.Isolated == isolated && (modID == "" || r.ModID == modID) {
+				delete(records, k)
+				changed = true
+			}
+		}
+		return changed, nil
+	})
 }
 
 func setRecord[T any](name, key string, value *T) error {
