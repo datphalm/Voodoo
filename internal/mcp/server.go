@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"voodoo/internal/modpkg"
 	"voodoo/internal/target"
 )
 
@@ -278,6 +279,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 	case "apply_mod":
 		var a struct {
 			App        string `json:"app"`
+			ModPath    string `json:"mod_path"`
 			Code       string `json:"code"`
 			ScriptPath string `json:"script_path"`
 			Name       string `json:"name"`
@@ -285,11 +287,28 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			Relaunch   bool   `json:"relaunch"`
 			Sidecar    bool   `json:"sidecar"`
 		}
-		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
-			return nil, &rpcError{Code: -32602, Message: "apply_mod requires app"}
+		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil {
+			return nil, &rpcError{Code: -32602, Message: "invalid apply_mod arguments"}
+		}
+		if modPath := strings.TrimSpace(a.ModPath); modPath != "" {
+			out, err = modpkg.Apply(ctx, drv, func(c context.Context, q string) (target.App, error) {
+				return resolve(c, q)
+			}, modpkg.ApplyOptions{
+				Source:       modPath,
+				AppQuery:     strings.TrimSpace(a.App),
+				ForceSidecar: a.Sidecar,
+				Attach: target.AttachOptions{
+					Isolated: a.Isolated,
+					Relaunch: a.Relaunch,
+				},
+			})
+			break
+		}
+		if strings.TrimSpace(a.App) == "" {
+			return nil, &rpcError{Code: -32602, Message: "apply_mod requires app (or mod_path with explicit targets)"}
 		}
 		if strings.TrimSpace(a.ScriptPath) == "" && strings.TrimSpace(a.Code) == "" {
-			return nil, &rpcError{Code: -32602, Message: "apply_mod requires either code or script_path"}
+			return nil, &rpcError{Code: -32602, Message: "apply_mod requires mod_path, code, or script_path"}
 		}
 		var app target.App
 		if app, err = resolve(ctx, a.App); err == nil {
@@ -309,6 +328,29 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 				})
 			}
 		}
+
+	case "heal_mod":
+		var a struct {
+			Mod           string `json:"mod"`
+			App           string `json:"app"`
+			Isolated      bool   `json:"isolated"`
+			IncludePrompt *bool  `json:"include_prompt"`
+		}
+		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.Mod) == "" {
+			return nil, &rpcError{Code: -32602, Message: "heal_mod requires mod"}
+		}
+		incPrompt := true
+		if a.IncludePrompt != nil {
+			incPrompt = *a.IncludePrompt
+		}
+		out, err = modpkg.Heal(ctx, drv, func(c context.Context, q string) (target.App, error) {
+			return resolve(c, q)
+		}, modpkg.HealOptions{
+			Source:        strings.TrimSpace(a.Mod),
+			AppQuery:      strings.TrimSpace(a.App),
+			IncludePrompt: incPrompt,
+			Attach:        target.AttachOptions{Isolated: a.Isolated},
+		})
 
 	case "rollback_mod":
 		var a struct {
@@ -462,18 +504,32 @@ func toolSchemas() []toolDef {
 		},
 		{
 			Name:        "apply_mod",
-			Description: "Inject or live-update a reversible JS mod into a running app with automatic teardown, CSP bypass, and reload persistence.",
+			Description: "Inject or live-update a packaged mod (mod_path) or reversible JS script into a running app with automatic teardown, CSP bypass, and reload persistence.",
 			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"app"},
+				"type": "object",
 				"properties": map[string]any{
-					"app":         map[string]any{"type": "string", "description": "App ID, name, or executable path."},
+					"app":         map[string]any{"type": "string", "description": "App ID, name, or executable path (optional when mod_path declares targets)."},
+					"mod_path":    map[string]any{"type": "string", "description": "Path to a packaged mod directory, mod.toml, https:// URL, or cached mod ID."},
 					"code":        map[string]any{"type": "string", "description": "Inline JS mod code (has access to voodoo.style/mount/listen/patch/onCleanup)."},
-					"script_path": map[string]any{"type": "string", "description": "Path to a local JS mod file (used when code is omitted)."},
+					"script_path": map[string]any{"type": "string", "description": "Path to a local JS mod file (used when mod_path and code are omitted)."},
 					"name":        map[string]any{"type": "string", "description": "Optional mod filename when staging inline code."},
 					"isolated":    map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
 					"relaunch":    map[string]any{"type": "boolean", "description": "Relaunch running non-CDP instance with CDP if needed."},
 					"sidecar":     map[string]any{"type": "boolean", "description": "Auto-start and attach the loopback sidecar superpower engine (room, bus, state, relay)."},
+				},
+			},
+		},
+		{
+			Name:        "heal_mod",
+			Description: "Diagnose mod.toml runtime anchors (selectors, globals, bridges) and runtime exceptions against a live app, returning candidate replacements and an agent-ready repair prompt.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"mod"},
+				"properties": map[string]any{
+					"mod":            map[string]any{"type": "string", "description": "Mod directory, mod.toml path, https:// URL, or active mod ID."},
+					"app":            map[string]any{"type": "string", "description": "Optional target app ID, name, or executable path."},
+					"isolated":       map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
+					"include_prompt": map[string]any{"type": "boolean", "description": "Include repair prompt even when healthy (default true)."},
 				},
 			},
 		},

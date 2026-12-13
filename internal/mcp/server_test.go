@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,12 +46,16 @@ func (s *stubDriver) Inspect(_ context.Context, app target.App, opts target.Insp
 		return nil, s.inspectErr
 	}
 	return &target.InspectResult{
-		AppID: app.ID,
-		Port:  9222,
-		DOM:   &target.DOMSummary{Selector: opts.Selector, Matched: true, EmittedNodes: 3},
+		AppID:   app.ID,
+		Port:    9222,
+		DOM:     &target.DOMSummary{Selector: opts.Selector, Matched: true, EmittedNodes: 3},
+		Console: &target.ConsoleSummary{},
 	}, nil
 }
 func (s *stubDriver) Eval(_ context.Context, app target.App, opts target.EvalOptions) (*target.EvalResult, error) {
+	if strings.Contains(opts.Expression, "const anchors =") {
+		return &target.EvalResult{AppID: app.ID, Port: 9222, Type: "array", Value: json.RawMessage(`[{"kind":"selector","target":"#app-mount","ok":true,"detail":"matched 1"}]`)}, nil
+	}
 	return &target.EvalResult{AppID: app.ID, Port: 9222, Type: "string", Value: json.RawMessage(`"ok:"` + `""`)}, nil
 }
 
@@ -122,8 +127,8 @@ func TestServePipeRoundTrip(t *testing.T) {
 		t.Fatalf("string ID did not round-trip: %#v", listResp["id"])
 	}
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 6 {
-		t.Fatalf("expected 6 tools, got %d", len(tools))
+	if len(tools) != 7 {
+		t.Fatalf("expected 7 tools, got %d", len(tools))
 	}
 
 	// scan_apps running_only
@@ -146,12 +151,16 @@ func TestServePipeRoundTrip(t *testing.T) {
 				"code":     bigCode,
 				"name":     "../evil/banner",
 				"isolated": true,
+				"sidecar":  true,
 			},
 		},
 	})
 	applyResp := sendReq(string(applyMsg))
 	if applyResp["id"] != "apply-big" {
 		t.Fatalf("id mismatch: %v", applyResp["id"])
+	}
+	if !drv.lastInject.Sidecar {
+		t.Fatalf("expected Sidecar=true forwarded to drv.Inject")
 	}
 	stagedBytes, err := os.ReadFile(drv.lastInject.ScriptPath)
 	if err != nil || !bytes.Contains(stagedBytes, []byte("voodoo.style")) {
@@ -172,6 +181,41 @@ func TestServePipeRoundTrip(t *testing.T) {
 	undoResp := sendReq(`{"jsonrpc":"2.0","id":"undo-1","method":"tools/call","params":{"name":"rollback_mod","arguments":{"app":"discord","isolated":true}}}`)
 	if undoResp["id"] != "undo-1" || !drv.lastUndo.Isolated {
 		t.Fatalf("rollback_mod failed: %#v", undoResp)
+	}
+
+	// apply_mod via mod_path + heal_mod (7th tool)
+	pkgDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(pkgDir, "mod.toml"), []byte("[mod]\nid = \"mcp-pkg\"\ntargets = [\"discord\"]\n[anchors]\nselectors = [\"#app-mount\"]\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(pkgDir, "mod.js"), []byte("voodoo.style('body{}');"), 0o644)
+
+	pkgReq, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "apply-pkg",
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "apply_mod",
+			"arguments": map[string]any{"mod_path": pkgDir, "isolated": true},
+		},
+	})
+	pkgResp := sendReq(string(pkgReq))
+	if pkgResp["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("apply_mod with mod_path failed: %#v", pkgResp)
+	}
+
+	drv.inspectErr = nil
+	healReq, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "heal-1",
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "heal_mod",
+			"arguments": map[string]any{"mod": "mcp-pkg"},
+		},
+	})
+	healResp := sendReq(string(healReq))
+	healTxt := healResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(healTxt, `"status":"healthy"`) {
+		t.Fatalf("expected healthy heal_mod output, got: %s", healTxt)
 	}
 
 	_ = inW.Close()

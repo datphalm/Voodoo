@@ -13,8 +13,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"voodoo/internal/clone"
 	"voodoo/internal/electron"
 	"voodoo/internal/mcp"
+	"voodoo/internal/modpkg"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
 )
@@ -36,12 +38,18 @@ func main() {
 		err = runAttach(ctx, drv, os.Args[2:])
 	case "inject":
 		err = runInject(ctx, drv, os.Args[2:])
+	case "apply":
+		err = runApply(ctx, drv, os.Args[2:])
 	case "watch":
 		err = runWatch(ctx, drv, os.Args[2:])
 	case "undo":
 		err = runUndo(ctx, drv, os.Args[2:])
 	case "inspect":
 		err = runInspect(ctx, drv, os.Args[2:])
+	case "heal":
+		err = runHeal(ctx, drv, os.Args[2:])
+	case "clone":
+		err = runClone(ctx, drv, os.Args[2:])
 	case "sidecar":
 		err = runSidecar(ctx, os.Args[2:])
 	case "mcp":
@@ -69,9 +77,12 @@ Usage:
   voodoo scan [--json]
   voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json] [-- args...]
   voodoo inject <app-or-path> <script.js> [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
+  voodoo apply <dir-or-toml-or-url> [app] [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
   voodoo watch <app-or-path> <script.js> [--sidecar] [--port N] [--relaunch] [--isolated] [--timeout 20s]
   voodoo undo <app-or-path> [--isolated] [--relaunch] [--json]
   voodoo inspect <app-or-path> [--dom] [--selector CSS] [--depth N] [--globals] [--modules] [--net] [--console] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
+  voodoo heal <mod-path-or-id> [app] [--prompt] [--duration 500ms] [--target SUBSTR] [--port N] [--isolated] [--timeout 15s] [--json]
+  voodoo clone <app-or-path> [--out dir] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
   voodoo sidecar [start|stop|status] [--port N] [--foreground] [--json]
   voodoo mcp`)
 }
@@ -242,7 +253,10 @@ func runInject(ctx context.Context, drv target.Driver, args []string) error {
 	if *jsonOut {
 		return writeJSON(res)
 	}
+	return printInjectResult(res)
+}
 
+func printInjectResult(res *target.InjectResult) error {
 	suffix := ""
 	if res.Isolated {
 		suffix = " (isolated)"
@@ -279,6 +293,185 @@ func runInject(ctx context.Context, drv target.Driver, args []string) error {
 		}
 		return w.Flush()
 	}
+	return nil
+}
+
+func runApply(ctx context.Context, drv target.Driver, args []string) error {
+	reordered, passthrough := splitPassthrough(args)
+	fs := flag.NewFlagSet("apply", flag.ContinueOnError)
+	af := bindAttachFlags(fs, 20*time.Second)
+	watch := fs.Bool("watch", false, "watch mod entry and hot-reload on save")
+	useSidecar := fs.Bool("sidecar", false, "force local sidecar superpower server")
+	asar := fs.Bool("asar", false, "offline reversible ASAR/unpacked patch fallback")
+	dryRun := fs.Bool("dry-run", false, "validate target and mod without modifying")
+	jsonOut := fs.Bool("json", false, "output JSON")
+
+	bools := map[string]bool{
+		"watch": true, "sidecar": true, "asar": true, "dry-run": true,
+		"relaunch": true, "isolated": true, "json": true,
+	}
+	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return errors.New("usage: voodoo apply <dir-or-toml-or-url> [app] [--watch] [--isolated] [--relaunch] [--asar] [--sidecar] [--dry-run] [--json]")
+	}
+
+	mode := target.ModeCDP
+	if *asar {
+		mode = target.ModeAsar
+	}
+	res, err := modpkg.Apply(ctx, drv, electronResolver(drv), modpkg.ApplyOptions{
+		Source:       fs.Arg(0),
+		AppQuery:     fs.Arg(1),
+		Mode:         mode,
+		Watch:        *watch,
+		DryRun:       *dryRun,
+		ForceSidecar: *useSidecar,
+		Attach:       af.options(passthrough),
+	})
+	if err != nil {
+		return err
+	}
+	if res == nil {
+		return nil
+	}
+	if *jsonOut {
+		return writeJSON(res)
+	}
+
+	fmt.Printf("mod:      %s v%s (%s)\n", res.Mod.ID, res.Mod.Version, res.Mod.Name)
+	fmt.Printf("manifest: %s\n", res.ManifestPath)
+	if len(res.Mod.Capabilities) > 0 {
+		fmt.Printf("caps:     %s", strings.Join(res.Mod.Capabilities, ", "))
+		if res.AutoSidecar {
+			fmt.Print(" (sidecar auto-enabled)")
+		}
+		fmt.Println()
+	}
+	for i, t := range res.Targets {
+		if i > 0 || len(res.Targets) == 1 {
+			fmt.Println()
+		}
+		if err := printInjectResult(t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runHeal(ctx context.Context, drv target.Driver, args []string) error {
+	reordered, passthrough := splitPassthrough(args)
+	fs := flag.NewFlagSet("heal", flag.ContinueOnError)
+	af := bindAttachFlags(fs, 15*time.Second)
+	promptOnly := fs.Bool("prompt", false, "emit agent-ready repair prompt")
+	duration := fs.Duration("duration", 500*time.Millisecond, "console/exception capture window")
+	targetSub := fs.String("target", "", "substring filter matching target ID, title, or URL")
+	jsonOut := fs.Bool("json", false, "output JSON")
+
+	bools := map[string]bool{"prompt": true, "relaunch": true, "isolated": true, "json": true}
+	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return errors.New("usage: voodoo heal <mod-path-or-id> [app] [--prompt] [--duration 500ms] [--isolated] [--json]")
+	}
+
+	rep, err := modpkg.Heal(ctx, drv, electronResolver(drv), modpkg.HealOptions{
+		Source:        fs.Arg(0),
+		AppQuery:      fs.Arg(1),
+		Target:        *targetSub,
+		Duration:      *duration,
+		IncludePrompt: *promptOnly,
+		Attach:        af.options(passthrough),
+	})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return writeJSON(rep)
+	}
+	if *promptOnly {
+		fmt.Print(rep.RepairPrompt)
+		return nil
+	}
+
+	iso := ""
+	if rep.Isolated {
+		iso = " (isolated)"
+	}
+	fmt.Printf("mod:      %s v%s\n", rep.Mod.ID, rep.Mod.Version)
+	fmt.Printf("target:   %s%s | http://127.0.0.1:%d (pid %d)\n", rep.AppID, iso, rep.Port, rep.PID)
+	fmt.Printf("page:     %s (%s)\n", dashIfEmpty(rep.Page.Title), rep.Page.URL)
+	fmt.Printf("status:   %s (missing=%d exceptions=%d modActive=%v %.1fms)\n",
+		rep.Status, rep.MissingCount, len(rep.Exceptions), rep.ModActive, rep.ElapsedMs)
+
+	if len(rep.Checks) > 0 {
+		fmt.Println()
+		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(w, "KIND\tANCHOR\tSTATE\tDETAIL")
+		for _, c := range rep.Checks {
+			state := "ok"
+			detail := c.Detail
+			if !c.OK {
+				state = "BROKEN"
+				if len(c.Candidates) > 0 {
+					detail += " -> candidates: " + strings.Join(c.Candidates, ", ")
+				}
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", c.Kind, c.Target, state, detail)
+		}
+		_ = w.Flush()
+	}
+	if rep.RepairPrompt != "" {
+		fmt.Printf("\n%s", rep.RepairPrompt)
+	}
+	return nil
+}
+
+func runClone(ctx context.Context, drv target.Driver, args []string) error {
+	reordered, passthrough := splitPassthrough(args)
+	fs := flag.NewFlagSet("clone", flag.ContinueOnError)
+	af := bindAttachFlags(fs, 15*time.Second)
+	outDir := fs.String("out", "", "output directory (default ./clone-<app>)")
+	duration := fs.Duration("duration", 5*time.Second, "network capture window")
+	targetSub := fs.String("target", "", "substring filter matching target ID, title, or URL")
+	jsonOut := fs.Bool("json", false, "output JSON")
+
+	bools := map[string]bool{"relaunch": true, "isolated": true, "json": true}
+	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		return errors.New("usage: voodoo clone <app-or-path> [--out dir] [--duration 5s] [--isolated] [--json]")
+	}
+
+	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	res, err := clone.Run(ctx, drv, app, clone.Options{
+		OutDir:   *outDir,
+		Duration: *duration,
+		Target:   *targetSub,
+		Attach:   af.options(passthrough),
+	})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return writeJSON(res)
+	}
+	iso := ""
+	if res.Isolated {
+		iso = " (isolated)"
+	}
+	fmt.Printf("target:    %s%s\n", res.AppID, iso)
+	fmt.Printf("out:       %s\n", res.OutDir)
+	fmt.Printf("blueprint: %s\n", res.BlueprintPath)
+	fmt.Printf("shell:     %s + %s\n", res.HTMLPath, res.JSPath)
+	fmt.Printf("captured:  %d region(s), %d endpoint(s), %d websocket(s) (%.1fms)\n",
+		res.Regions, res.Endpoints, res.WebSockets, res.ElapsedMs)
 	return nil
 }
 
@@ -491,9 +684,13 @@ func runMCP(ctx context.Context, drv target.Driver) error {
 
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return mcp.Serve(sigCtx, os.Stdin, rpcOut, drv, func(c context.Context, q string) (target.App, error) {
+	return mcp.Serve(sigCtx, os.Stdin, rpcOut, drv, electronResolver(drv))
+}
+
+func electronResolver(drv target.Driver) func(context.Context, string) (target.App, error) {
+	return func(c context.Context, q string) (target.App, error) {
 		return electron.ResolveApp(c, drv, q)
-	})
+	}
 }
 
 func printInspectSummary(res *target.InspectResult) {
