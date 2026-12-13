@@ -1,0 +1,491 @@
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"voodoo/internal/target"
+)
+
+const (
+	maxScanTokenBytes = 4 * 1024 * 1024
+	maxToolTextBytes  = 32 * 1024
+	maxInspectDurMs   = 30000
+)
+
+type AppResolver func(ctx context.Context, query string) (target.App, error)
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type toolDef struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type textContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type callToolResult struct {
+	Content []textContent `json:"content"`
+	IsError bool          `json:"isError,omitempty"`
+}
+
+func Serve(ctx context.Context, in io.Reader, out io.Writer, drv target.Driver, resolve AppResolver) error {
+	if drv == nil || resolve == nil {
+		return errors.New("mcp server requires driver and app resolver")
+	}
+
+	var writeMu sync.Mutex
+	send := func(resp rpcResponse) error {
+		b, err := json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if _, err := out.Write(b); err != nil {
+			return err
+		}
+		_, err = out.Write([]byte("\n"))
+		return err
+	}
+
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 64*1024), maxScanTokenBytes)
+
+	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+
+		var req rpcRequest
+		if err := json.Unmarshal(line, &req); err != nil {
+			_ = send(rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: -32700, Message: "parse error: " + err.Error()},
+			})
+			continue
+		}
+
+		id := bytes.TrimSpace(req.ID)
+		if len(id) == 0 || strings.HasPrefix(req.Method, "notifications/") {
+			continue
+		}
+
+		res, rpcErr := dispatch(ctx, req, drv, resolve)
+		resp := rpcResponse{JSONRPC: "2.0", ID: id}
+		if rpcErr != nil {
+			resp.Error = rpcErr
+		} else {
+			resp.Result = res
+		}
+		if err := send(resp); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}
+
+func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve AppResolver) (any, *rpcError) {
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		if len(req.Params) > 0 {
+			_ = json.Unmarshal(req.Params, &p)
+		}
+		proto := "2024-11-05"
+		switch p.ProtocolVersion {
+		case "2024-11-05", "2025-03-26", "2025-06-18":
+			proto = p.ProtocolVersion
+		}
+		return map[string]any{
+			"protocolVersion": proto,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "voodoo", "version": "0.3.0"},
+		}, nil
+
+	case "ping":
+		return map[string]any{}, nil
+
+	case "tools/list":
+		return map[string]any{"tools": toolSchemas()}, nil
+
+	case "tools/call":
+		var p struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
+			return nil, &rpcError{Code: -32602, Message: "invalid tools/call params"}
+		}
+		return handleToolCall(ctx, p.Name, p.Arguments, drv, resolve)
+
+	default:
+		return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}
+	}
+}
+
+func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, drv target.Driver, resolve AppResolver) (any, *rpcError) {
+	if len(bytes.TrimSpace(rawArgs)) == 0 {
+		rawArgs = json.RawMessage("{}")
+	}
+
+	var out any
+	var err error
+	switch name {
+	case "scan_apps":
+		var a struct {
+			RunningOnly bool `json:"running_only"`
+		}
+		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil {
+			return nil, &rpcError{Code: -32602, Message: "invalid scan_apps arguments: " + uErr.Error()}
+		}
+		var apps []target.App
+		apps, err = drv.Scan(ctx)
+		if err == nil && a.RunningOnly {
+			var filtered []target.App
+			for _, app := range apps {
+				if len(app.Running) > 0 {
+					filtered = append(filtered, app)
+				}
+			}
+			apps = filtered
+		}
+		out = apps
+
+	case "attach_app":
+		var a struct {
+			App      string `json:"app"`
+			Isolated bool   `json:"isolated"`
+			Relaunch bool   `json:"relaunch"`
+			Port     int    `json:"port"`
+		}
+		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
+			return nil, &rpcError{Code: -32602, Message: "attach_app requires app"}
+		}
+		var app target.App
+		if app, err = resolve(ctx, a.App); err == nil {
+			out, err = drv.Attach(ctx, app, target.AttachOptions{
+				Port:     a.Port,
+				Relaunch: a.Relaunch,
+				Isolated: a.Isolated,
+			})
+		}
+
+	case "inspect_runtime":
+		var a struct {
+			App        string   `json:"app"`
+			Probes     []string `json:"probes"`
+			Selector   string   `json:"selector"`
+			Depth      int      `json:"depth"`
+			DurationMs int      `json:"duration_ms"`
+			Target     string   `json:"target"`
+			Isolated   bool     `json:"isolated"`
+		}
+		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
+			return nil, &rpcError{Code: -32602, Message: "inspect_runtime requires app"}
+		}
+		opts := target.InspectOptions{
+			Selector: a.Selector,
+			Depth:    a.Depth,
+			Target:   a.Target,
+			Attach:   target.AttachOptions{Isolated: a.Isolated},
+		}
+		for _, p := range a.Probes {
+			switch strings.ToLower(strings.TrimSpace(p)) {
+			case "dom":
+				opts.DOM = true
+			case "globals":
+				opts.Globals = true
+			case "modules":
+				opts.Modules = true
+			case "net":
+				opts.Net = true
+			case "console":
+				opts.Console = true
+			default:
+				return nil, &rpcError{Code: -32602, Message: fmt.Sprintf("unknown probe %q (expected dom, globals, modules, net, console)", p)}
+			}
+		}
+		if a.DurationMs > 0 {
+			durMs := a.DurationMs
+			if durMs > maxInspectDurMs {
+				durMs = maxInspectDurMs
+			}
+			opts.Duration = time.Duration(durMs) * time.Millisecond
+		}
+		var app target.App
+		if app, err = resolve(ctx, a.App); err == nil {
+			out, err = drv.Inspect(ctx, app, opts)
+		}
+
+	case "eval_in_app":
+		var a struct {
+			App        string `json:"app"`
+			Expression string `json:"expression"`
+			Target     string `json:"target"`
+			Isolated   bool   `json:"isolated"`
+		}
+		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" || strings.TrimSpace(a.Expression) == "" {
+			return nil, &rpcError{Code: -32602, Message: "eval_in_app requires app and expression"}
+		}
+		var app target.App
+		if app, err = resolve(ctx, a.App); err == nil {
+			out, err = drv.Eval(ctx, app, target.EvalOptions{
+				Expression: a.Expression,
+				Target:     a.Target,
+				Attach:     target.AttachOptions{Isolated: a.Isolated},
+			})
+		}
+
+	case "apply_mod":
+		var a struct {
+			App        string `json:"app"`
+			Code       string `json:"code"`
+			ScriptPath string `json:"script_path"`
+			Name       string `json:"name"`
+			Isolated   bool   `json:"isolated"`
+			Relaunch   bool   `json:"relaunch"`
+		}
+		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
+			return nil, &rpcError{Code: -32602, Message: "apply_mod requires app"}
+		}
+		if strings.TrimSpace(a.ScriptPath) == "" && strings.TrimSpace(a.Code) == "" {
+			return nil, &rpcError{Code: -32602, Message: "apply_mod requires either code or script_path"}
+		}
+		var app target.App
+		if app, err = resolve(ctx, a.App); err == nil {
+			scriptPath := strings.TrimSpace(a.ScriptPath)
+			if scriptPath == "" {
+				scriptPath, err = stageModFile(app.ID, a.Isolated, a.Name, a.Code)
+			}
+			if err == nil {
+				out, err = drv.Inject(ctx, app, target.InjectOptions{
+					ScriptPath: scriptPath,
+					Mode:       target.ModeCDP,
+					Attach: target.AttachOptions{
+						Isolated: a.Isolated,
+						Relaunch: a.Relaunch,
+					},
+				})
+			}
+		}
+
+	case "rollback_mod":
+		var a struct {
+			App      string `json:"app"`
+			Isolated bool   `json:"isolated"`
+			Relaunch bool   `json:"relaunch"`
+		}
+		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
+			return nil, &rpcError{Code: -32602, Message: "rollback_mod requires app"}
+		}
+		var app target.App
+		if app, err = resolve(ctx, a.App); err == nil {
+			out, err = drv.Undo(ctx, app, target.UndoOptions{
+				Isolated: a.Isolated,
+				Relaunch: a.Relaunch,
+			})
+		}
+
+	default:
+		return nil, &rpcError{Code: -32602, Message: "unknown tool: " + name}
+	}
+
+	if err != nil {
+		return callToolResult{
+			Content: []textContent{{Type: "text", Text: err.Error()}},
+			IsError: true,
+		}, nil
+	}
+
+	b, mErr := json.Marshal(out)
+	if mErr != nil {
+		return callToolResult{
+			Content: []textContent{{Type: "text", Text: mErr.Error()}},
+			IsError: true,
+		}, nil
+	}
+	text := string(b)
+	if len(text) > maxToolTextBytes {
+		text = text[:maxToolTextBytes-32] + "\n... [truncated to 32KB]"
+	}
+	return callToolResult{
+		Content: []textContent{{Type: "text", Text: text}},
+	}, nil
+}
+
+func stageModFile(appID string, isolated bool, name, code string) (string, error) {
+	dir := filepath.Join(target.DataDir(), "mods")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	file := sanitizeModName(name)
+	if file == "" {
+		if isolated {
+			file = appID + "-isolated.mcp.js"
+		} else {
+			file = appID + ".mcp.js"
+		}
+	}
+	dst := filepath.Join(dir, file)
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, []byte(code), 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return dst, nil
+}
+
+func sanitizeModName(name string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < len(base); i++ {
+		c := base[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	clean := strings.Trim(b.String(), ".-")
+	if clean == "" {
+		return ""
+	}
+	if !strings.HasSuffix(strings.ToLower(clean), ".js") {
+		clean += ".js"
+	}
+	return clean
+}
+
+func toolSchemas() []toolDef {
+	return []toolDef{
+		{
+			Name:        "scan_apps",
+			Description: "Discover installed and running Electron apps, Electron Fuses, attach vectors, and active CDP ports.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"running_only": map[string]any{"type": "boolean", "description": "Return only currently running apps."},
+				},
+			},
+		},
+		{
+			Name:        "attach_app",
+			Description: "Attach to or reuse a loopback CDP session for a target app.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"app"},
+				"properties": map[string]any{
+					"app":      map[string]any{"type": "string", "description": "App ID, name, or executable path."},
+					"isolated": map[string]any{"type": "boolean", "description": "Use an isolated side-by-side user data profile."},
+					"relaunch": map[string]any{"type": "boolean", "description": "Close existing non-CDP instance and relaunch with CDP enabled."},
+					"port":     map[string]any{"type": "integer", "description": "Optional explicit loopback CDP port."},
+				},
+			},
+		},
+		{
+			Name:        "inspect_runtime",
+			Description: "Inspect live DOM structure, window globals, preload bridges, bundler/framework internals, network/WebSocket traffic, or console output.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"app"},
+				"properties": map[string]any{
+					"app":         map[string]any{"type": "string", "description": "App ID, name, or executable path."},
+					"probes":      map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"dom", "globals", "modules", "net", "console"}}, "description": "Probes to run (default: dom, globals, modules)."},
+					"selector":    map[string]any{"type": "string", "description": "CSS selector root for DOM probe (default: body)."},
+					"depth":       map[string]any{"type": "integer", "description": "Max DOM depth (1-10, default 4)."},
+					"duration_ms": map[string]any{"type": "integer", "description": "Capture duration in milliseconds for net/console probes (max 30000)."},
+					"target":      map[string]any{"type": "string", "description": "Optional substring matching target ID, title, or URL."},
+					"isolated":    map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
+				},
+			},
+		},
+		{
+			Name:        "eval_in_app",
+			Description: "Evaluate a JS expression or async function body inside a live app page and return bounded JSON.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"app", "expression"},
+				"properties": map[string]any{
+					"app":        map[string]any{"type": "string", "description": "App ID, name, or executable path."},
+					"expression": map[string]any{"type": "string", "description": "JavaScript expression or async body to evaluate."},
+					"target":     map[string]any{"type": "string", "description": "Optional substring matching target ID, title, or URL."},
+					"isolated":   map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
+				},
+			},
+		},
+		{
+			Name:        "apply_mod",
+			Description: "Inject or live-update a reversible JS mod into a running app with automatic teardown, CSP bypass, and reload persistence.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"app"},
+				"properties": map[string]any{
+					"app":         map[string]any{"type": "string", "description": "App ID, name, or executable path."},
+					"code":        map[string]any{"type": "string", "description": "Inline JS mod code (has access to voodoo.style/mount/listen/patch/onCleanup)."},
+					"script_path": map[string]any{"type": "string", "description": "Path to a local JS mod file (used when code is omitted)."},
+					"name":        map[string]any{"type": "string", "description": "Optional mod filename when staging inline code."},
+					"isolated":    map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
+					"relaunch":    map[string]any{"type": "boolean", "description": "Relaunch running non-CDP instance with CDP if needed."},
+				},
+			},
+		},
+		{
+			Name:        "rollback_mod",
+			Description: "Cleanly undo active live mods (or restore ASAR backup) on a target app without restarting when live.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"app"},
+				"properties": map[string]any{
+					"app":      map[string]any{"type": "string", "description": "App ID, name, or executable path."},
+					"isolated": map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
+					"relaunch": map[string]any{"type": "boolean", "description": "Close running instance if needed to restore ASAR."},
+				},
+			},
+		},
+	}
+}

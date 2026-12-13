@@ -1,0 +1,181 @@
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"voodoo/internal/target"
+)
+
+type stubDriver struct {
+	apps       []target.App
+	inspectErr error
+	lastInject target.InjectOptions
+	lastUndo   target.UndoOptions
+}
+
+func (s *stubDriver) Name() string { return "stub" }
+func (s *stubDriver) Scan(context.Context) ([]target.App, error) {
+	return s.apps, nil
+}
+func (s *stubDriver) Attach(_ context.Context, app target.App, opts target.AttachOptions) (*target.AttachResult, error) {
+	return &target.AttachResult{AppID: app.ID, Port: 9222, Isolated: opts.Isolated}, nil
+}
+func (s *stubDriver) Inject(_ context.Context, app target.App, opts target.InjectOptions) (*target.InjectResult, error) {
+	s.lastInject = opts
+	return &target.InjectResult{AppID: app.ID, Mode: opts.Mode, ScriptPath: opts.ScriptPath}, nil
+}
+func (s *stubDriver) Watch(context.Context, target.App, target.InjectOptions) error {
+	return nil
+}
+func (s *stubDriver) Undo(_ context.Context, app target.App, opts target.UndoOptions) (*target.UndoResult, error) {
+	s.lastUndo = opts
+	return &target.UndoResult{AppID: app.ID, CDPRestoredPages: 1, Isolated: opts.Isolated}, nil
+}
+func (s *stubDriver) Inspect(_ context.Context, app target.App, opts target.InspectOptions) (*target.InspectResult, error) {
+	if s.inspectErr != nil {
+		return nil, s.inspectErr
+	}
+	return &target.InspectResult{
+		AppID: app.ID,
+		Port:  9222,
+		DOM:   &target.DOMSummary{Selector: opts.Selector, Matched: true, EmittedNodes: 3},
+	}, nil
+}
+func (s *stubDriver) Eval(_ context.Context, app target.App, opts target.EvalOptions) (*target.EvalResult, error) {
+	return &target.EvalResult{AppID: app.ID, Port: 9222, Type: "string", Value: json.RawMessage(`"ok:"` + `""`)}, nil
+}
+
+func TestServePipeRoundTrip(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+
+	drv := &stubDriver{
+		apps: []target.App{
+			{ID: "discord", Name: "Discord", Running: []target.ProcInfo{{PID: 100, IsMain: true}}},
+			{ID: "obsidian", Name: "Obsidian"},
+		},
+	}
+	resolve := func(_ context.Context, q string) (target.App, error) {
+		for _, a := range drv.apps {
+			if a.ID == q {
+				return a, nil
+			}
+		}
+		return target.App{}, errors.New("not found")
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		err := Serve(ctx, inR, outW, drv, resolve)
+		_ = outW.Close()
+		errCh <- err
+	}()
+
+	scanOut := bufio.NewScanner(outR)
+	scanOut.Buffer(make([]byte, 64*1024), 1024*1024)
+
+	sendReq := func(line string) map[string]any {
+		t.Helper()
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatalf("write request: %v", err)
+		}
+		if !scanOut.Scan() {
+			t.Fatalf("missing response for %s (err=%v)", line, scanOut.Err())
+		}
+		var m map[string]any
+		if err := json.Unmarshal(scanOut.Bytes(), &m); err != nil {
+			t.Fatalf("invalid response JSON %q: %v", scanOut.Text(), err)
+		}
+		return m
+	}
+
+	// Numeric ID initialize
+	initResp := sendReq(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`)
+	if initResp["id"] != float64(1) {
+		t.Fatalf("numeric ID did not round-trip: %#v", initResp["id"])
+	}
+	initRes := initResp["result"].(map[string]any)
+	if initRes["protocolVersion"] != "2025-03-26" {
+		t.Fatalf("protocolVersion = %v", initRes["protocolVersion"])
+	}
+
+	// Notification produces no reply
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n")
+
+	// String ID tools/list
+	listResp := sendReq(`{"jsonrpc":"2.0","id":"list-1","method":"tools/list"}`)
+	if listResp["id"] != "list-1" {
+		t.Fatalf("string ID did not round-trip: %#v", listResp["id"])
+	}
+	tools := listResp["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 6 {
+		t.Fatalf("expected 6 tools, got %d", len(tools))
+	}
+
+	// scan_apps running_only
+	scanResp := sendReq(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"scan_apps","arguments":{"running_only":true}}}`)
+	scanText := scanResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(scanText, `"discord"`) || strings.Contains(scanText, `"obsidian"`) {
+		t.Fatalf("running_only filter failed: %s", scanText)
+	}
+
+	// Large (>70KB) inline apply_mod verifies 4MB scanner + atomic staging
+	bigCode := "// " + strings.Repeat("x", 70*1024) + "\nvoodoo.style('body{}');"
+	applyMsg, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "apply-big",
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "apply_mod",
+			"arguments": map[string]any{
+				"app":      "discord",
+				"code":     bigCode,
+				"name":     "../evil/banner",
+				"isolated": true,
+			},
+		},
+	})
+	applyResp := sendReq(string(applyMsg))
+	if applyResp["id"] != "apply-big" {
+		t.Fatalf("id mismatch: %v", applyResp["id"])
+	}
+	stagedBytes, err := os.ReadFile(drv.lastInject.ScriptPath)
+	if err != nil || !bytes.Contains(stagedBytes, []byte("voodoo.style")) {
+		t.Fatalf("staged file read failed (%s): %v", drv.lastInject.ScriptPath, err)
+	}
+	if !strings.HasSuffix(drv.lastInject.ScriptPath, "banner.js") {
+		t.Fatalf("expected sanitized banner.js path, got %s", drv.lastInject.ScriptPath)
+	}
+
+	// inspect_runtime failure returns isError: true rather than breaking framing
+	drv.inspectErr = errors.New("target not attached")
+	errResp := sendReq(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect_runtime","arguments":{"app":"discord"}}}`)
+	if errResp["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("expected isError=true, got %#v", errResp)
+	}
+
+	// rollback_mod
+	undoResp := sendReq(`{"jsonrpc":"2.0","id":"undo-1","method":"tools/call","params":{"name":"rollback_mod","arguments":{"app":"discord","isolated":true}}}`)
+	if undoResp["id"] != "undo-1" || !drv.lastUndo.Isolated {
+		t.Fatalf("rollback_mod failed: %#v", undoResp)
+	}
+
+	_ = inW.Close()
+	if err := <-errCh; err != nil {
+		t.Fatalf("Serve returned error: %v", err)
+	}
+}
