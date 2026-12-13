@@ -15,6 +15,7 @@ import (
 
 	"voodoo/internal/electron"
 	"voodoo/internal/mcp"
+	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
 )
 
@@ -41,6 +42,8 @@ func main() {
 		err = runUndo(ctx, drv, os.Args[2:])
 	case "inspect":
 		err = runInspect(ctx, drv, os.Args[2:])
+	case "sidecar":
+		err = runSidecar(ctx, os.Args[2:])
 	case "mcp":
 		err = runMCP(ctx, drv)
 	case "_keep":
@@ -65,10 +68,11 @@ func printUsage() {
 Usage:
   voodoo scan [--json]
   voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json] [-- args...]
-  voodoo inject <app-or-path> <script.js> [--watch] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
-  voodoo watch <app-or-path> <script.js> [--port N] [--relaunch] [--isolated] [--timeout 20s]
+  voodoo inject <app-or-path> <script.js> [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
+  voodoo watch <app-or-path> <script.js> [--sidecar] [--port N] [--relaunch] [--isolated] [--timeout 20s]
   voodoo undo <app-or-path> [--isolated] [--relaunch] [--json]
   voodoo inspect <app-or-path> [--dom] [--selector CSS] [--depth N] [--globals] [--modules] [--net] [--console] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
+  voodoo sidecar [start|stop|status] [--port N] [--foreground] [--json]
   voodoo mcp`)
 }
 
@@ -196,19 +200,20 @@ func runInject(ctx context.Context, drv target.Driver, args []string) error {
 	fs := flag.NewFlagSet("inject", flag.ContinueOnError)
 	af := bindAttachFlags(fs, 20*time.Second)
 	watch := fs.Bool("watch", false, "watch script and hot-reload on save")
+	useSidecar := fs.Bool("sidecar", false, "auto-start and attach local sidecar superpower server")
 	asar := fs.Bool("asar", false, "offline reversible ASAR/unpacked patch fallback")
 	dryRun := fs.Bool("dry-run", false, "validate target and print plan without modifying")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
 	bools := map[string]bool{
-		"watch": true, "asar": true, "dry-run": true,
+		"watch": true, "sidecar": true, "asar": true, "dry-run": true,
 		"relaunch": true, "isolated": true, "json": true,
 	}
 	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
 		return err
 	}
 	if fs.NArg() < 2 {
-		return errors.New("usage: voodoo inject <app-or-path> <script.js> [--watch] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated]")
+		return errors.New("usage: voodoo inject <app-or-path> <script.js> [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated]")
 	}
 
 	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
@@ -225,6 +230,7 @@ func runInject(ctx context.Context, drv target.Driver, args []string) error {
 		Mode:       mode,
 		Watch:      *watch,
 		DryRun:     *dryRun,
+		Sidecar:    *useSidecar,
 		Attach:     af.options(passthrough),
 	})
 	if err != nil {
@@ -253,6 +259,9 @@ func runInject(ctx context.Context, drv target.Driver, args []string) error {
 	} else if res.PID > 0 {
 		fmt.Printf("pid:      %d\n", res.PID)
 	}
+	if res.SidecarURL != "" {
+		fmt.Printf("sidecar:  %s\n", res.SidecarURL)
+	}
 	if res.Patch != nil {
 		fmt.Printf("target:   %s\n", res.Patch.TargetPath)
 		fmt.Printf("backup:   %s\n", res.Patch.BackupPath)
@@ -277,12 +286,13 @@ func runWatch(ctx context.Context, drv target.Driver, args []string) error {
 	reordered, passthrough := splitPassthrough(args)
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	af := bindAttachFlags(fs, 20*time.Second)
+	useSidecar := fs.Bool("sidecar", false, "auto-start and attach local sidecar superpower server")
 
-	if err := fs.Parse(reorderFlags(reordered, map[string]bool{"relaunch": true, "isolated": true})); err != nil {
+	if err := fs.Parse(reorderFlags(reordered, map[string]bool{"sidecar": true, "relaunch": true, "isolated": true})); err != nil {
 		return err
 	}
 	if fs.NArg() < 2 {
-		return errors.New("usage: voodoo watch <app-or-path> <script.js> [--port N] [--relaunch] [--isolated]")
+		return errors.New("usage: voodoo watch <app-or-path> <script.js> [--sidecar] [--port N] [--relaunch] [--isolated]")
 	}
 
 	app, err := electron.ResolveApp(ctx, drv, fs.Arg(0))
@@ -293,6 +303,7 @@ func runWatch(ctx context.Context, drv target.Driver, args []string) error {
 		ScriptPath: fs.Arg(1),
 		Mode:       target.ModeCDP,
 		Watch:      true,
+		Sidecar:    *useSidecar,
 		Attach:     af.options(passthrough),
 	})
 }
@@ -390,6 +401,89 @@ func runInspect(ctx context.Context, drv target.Driver, args []string) error {
 	return nil
 }
 
+func runSidecar(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("sidecar", flag.ContinueOnError)
+	port := fs.Int("port", 0, "loopback listen port (default 17890)")
+	foreground := fs.Bool("foreground", false, "run sidecar in foreground instead of detaching")
+	jsonOut := fs.Bool("json", false, "output JSON")
+
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"foreground": true, "json": true})); err != nil {
+		return err
+	}
+
+	sub := "status"
+	if *foreground {
+		sub = "start"
+	}
+	if fs.NArg() > 0 {
+		sub = strings.ToLower(strings.TrimSpace(fs.Arg(0)))
+	}
+
+	switch sub {
+	case "start":
+		if *foreground {
+			sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return sidecar.ServeForeground(sigCtx, *port)
+		}
+		_, st, err := sidecar.Ensure(ctx, *port)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			return writeJSON(st)
+		}
+		mode := "spawned"
+		if st.Reused {
+			mode = "reused"
+		}
+		fmt.Printf("sidecar:  running (%s)\n", mode)
+		fmt.Printf("pid:      %d\n", st.PID)
+		fmt.Printf("endpoint: %s\n", st.URL)
+		fmt.Printf("ws:       %s\n", st.WSURL)
+		return nil
+
+	case "stop":
+		st, err := sidecar.Stop(ctx)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			return writeJSON(st)
+		}
+		if st.Addr != "" {
+			fmt.Printf("sidecar: stopped (%s pid %d)\n", st.Addr, st.PID)
+		} else {
+			fmt.Println("sidecar: not running")
+		}
+		return nil
+
+	case "status":
+		_, st := sidecar.Active(ctx)
+		if st == nil {
+			st = &sidecar.Status{Running: false}
+		}
+		if *jsonOut {
+			return writeJSON(st)
+		}
+		if !st.Running {
+			fmt.Println("sidecar: stopped")
+			return nil
+		}
+		fmt.Println("sidecar:  running")
+		fmt.Printf("pid:      %d\n", st.PID)
+		fmt.Printf("endpoint: %s\n", st.URL)
+		fmt.Printf("ws:       %s\n", st.WSURL)
+		fmt.Printf("uptime:   %dms\n", st.UptimeMs)
+		fmt.Printf("rooms:    %d (%d peer(s))\n", st.Rooms, st.RoomPeers)
+		fmt.Printf("bus:      %d peer(s), %d topic(s)\n", st.BusPeers, st.BusTopics)
+		return nil
+
+	default:
+		return errors.New("usage: voodoo sidecar [start|stop|status] [--port N] [--foreground] [--json]")
+	}
+}
+
 func runMCP(ctx context.Context, drv target.Driver) error {
 	// Lock the real stdout pipe for JSON-RPC framing so stray prints go to stderr.
 	rpcOut := os.Stdout
@@ -420,6 +514,9 @@ func printInspectSummary(res *target.InspectResult) {
 		fmt.Printf("nodeIntegration: %v", rt.NodeIntegration)
 		if rt.Voodoo != nil && rt.Voodoo.Active {
 			fmt.Printf(" | voodoo mod: %s (%s)", rt.Voodoo.Script, truncate(rt.Voodoo.Rev, 12))
+			if rt.Voodoo.SidecarURL != "" {
+				fmt.Printf(" [sidecar %s]", rt.Voodoo.SidecarURL)
+			}
 		}
 		fmt.Println()
 		for _, b := range rt.Bridges {

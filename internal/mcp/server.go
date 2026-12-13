@@ -283,6 +283,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			Name       string `json:"name"`
 			Isolated   bool   `json:"isolated"`
 			Relaunch   bool   `json:"relaunch"`
+			Sidecar    bool   `json:"sidecar"`
 		}
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
 			return nil, &rpcError{Code: -32602, Message: "apply_mod requires app"}
@@ -300,6 +301,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 				out, err = drv.Inject(ctx, app, target.InjectOptions{
 					ScriptPath: scriptPath,
 					Mode:       target.ModeCDP,
+					Sidecar:    a.Sidecar,
 					Attach: target.AttachOptions{
 						Isolated: a.Isolated,
 						Relaunch: a.Relaunch,
@@ -471,6 +473,7 @@ func toolSchemas() []toolDef {
 					"name":        map[string]any{"type": "string", "description": "Optional mod filename when staging inline code."},
 					"isolated":    map[string]any{"type": "boolean", "description": "Target isolated session explicitly."},
 					"relaunch":    map[string]any{"type": "boolean", "description": "Relaunch running non-CDP instance with CDP if needed."},
+					"sidecar":     map[string]any{"type": "boolean", "description": "Auto-start and attach the loopback sidecar superpower engine (room, bus, state, relay)."},
 				},
 			},
 		},
