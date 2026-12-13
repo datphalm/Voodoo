@@ -118,6 +118,7 @@ func (d *Driver) Inject(ctx context.Context, app target.App, opts target.InjectO
 	if err != nil {
 		return nil, err
 	}
+	clearStaleAppliedMod(app.ID, res.Isolated, absScript)
 	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), sha256Hex(scriptBytes), bundleConfig{
 		App:     app.ID,
 		Sidecar: bundleSidecarFromInfo(scInfo),
@@ -188,6 +189,7 @@ func (d *Driver) Watch(ctx context.Context, app target.App, opts target.InjectOp
 	if err != nil {
 		return err
 	}
+	clearStaleAppliedMod(app.ID, res.Isolated, absScript)
 	bundle := buildBundle(filepath.Base(absScript), string(scriptBytes), curRev, bundleConfig{
 		App:     app.ID,
 		Sidecar: bundleSidecarFromInfo(scInfo),
@@ -971,4 +973,12 @@ func readScriptWithRetry(path string) ([]byte, error) {
 	}
 	time.Sleep(25 * time.Millisecond)
 	return os.ReadFile(path)
+}
+
+func clearStaleAppliedMod(appID string, isolated bool, absScript string) {
+	if rec, ok := target.LoadAppliedMods()[target.SessionKey(appID, isolated)]; ok {
+		if !strings.EqualFold(filepath.Clean(rec.EntryPath), filepath.Clean(absScript)) {
+			_ = target.DeleteAppliedMod(appID, isolated)
+		}
+	}
 }

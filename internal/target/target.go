@@ -146,6 +146,19 @@ type PatchRecord struct {
 	PatchedAt     time.Time `json:"patchedAt"`
 }
 
+type AppliedMod struct {
+	AppID        string     `json:"appId"`
+	Isolated     bool       `json:"isolated,omitempty"`
+	Mode         InjectMode `json:"mode"`
+	ModID        string     `json:"modId"`
+	ModName      string     `json:"modName"`
+	Version      string     `json:"version,omitempty"`
+	ManifestPath string     `json:"manifestPath"`
+	EntryPath    string     `json:"entryPath"`
+	Source       string     `json:"source,omitempty"`
+	AppliedAt    time.Time  `json:"appliedAt"`
+}
+
 type InjectResult struct {
 	AppID      string         `json:"appId"`
 	Mode       InjectMode     `json:"mode"`
@@ -431,6 +444,31 @@ func DeletePatch(appID string) error {
 	return saveJSONMap(path, patches)
 }
 
+func LoadAppliedMods() map[string]AppliedMod {
+	return loadJSONMap[AppliedMod](filepath.Join(DataDir(), "applied.json"))
+}
+
+func SaveAppliedMod(m AppliedMod) error {
+	applied := LoadAppliedMods()
+	if m.Mode == ModeAsar {
+		m.Isolated = false
+	}
+	m.AppliedAt = time.Now().UTC()
+	applied[SessionKey(m.AppID, m.Isolated)] = m
+	return saveJSONMap(filepath.Join(DataDir(), "applied.json"), applied)
+}
+
+func DeleteAppliedMod(appID string, isolated bool) error {
+	path := filepath.Join(DataDir(), "applied.json")
+	applied := LoadAppliedMods()
+	key := SessionKey(appID, isolated)
+	if _, ok := applied[key]; !ok {
+		return nil
+	}
+	delete(applied, key)
+	return saveJSONMap(path, applied)
+}
+
 func loadJSONMap[T any](path string) map[string]T {
 	out := map[string]T{}
 	data, err := os.ReadFile(path)
@@ -444,16 +482,24 @@ func loadJSONMap[T any](path string) map[string]T {
 }
 
 func saveJSONMap[T any](path string, m map[string]T) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	return AtomicWriteFile(path, data, 0o600)
+}
+
+func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmp := path + ".voodoo.tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

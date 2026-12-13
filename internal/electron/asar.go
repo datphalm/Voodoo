@@ -133,6 +133,7 @@ func (d *Driver) injectAsar(_ context.Context, app target.App, absScript string,
 	if err := target.SavePatch(rec); err != nil {
 		return nil, err
 	}
+	clearStaleAppliedMod(app.ID, false, absScript)
 
 	pid := 0
 	if relaunched {
@@ -225,6 +226,10 @@ func (d *Driver) Undo(ctx context.Context, app target.App, opts target.UndoOptio
 
 	if out.CDPRestoredPages == 0 && !keeperStopped && out.PatchRestored == "" {
 		return nil, fmt.Errorf("no active live injection or .orig.bak patch found for %s", app.ID)
+	}
+	_ = target.DeleteAppliedMod(app.ID, isolated)
+	if out.PatchRestored != "" {
+		_ = target.DeleteAppliedMod(app.ID, false)
 	}
 	return out, nil
 }
