@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -426,14 +427,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		}
 		r.Config = b
 	case "wish.verify":
-		m, err := modpkg.Load(ctx, r.Name, nil)
-		if err != nil {
-			return err
-		}
-		if err := m.Validate(false); err != nil {
-			return err
-		}
-		b, err := readBounded(m.ManifestPath, 64<<10)
+		b, err := lockedWish(ctx, r.Name)
 		if err != nil {
 			return err
 		}
@@ -466,6 +460,34 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		return writeWish(out, &wish.Bundle{Manifest: []byte(result.Manifest)})
 	}
 	return writeJSON(data)
+}
+
+// Verification can dispatch a bus event or temporarily change live state.
+// Check the package and bind the bytes we send to the compiled manifest hash.
+func lockedWish(ctx context.Context, source string) ([]byte, error) {
+	m, err := modpkg.Load(ctx, source, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.Validate(true); err != nil {
+		return nil, fmt.Errorf("wish verify requires an intact compiled package: %w", err)
+	}
+	data, err := readBounded(filepath.Join(m.Dir, "voodoo.lock"), 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	var lock runtime.LockFile
+	if err := json.Unmarshal(data, &lock); err != nil {
+		return nil, err
+	}
+	manifest, err := readBounded(m.ManifestPath, 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	if lock.Files["mod.toml"] != fmt.Sprintf("%x", sha256.Sum256(manifest)) {
+		return nil, errors.New("wish manifest differs from the locked mod.toml")
+	}
+	return manifest, nil
 }
 
 func writeWish(out string, bundle *wish.Bundle) error {
