@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 
@@ -129,6 +130,25 @@ func Undo(ctx context.Context, r Receipt) error {
 	if name == tomb {
 		return os.RemoveAll(tomb)
 	}
+	if err := verifyForUndo(ctx, name, r); err != nil {
+		return err
+	}
+	if err := moveForUndo(ctx, name, tomb, r); err != nil {
+		return err
+	}
+	moved, err := identity(tomb)
+	if err != nil || id != moved {
+		// The Windows handle-based move can only have moved our verified
+		// directory. A different tombstone must not be moved back in its place.
+		if goruntime.GOOS == "windows" {
+			return errors.Join(ErrChanged, err)
+		}
+		return errors.Join(ErrChanged, err, os.Rename(tomb, name))
+	}
+	return os.RemoveAll(tomb)
+}
+
+func verifyForUndo(ctx context.Context, name string, r Receipt) error {
 	digest, err := treeDigest(ctx, name)
 	if err != nil || digest != r.SHA256 {
 		return errors.Join(ErrChanged, err)
@@ -136,16 +156,5 @@ func Undo(ctx context.Context, r Receipt) error {
 	if err := runtime.VerifyLock(name); err != nil {
 		return errors.Join(ErrChanged, err)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := os.Rename(name, tomb); err != nil {
-		return err
-	}
-	// Windows SameFile lazily reopens the old path, now absent.
-	moved, err := identity(tomb)
-	if err != nil || id != moved {
-		return errors.Join(ErrChanged, err, os.Rename(tomb, name))
-	}
-	return os.RemoveAll(tomb)
+	return ctx.Err()
 }
