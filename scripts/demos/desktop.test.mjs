@@ -19,6 +19,7 @@ class Element extends EventTarget {
   selectionStart = 0; selectionEnd = 0;
   setAttribute(key, value) { this[key] = value; }
   getAttribute(key) { return this[key]; }
+  removeAttribute(key) { delete this[key]; }
   setSelectionRange(start, end, direction) {
     this.selectionStart = start;
     this.selectionEnd = end;
@@ -33,6 +34,7 @@ class Element extends EventTarget {
     this.parent = null;
   }
   get firstChild() { return this.children[0]; }
+  get parentNode() { return this.parent; }
 }
 
 async function mount(id, customize = () => {}) {
@@ -67,7 +69,7 @@ async function mount(id, customize = () => {}) {
   const payload = runInNewContext(source("internal/cdp/payload.js"), context);
   const script = runInNewContext("(async voodoo => {\n" + source("mods/" + id + "/mod.js") + "\n})", context);
   const result = await payload("rev", "mod.js", api => {
-    api.room = () => room;
+    api.room = (_key, opts) => { room.opts = opts; return room; };
     customize({ api, context, room });
     return script(api);
   }, { mod: id, owner: "fixture", app: "code" });
@@ -183,4 +185,104 @@ test("VS Code rejects invalid anchors without applying foreign text", async t =>
   assert.equal(a.room.closed, true);
   a.room.emit("pad", change);
   assert.equal(a.input.value, before);
+});
+
+test("Cursor party bounds reaction bursts and handles resize, departures and cleanup", async () => {
+  const { document, room, tasks, undo } = await mount("cursor-party");
+  const [overlay, hud] = document.body.children;
+  room.emit("cursor", { x: Infinity, y: 0 });
+  room.emit("react", { x: 0.3, y: 0.4, emoji: "bogus" });
+  assert.equal(overlay.children.length, 0);
+  room.emit("cursor", { x: 0, y: 1, color: "unknown", app: { bad: true } });
+  assert.equal(overlay.firstChild.children[1].style.background, "#38bdf8");
+  room.emit("peers", []);
+  assert.equal(overlay.children.length, 0);
+  for (let i = 0; i < 100; i++) {
+    room.emit("react", { x: 0, y: 1, emoji: "⚡" });
+    room.emit("chat", { text: "Y".repeat(500) });
+  }
+  assert.equal(overlay.children.length, 32);
+  assert.equal(overlay.firstChild.style.left, "0px");
+  assert.equal(hud["data-last-chat"].length, 280);
+  assert.ok(tasks.size < 70);
+  undo();
+});
+
+test("Fusion handles partial snapshots, untrusted clips and unavailable storage", async () => {
+  let emit;
+  const { panel, undo } = await mount("discord-obsidian-fusion", ({api}) => {
+    api.state = {
+      async load() { return { data: { items: [null, {}, { text: "Valid" }] } }; },
+      async save() { throw Error("offline"); }, async list() { return []; }
+    };
+    api.bus = { on(_topic, cb) { emit = cb; } };
+  });
+  assert.equal(panel["data-feed-count"], "1");
+  for (const text of [null, {}, "", "X".repeat(4097)]) emit({ text });
+  assert.equal(panel["data-feed-count"], "1");
+  for (let i = 0; i < 100; i++) emit({ id: String(i), text: "note " + i });
+  assert.equal(panel["data-feed-count"], "20");
+  emit({ id: "99", text: "duplicate" });
+  assert.equal(panel["data-last-beam"], "note 99");
+  panel.children[1].children[2].firstChild.dispatchEvent(new Event("click"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(panel["data-error"], "Snapshot unavailable");
+  undo();
+});
+
+test("Bridge keeps one status after a body swap and disconnects on undo", async () => {
+  let observer, disconnected;
+  const { document, panel, undo } = await mount("live-api-bridge", ({context}) => {
+    context.MutationObserver = class {
+      constructor(changed) { observer = changed; }
+      observe() {}
+      disconnect() { disconnected = true; }
+    };
+  });
+  document.body = new Element();
+  observer();
+  observer();
+  assert.equal(document.body.children.length, 1);
+  assert.equal(document.body.firstChild, panel);
+  assert.equal(panel.children[1].id, "voodoo-bridge-status");
+  undo();
+  assert.equal(disconnected, true);
+});
+
+test("Obsidian pauses at a file switch and refuses edits inside a surrogate pair", async () => {
+  for (const switched of [false, true]) {
+    let text = "🏔 note", view;
+    const { room, panel, undo } = await mount("obsidian-live-coop", ({context, room}) => {
+      const editor = {
+        getValue: () => text, getCursor: () => 0, posToOffset: v => v, offsetToPos: v => v,
+        replaceRange(insert, start, end) { text = text.slice(0, start) + insert + text.slice(end); }
+      };
+      view = { file: { path: "a.md" }, editor, containerEl: {
+        ownerDocument: context.document, getBoundingClientRect() { return {}; }
+      } };
+      context.window.app = { workspace: { activeEditor: view }, vault: { adapter: { getBasePath: () => "fixture" } } };
+      room.peers = () => [{ id: "guest", app: "code", meta: room.opts.meta }];
+    });
+    panel.dispatchEvent(new Event("click"));
+    const waitFor = async check => {
+      const deadline = performance.now() + 3000;
+      while (!check()) {
+        if (performance.now() > deadline) assert.fail("handshake timed out");
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    };
+    await waitFor(() => room.opts);
+    room.emit("peers");
+    await waitFor(() => room.outbox.length);
+    const msg = { from: "guest", to: "self" };
+    await room.emit("coop", room.outbox[0].data, msg);
+    assert.equal(panel.textContent, "Live · Stop");
+    await room.emit("coop", { type: "edit", id: 1, from: 0, end: 2, insert: "🚆" }, msg);
+    assert.equal(text, "🚆 note");
+    if (switched) view.file = { path: "b.md" };
+    await room.emit("coop", { type: "edit", id: 2, from: switched ? 0 : 1, end: 2, insert: "x" }, msg);
+    assert.equal(text, "🚆 note");
+    assert.equal(room.closed, true);
+    undo();
+  }
 });

@@ -21,7 +21,6 @@ voodoo.style(`
     border-radius:4px 4px 4px 0; font:600 10px/16px system-ui; padding:0 5px; transform:translateY(-100%) }
   .v-coop-caret::after { content:""; position:absolute; top:100%; left:0; width:2px; height:var(--h); background:#9c78f7 }
 `);
-
 const limit = 128 * 1024;
 async function digest(text) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -37,15 +36,15 @@ function active() {
 }
 let session;
 function stop(label = "Share this note") {
-  clearInterval(session?.ticker);
-  session?.room?.close();
+  const old = session;
   session = null;
+  clearInterval(old?.ticker);
+  old?.room?.close();
   button.textContent = label;
   button.setAttribute("aria-pressed", "false");
   caret.hidden = true;
 }
 voodoo.onCleanup(stop);
-
 function valid(s) {
   if (s !== session) return false;
   const view = active();
@@ -55,14 +54,17 @@ function valid(s) {
   stop();
   return false;
 }
-
 function delta(base, next) {
   let from = 0, end = base.length, tail = next.length;
   while (from < end && base[from] === next[from]) from++;
+  if (splitsPair(base, from)) from--;
   while (end > from && tail > from && base[end - 1] === next[tail - 1]) { end--; tail--; }
+  if (splitsPair(base, end)) { end++; tail++; }
   return { from, end, insert: next.slice(from, tail) };
 }
-
+function splitsPair(text, pos) {
+  return pos > 0 && pos < text.length && text.codePointAt(pos - 1) > 0xffff;
+}
 // Both peers compute the same result for disjoint edits. Ambiguous overlaps leave both editors untouched.
 function merge(base, a, b) {
   if (a === b || b === base) return a;
@@ -73,7 +75,6 @@ function merge(base, a, b) {
   if (x.end > y.from) return null;
   return base.slice(0, x.from) + x.insert + base.slice(x.end, y.from) + y.insert + base.slice(y.end);
 }
-
 function draw(s) {
   const cm = s.cm;
   const box = (cm?.scrollDOM ?? active()?.containerEl)?.getBoundingClientRect();
@@ -85,11 +86,9 @@ function draw(s) {
   caret.style.top = xy.top + "px";
   caret.style.setProperty("--h", xy.bottom - xy.top + "px");
 }
-
 function send(s, data) {
   if (!s.room.send(data, { event: "coop", to: s.peer })) stop("Disconnected · retry");
 }
-
 async function receive(s, data, msg) {
   if (!s.peer || msg?.from !== s.peer || msg.to !== s.room.self?.id || !data || !valid(s)) return;
   if (data.type === "start") {
@@ -111,12 +110,14 @@ async function receive(s, data, msg) {
   } else if (data.type === "edit") {
     const { from, end, insert, id } = data;
     if (!Number.isInteger(from) || !Number.isInteger(end) || from < 0 || from > end || end > s.base.length ||
-        typeof insert !== "string" || insert.length > limit || id !== s.received + 1) return stop("Out of sync · retry");
+        splitsPair(s.base, from) || splitsPair(s.base, end) || typeof insert !== "string" ||
+        insert.length > limit || !insert.isWellFormed() || id !== s.received + 1) return stop("Out of sync · retry");
     const remote = s.base.slice(0, from) + insert + s.base.slice(end);
     const local = s.editor.getValue();
     const next = merge(s.base, local, remote);
     const shared = s.flight ? merge(s.base, s.flight.text, remote) : remote;
-    if (next == null || shared == null || next.length > limit || shared.length > limit || s.cm?.composing) return stop("Conflict · paused");
+    if (next == null || shared == null || next.length > limit || shared.length > limit ||
+        remote.length > limit || local.length > limit || s.cm?.composing) return stop("Conflict · paused");
     if (next !== local) {
       const change = delta(local, next);
       s.editor.replaceRange(change.insert, s.editor.offsetToPos(change.from), s.editor.offsetToPos(change.end));
@@ -129,7 +130,6 @@ async function receive(s, data, msg) {
     send(s, { type: "ack", id });
   }
 }
-
 function tick(s) {
   if (!valid(s) || !s.peer || s.cm?.composing) return;
   const now = performance.now();
@@ -153,7 +153,6 @@ function tick(s) {
   s.sentAt = now;
   send(s, { type: "edit", id: s.sent, ...delta(s.base, text) });
 }
-
 voodoo.listen(document, "input", e => {
   if (session?.cm?.dom.contains(e.target)) session.typedAt = performance.now();
 }, true);
@@ -183,11 +182,14 @@ voodoo.listen(button, "click", async () => {
       s.sentAt = performance.now();
       if (s.base.length > limit) return stop("Note too long");
       s.initial = digest(s.base);
-      s.initial.then(hash => { if (valid(s)) send(s, { type: "start", hash }); });
+      s.initial.then(hash => { if (valid(s)) send(s, { type: "start", hash }); })
+        .catch(() => { if (session === s) stop("Editor unavailable"); });
     });
     room.on("coop", (data, msg) => receive(s, data, msg).catch(() => { if (session === s) stop("Editor unavailable"); }));
     room.on("close", () => { if (session === s) stop("Disconnected · retry"); });
-    s.ticker = setInterval(() => tick(s), 90);
+    s.ticker = setInterval(() => {
+      try { tick(s); } catch { if (session === s) stop("Editor unavailable"); }
+    }, 90);
   } catch { if (session === s) stop("Sidecar unavailable · retry"); }
 });
 function redraw() {

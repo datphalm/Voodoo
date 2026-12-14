@@ -21,15 +21,11 @@ status.id = "voodoo-pair-status";
 status.setAttribute("role", "status");
 const viewport = element(panel, "div");
 const input = element(viewport, "textarea");
-input.wrap = "off";
-input.spellcheck = false;
-input.readOnly = true;
-input.maxLength = 4096;
+Object.assign(input, {wrap: "off", spellcheck: false, readOnly: true, maxLength: 4096});
 input.setAttribute("aria-label", "Shared scratchpad, temporary");
 const mirror = element(viewport, "pre");
 mirror.setAttribute("aria-hidden", "true");
-const prefix = element(mirror, "span");
-const marker = element(mirror, "i");
+const prefix = element(mirror, "span"), marker = element(mirror, "i");
 const caret = element(viewport, "b", "Peer");
 caret.hidden = true;
 caret.setAttribute("aria-hidden", "true");
@@ -40,20 +36,17 @@ voodoo.style(`
     display:grid; grid-template-rows:auto minmax(0, 1fr) auto; height:min(72vh, 620px);
     background:var(--vscode-editor-background,#191b20); color:var(--vscode-editor-foreground,#ededed);
     font:13px/1.5 system-ui; border:1px solid var(--vscode-focusBorder,#7897bd);
-    box-shadow:0 16px 52px #0005;
-  }
+    box-shadow:0 16px 52px #0005 }
   #vscode-live-coop header, #vscode-live-coop footer {
     padding:10px 16px; display:flex; justify-content:space-between; flex-wrap:wrap;
-    gap:8px; background:var(--vscode-editorGroupHeader-tabsBackground,#292c32);
-  }
+    gap:8px; background:var(--vscode-editorGroupHeader-tabsBackground,#292c32) }
   #vscode-live-coop footer { font-size:12px }
   #vscode-live-coop > div { position:relative; overflow:hidden }
   #vscode-live-coop textarea, #vscode-live-coop pre {
     position:absolute; inset:0; margin:0; box-sizing:border-box; border:0; padding:30px 16px;
     font:16px/24px Consolas,monospace; font-variant-ligatures:none; white-space:pre;
     tab-size:2; direction:ltr; text-align:left; letter-spacing:normal;
-    width:100%; height:100%; color:inherit; background:transparent; resize:none; overflow:auto;
-  }
+    width:100%; height:100%; color:inherit; background:transparent; resize:none; overflow:auto }
   #vscode-live-coop textarea { user-select:text; outline-offset:-2px }
   #vscode-live-coop pre { visibility:hidden; pointer-events:none; overflow:visible }
   #vscode-live-coop i { display:inline-block; width:0; height:24px; vertical-align:top }
@@ -62,10 +55,8 @@ voodoo.style(`
   #vscode-live-coop b:after { content:""; position:absolute; top:100%; left:0;
     height:24px; width:2px; background:#50c57c }
 `);
-
-// Replicated growable array. A run is identified by its first Lamport clock
-// and author bit. Deleted anchors remain addressable until this demo ends.
-// Concurrent inserts at the same anchor are ordered identically on both sides.
+// Replicated growable array. Lamport clock + author bit order concurrent
+// inserts. Deleted anchors remain addressable until this demo ends.
 const nodes = new Map([[0, { children: [] }]]);
 let clock = 0;
 function splice({ left, remove, text, first }) {
@@ -80,8 +71,7 @@ function splice({ left, remove, text, first }) {
     parent = { char, children: [] };
     nodes.set(id, parent);
   }
-  const ids = [0], offsets = new Map([[0, 0]]);
-  const pending = nodes.get(0).children.slice();
+  const ids = [0], offsets = new Map([[0, 0]]), pending = nodes.get(0).children.slice();
   let value = "";
   while (pending.length) {
     const id = pending.pop(), node = nodes.get(id);
@@ -96,9 +86,7 @@ function splice({ left, remove, text, first }) {
 }
 let view = splice({ left: 0, remove: [], text: "function greet(name) {\n  return 'Hello, ' + name;\n}\n", first: 2 });
 input.value = view.value;
-
-const room = voodoo.room(key);
-const me = crypto.randomUUID();
+const room = voodoo.room(key), me = crypto.randomUUID();
 let peer, author, remoteClock = clock, incoming = 0, outgoing = 0, lastSeen = performance.now();
 let stopped = false, composing = false, sentCursor, peerCursor;
 const deferred = [];
@@ -123,8 +111,7 @@ function draw() {
   caret.hidden = stopped || pos === undefined;
   if (caret.hidden) return;
   prefix.textContent = view.value.slice(0, pos);
-  const x = marker.offsetLeft - input.scrollLeft;
-  const y = marker.offsetTop - input.scrollTop;
+  const x = marker.offsetLeft - input.scrollLeft, y = marker.offsetTop - input.scrollTop;
   caret.style.left = x + "px";
   caret.style.top = y + "px";
   caret.hidden = x < 0 || y < 0 || x >= input.clientWidth || y >= input.clientHeight;
@@ -180,12 +167,10 @@ room.on("pad", (d, msg) => {
       !/^[a-f0-9-]{36}$/.test(d.from) || d.from === me || (d.to && d.to !== me)) return;
   if (peer && peer !== d.from) return stop("Unexpected peer");
   if (d.type === "hello" || d.type === "welcome") {
-    if (!peer) {
-      peer = d.from;
-      author = me < peer ? 0 : 1;
-      status.textContent = "Live";
-      input.readOnly = false;
-    }
+    peer = d.from;
+    author = me < peer ? 0 : 1;
+    status.textContent = "Live";
+    input.readOnly = false;
     if (d.type === "hello") send("welcome");
     cursor();
   } else if (peer && d.to === me) {
@@ -204,8 +189,7 @@ voodoo.interval(() => {
 }, 1500);
 voodoo.listen(input, "compositionstart", () => { composing = true; });
 voodoo.listen(input, "compositionend", () => {
-  composing = false;
-  edit();
+  composing = false; edit();
   while (!stopped && deferred.length) receive(deferred.shift());
 });
 voodoo.listen(input, "input", edit);
