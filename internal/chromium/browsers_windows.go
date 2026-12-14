@@ -16,12 +16,12 @@ var browsers = []browser{
 
 func browserList() []browser { return browsers }
 
-func installedBrowsers() []target.App {
+func installedBrowsers(browsers []browser) []target.App {
 	var apps []target.App
 	for _, b := range browsers {
 		for _, v := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
 			root := os.Getenv(v)
-			if root == "" {
+			if !filepath.IsAbs(root) {
 				continue
 			}
 			path := filepath.Join(root, b.path)
