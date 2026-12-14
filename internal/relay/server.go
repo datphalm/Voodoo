@@ -263,13 +263,14 @@ func (s *Server) admit(ip string) bool {
 }
 
 func (s *Server) serve(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	code, found := strings.CutPrefix(req.URL.Path, "/ws/room/")
-	if req.Method != "GET" || !found || !validCode(code) || req.URL.RawPath != "" || req.URL.RawQuery != "" || req.URL.ForceQuery || req.URL.IsAbs() {
+	if req.Method != "GET" || req.ContentLength != 0 || len(req.TransferEncoding) != 0 || !found || !validCode(code) || req.URL.RawPath != "" || req.URL.RawQuery != "" || req.URL.ForceQuery || req.URL.IsAbs() {
 		http.NotFound(w, req)
 		return
 	}
 	// The relay is for native clients. Browser mods reach it via the local Sidecar.
-	if !s.hostOK(req.Host) || len(req.Header.Values("Origin")) > 0 {
+	if !s.hostOK(req.Host) || len(req.Header.Values("Origin")) > 0 || len(req.Header.Values("Sec-Fetch-Site")) > 0 || len(req.Header.Values("Sec-Fetch-Mode")) > 0 {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -284,14 +285,27 @@ func (s *Server) serve(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	c, err := websocket.Accept(w, req, nil)
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	// Control frames are consumed inside Read and otherwise evade the
+	// message budget. Both callbacks run synchronously on the sole reader.
+	var controls bucket
+	allowControl := func(context.Context, []byte) bool {
+		if !controls.allow(time.Now(), max(10, s.cfg.Rate)) {
+			cancel()
+			return false
+		}
+		return true
+	}
+	c, err := websocket.Accept(w, req, &websocket.AcceptOptions{
+		OnPingReceived: allowControl,
+		OnPongReceived: func(ctx context.Context, b []byte) { allowControl(ctx, b) },
+	})
 	if err != nil {
 		return
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(MaxFrameBytes)
-	ctx, cancel := context.WithCancel(s.ctx)
-	defer cancel()
 	p := &peer{id: rand.Text(), cancel: cancel, out: make(chan []byte, 16)}
 	r := s.join(code, p)
 	if r == nil {
@@ -325,7 +339,7 @@ func (s *Server) serve(w http.ResponseWriter, req *http.Request) {
 			To    string          `json:"to"`
 			Data  json.RawMessage `json:"data"`
 		}
-		if json.Unmarshal(data, &msg) != nil || msg.Type != "msg" || len(msg.Event) > 64 || len(msg.To) > 64 || len(msg.Data) == 0 {
+		if json.Unmarshal(data, &msg) != nil || msg.Type != "msg" || len(msg.Event) > 64 || msg.To != "" && !validPeer(msg.To) || len(msg.Data) == 0 {
 			break
 		}
 		frame := Frame{Type: "msg", Room: code, From: p.id, To: msg.To, Event: msg.Event, Data: msg.Data}
