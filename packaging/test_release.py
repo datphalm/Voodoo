@@ -1,7 +1,10 @@
-"""Offline release checks. Run with python3 -B packaging/test_release.py."""
+"""Offline release and installer checks. Run with python3 -B packaging/test_release.py."""
 
 import hashlib
 import json
+import os
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -13,6 +16,11 @@ import release
 
 def checksum(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def unix(path):
+    value = path.as_posix()
+    return "/" + value[0].lower() + value[2:] if os.name == "nt" else value
 
 
 class ReleaseTests(unittest.TestCase):
@@ -29,8 +37,13 @@ class ReleaseTests(unittest.TestCase):
                 (self.dist / name).write_bytes(name.encode())
         (self.dist / release.NOTICES).write_bytes(b"notices")
         release.package("v2.3.4", self.dist)
+        for script in ("install.sh", "install.ps1"):
+            shutil.copyfile(release.HERE.parent / "scripts" / script, self.dist / script)
         self.sums = self.dist / "SHA256SUMS"
-        self.sums.write_bytes("".join(f"{checksum(p)}  {p.name}\n" for p in self.dist.glob("voodoo-*")).encode())
+        # GNU sha256sum can emit either a space (text) or '*' (binary).
+        lines = [f"{checksum(p)} {'*' if p.suffix in ('.zip', '.gz') else ' '}{p.name}\n"
+                 for p in self.dist.glob("voodoo-*")]
+        self.sums.write_bytes("".join(lines).encode())
 
     def test_archives_and_manifests(self):
         before = {p: checksum(p) for p in self.dist.iterdir()}
@@ -42,6 +55,8 @@ class ReleaseTests(unittest.TestCase):
                 text = package.read(name).decode()
                 self.assertNotIn("@", text)
                 self.assertIn("2.3.4", text)
+                if name.startswith("winget/"):
+                    self.assertTrue(text.startswith("# yaml-language-server: $schema="))
             scoop = json.loads(package.read("scoop/voodoo.json"))
             winget = package.read("winget/datphalm.voodoo.installer.yaml").decode()
             brew = package.read("homebrew/voodoo.rb").decode()
@@ -69,6 +84,87 @@ class ReleaseTests(unittest.TestCase):
         (self.dist / "voodoo-windows-amd64.exe").unlink()
         with self.assertRaises(ValueError):
             release.package("v2.3.4", self.dist)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows")
+    def test_powershell(self):
+        shells = [name for name in ("powershell", "pwsh") if shutil.which(name)]
+        self.assertTrue(shells, "PowerShell is required on Windows")
+        for shell in shells:
+            with self.subTest(shell=shell):
+                dest = self.root / shell
+                shutil.copytree(self.dist, dest)
+                subprocess.run([shell, "-NoProfile", "-NonInteractive", "-File",
+                                release.HERE / "test_install.ps1", dest, self.root / (shell + " bin")],
+                               check=True, timeout=120, cwd=self.root)
+
+    def test_shell(self):
+        if os.name == "nt":
+            sh = Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"
+            if not sh.exists():
+                self.skipTest("Git Bash not installed")
+        else:
+            sh = "/bin/sh"
+        commands = self.root / "commands"
+        commands.mkdir()
+        uname = commands / "uname"
+        uname.write_bytes(b'#!/bin/sh\ncase "$1" in -s) echo "$SYSTEM";; -m) echo "$MACHINE";; esac\n')
+        uname.chmod(0o755)
+
+        def run(*args, platform="Linux/x86_64", success=True):
+            system, machine = platform.split("/")
+            cmd = [sh, "-c", 'PATH="$1:$PATH"; shift; exec sh "$@"', "smoke",
+                   unix(commands), unix(self.dist / "install.sh"), "--bin-dir", unix(self.bin), *args]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                                    env=dict(os.environ, SYSTEM=system, MACHINE=machine))
+            self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+            return result.stdout + result.stderr
+
+        for platform, target in (("Darwin/x86_64", "darwin-amd64"), ("Darwin/arm64", "darwin-arm64"),
+                                 ("Linux/x86_64", "linux-amd64")):
+            self.assertIn(f"/v2.3.4/voodoo-{target}.tar.gz",
+                          run("--version", "2.3.4", "--dry-run", platform=platform))
+        run("--dry-run", platform="Linux/arm64", success=False)
+        run("--version", "../bad", "--dry-run", success=False)
+        self.assertFalse(self.bin.exists())
+        local = ("--from", unix(self.dist))
+        run(*local)
+        run(*local)
+        cli = self.bin / "voodoo"
+        self.assertEqual(cli.read_bytes(), b"voodoo-linux-amd64")
+        # A modified file must survive an uninstall, including the rollback of
+        # files already moved aside before the receipt comparison.
+        cli.write_bytes(b"local changes")
+        self.assertIn("installed files changed", run("--uninstall", success=False))
+        self.assertEqual(cli.read_bytes(), b"local changes")
+        cli.write_bytes(b"voodoo-linux-amd64")
+        if os.name != "nt":
+            cli.unlink()
+            cli.symlink_to(self.dist / "voodoo-linux-amd64")
+            self.assertIn("symlink", run("--uninstall", success=False))
+            cli.unlink()
+            cli.write_bytes(b"voodoo-linux-amd64")
+        hashes = self.sums.read_bytes()
+        bad_raw = hashes.replace(checksum(self.dist / "voodoo-linux-amd64").encode(), b"0" * 64)
+        self.sums.write_bytes(bad_raw)
+        self.assertIn("SHA256 mismatch for voodoo-linux-amd64", run(*local, success=False))
+        self.sums.write_bytes(hashes + hashes)
+        self.assertIn("ambiguous checksum", run(*local, success=False))
+        self.sums.write_bytes(hashes)
+        archive = self.dist / "voodoo-linux-amd64.tar.gz"
+        with archive.open("ab") as f:
+            f.write(b"corrupt")
+        self.assertIn("SHA256 mismatch", run(*local, success=False))
+        self.assertEqual(cli.read_bytes(), b"voodoo-linux-amd64")
+        mine = self.bin / "mine"
+        mine.write_bytes(b"preserve")
+        run("--uninstall")
+        run("--uninstall")
+        self.assertEqual(list(self.bin.iterdir()), [mine])
+        cli.write_bytes(b"unmanaged")
+        run(*local, success=False)
+        run("--uninstall", success=False)
+        self.assertEqual(cli.read_bytes(), b"unmanaged")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
