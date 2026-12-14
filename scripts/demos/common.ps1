@@ -43,8 +43,147 @@ function Invoke-Voodoo {
     }
 }
 
+function Exit-VoodooDemo {
+    param([Parameter(Mandatory)][string] $Message)
+    Write-Host "voodoo demo: $Message"
+    exit 1
+}
+
+function Add-VoodooWin32Helper {
+    if ('VoodooDemoWin32' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public sealed class VoodooWindowInfo {
+    public int Pid;
+    public long Hwnd;
+    public string Title;
+    public string ClassName;
+}
+
+public static class VoodooDemoWin32 {
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int maxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hwnd, StringBuilder text, int maxCount);
+
+    public static VoodooWindowInfo[] ListVisible(int[] pids) {
+        HashSet<int> wanted = new HashSet<int>();
+        if (pids != null) {
+            foreach (int id in pids) { wanted.Add(id); }
+        }
+        List<VoodooWindowInfo> found = new List<VoodooWindowInfo>();
+        if (wanted.Count == 0) { return found.ToArray(); }
+        EnumWindows(delegate(IntPtr hwnd, IntPtr lParam) {
+            if (!IsWindowVisible(hwnd)) { return true; }
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (!wanted.Contains((int)pid)) { return true; }
+            StringBuilder title = new StringBuilder(512);
+            GetWindowTextW(hwnd, title, title.Capacity);
+            StringBuilder cls = new StringBuilder(256);
+            GetClassNameW(hwnd, cls, cls.Capacity);
+            VoodooWindowInfo info = new VoodooWindowInfo();
+            info.Pid = (int)pid;
+            info.Hwnd = hwnd.ToInt64();
+            info.Title = title.ToString();
+            info.ClassName = cls.ToString();
+            found.Add(info);
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
+}
+'@
+}
+
+function Clear-VoodooLocalDemo {
+    param([Parameter(Mandatory)][string] $Voodoo)
+    $sc = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('sidecar', 'status')
+    if (!$sc.running) { return }
+    $top = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('top')
+    $layer = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('layer', 'list')
+    $graft = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('graft', 'list')
+    $relay = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('relay', 'status')
+    $expose = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('expose', 'status')
+    $demoMods = @('window-portal', 'notepad-multiplayer')
+    $local = @($top.targets | Where-Object { $_.id -eq 'local' })
+    $activeMods = @()
+    if ($local.Count -gt 0) {
+        $drivers = @($local[0].drivers | Where-Object { $_ })
+        if ($drivers.Count -gt 0) {
+            Exit-VoodooDemo ("active VDP driver on local (" + ($drivers -join ', ') + "); run 'voodoo undo' first.")
+        }
+        $activeMods = @($local[0].mods | Where-Object { $_ })
+        foreach ($m in $activeMods) {
+            if ($m -notin $demoMods) {
+                Exit-VoodooDemo "active mod '$m' on local; run 'voodoo undo $m' first."
+            }
+        }
+    }
+    if ($layer.hwnd -and ($layer.owner -notin $demoMods)) {
+        Exit-VoodooDemo "active local overlay detected; run 'voodoo undo local' first."
+    }
+    if ($graft.mirror -and ($graft.owner -notin $demoMods)) {
+        Exit-VoodooDemo "active local DWM graft detected; run 'voodoo undo local' first."
+    }
+    if ($relay.running -and ($relay.owner -notin $demoMods)) {
+        Exit-VoodooDemo "active local relay room detected; run 'voodoo undo local' first."
+    }
+    if ($expose.running) {
+        Exit-VoodooDemo "active local expose gateway detected; run 'voodoo undo local' first."
+    }
+    if ($local.Count -gt 0) {
+        foreach ($m in $activeMods) {
+            $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('undo', '--mod', $m, '--app', 'local')
+        }
+        $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('undo', 'local')
+    }
+}
+
+function Clear-VoodooChromeDemo {
+    param([Parameter(Mandatory)][string] $Voodoo)
+    $sc = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('sidecar', 'status')
+    if (!$sc.running) { return }
+    $top = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('top')
+    $demoChromeMods = @('dino-multiverse', 'canvas-xray-shader', 'studio-wish-demo')
+    $chrome = @($top.targets | Where-Object { $_.id -eq 'chrome:isolated' })
+    if ($chrome.Count -eq 0) { return }
+    $drivers = @($chrome[0].drivers | Where-Object { $_ })
+    if ($drivers.Count -gt 0) {
+        Exit-VoodooDemo "active session on chrome:isolated; run 'voodoo undo chrome --isolated' first."
+    }
+    $activeMods = @($chrome[0].mods | Where-Object { $_ })
+    foreach ($m in $activeMods) {
+        if ($m -notin $demoChromeMods) {
+            Exit-VoodooDemo "active session on chrome:isolated; run 'voodoo undo chrome --isolated' first."
+        }
+    }
+    if ($activeMods.Count -gt 0) {
+        $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('undo', 'chrome', '--isolated')
+    }
+}
+
 function Start-VoodooPage {
     param([Parameter(Mandatory)][string] $Voodoo, [Parameter(Mandatory)][uri] $Url, [string] $Mod, [switch] $Headless)
+    if ($Mod) {
+        Clear-VoodooChromeDemo -Voodoo $Voodoo
+    }
     $serve = $false
     try {
         if ($Url.IsFile) {
@@ -90,26 +229,64 @@ function Start-VoodooPage {
 
 function Start-VoodooDocument {
     param([AllowEmptyString()][string] $Text = '', [string] $Executable = $Voodoo)
-    if (Get-Process -Name Notepad -ErrorAction SilentlyContinue) {
-        throw 'Close Notepad first. The demo needs a private process for its temporary document.'
-    }
+    Add-VoodooWin32Helper
     $name = 'Voodoo-' + [guid]::NewGuid().ToString('N')
     $file = Join-Path ([IO.Path]::GetTempPath()) ($name + '.txt')
     [IO.File]::WriteAllText($file, $Text)
-    Start-Process -FilePath notepad.exe -ArgumentList ('"' + $file + '"') -WindowStyle Normal
-    $until = [datetime]::UtcNow.AddSeconds(15)
+    $null = Start-Process -FilePath notepad.exe -ArgumentList ('"' + $file + '"') -WindowStyle Normal
+    $expected = (ConvertTo-VoodooLF $Text).TrimEnd()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $until = [datetime]::UtcNow.AddSeconds(20)
     do {
-        Start-Sleep -Milliseconds 120
-        $pads = @(Get-Process -Name Notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle.Contains($name) })
-        if ($pads.Count -ne 1) { continue }
-        $win = $pads[0]
-        $nodes = Invoke-Voodoo $Executable @('uia', 'tree', '--pid', $win.Id, '--depth', '12', '--limit', '512', '--values')
-        $edit = @($nodes | Where-Object {
-            $_.role -in 'document','edit' -and @($_.cells | Where-Object { $_.name -eq 'value' -and (ConvertTo-VoodooLF ([string]$_.value)).TrimEnd() -ceq (ConvertTo-VoodooLF $Text).TrimEnd() }).Count -gt 0
-        })
-        if ($edit.Count -eq 1) {
-            return [pscustomobject]@{ Pid = $win.Id; Hwnd = $win.MainWindowHandle.ToInt64(); Path = $file; Node = $edit[0].id }
+        Start-Sleep -Milliseconds 150
+        $pids = @(Get-Process -Name Notepad -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+        if ($pids.Count -eq 0) { continue }
+        $wins = @([VoodooDemoWin32]::ListVisible([int[]]$pids))
+        if ($wins.Count -eq 0) { continue }
+        $titleWins = @($wins | Where-Object { $_.Title -and $_.Title.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+        if ($clock.Elapsed.TotalSeconds -ge 1.5) {
+            $otherWins = @($wins | Where-Object { $_.ClassName -eq 'Notepad' -and (!$_.Title -or $_.Title.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -lt 0) })
+            $candidates = @($titleWins) + @($otherWins)
+        } else {
+            $candidates = @($titleWins)
+        }
+        foreach ($w in $candidates) {
+            $nodes = @()
+            $prevEap = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $rawLines = & $Executable uia tree --pid $w.Pid --hwnd $w.Hwnd --depth 12 --limit 2048 --values --json 2>$null
+                if ($LASTEXITCODE) { continue }
+                $rawText = ($rawLines -join [Environment]::NewLine).Trim()
+                if (!$rawText) { continue }
+                $parsed = if ($PSVersionTable.PSVersion.Major -ge 6) { $rawText | ConvertFrom-Json -Depth 64 } else { $rawText | ConvertFrom-Json }
+                if ($parsed -is [array]) { $nodes = $parsed } elseif ($null -ne $parsed) { $nodes = @($parsed) }
+            } catch {
+                continue
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
+            if ($nodes.Count -eq 0) { continue }
+            $titleMatch = $w.Title -and ($w.Title.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+            $rootMatch = @($nodes | Where-Object { !$_.parent -and $_.name -and $_.name.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
+            $selectedTab = @($nodes | Where-Object {
+                $_.role -eq 'tabitem' -and $_.name -and $_.name.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+                $_.attributes -and ($_.attributes.selected -eq $true)
+            }).Count -gt 0
+            if (!$titleMatch -and !$rootMatch -and !$selectedTab) { continue }
+            $editors = @($nodes | Where-Object {
+                $_.role -in 'document','edit' -and !($_.attributes -and $_.attributes.protected) -and
+                @($_.cells | Where-Object {
+                    $_.name -eq 'value' -and
+                    (ConvertTo-VoodooLF ([string]$_.value)).TrimEnd() -ceq $expected
+                }).Count -gt 0
+            })
+            $docs = @($editors | Where-Object { $_.role -eq 'document' })
+            $edit = @(if ($docs.Count -gt 0) { $docs } else { $editors })
+            if ($edit.Count -eq 1) {
+                return [pscustomobject]@{ Pid = [int]$w.Pid; Hwnd = [long]$w.Hwnd; Path = $file; Node = [string]$edit[0].id }
+            }
         }
     } until ([datetime]::UtcNow -gt $until)
-    throw "Could not identify the private editor for $name."
+    throw "Could not identify the Notepad editor for $name."
 }

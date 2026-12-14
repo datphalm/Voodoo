@@ -1,7 +1,9 @@
 package session
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"voodoo/internal/graph"
@@ -49,5 +51,59 @@ func TestCommandBoundary(t *testing.T) {
 	}
 	if _, err := w.actions()["shader.install"].Run(t.Context(), "x", runtime.Rule{Args: "xx"}, graph.Event{}); err == nil {
 		t.Fatal("extra arguments accepted")
+	}
+}
+
+type stubUIAProvider struct {
+	closed bool
+}
+
+func (s *stubUIAProvider) ID() string              { return "uia" }
+func (s *stubUIAProvider) Kind() graph.ProviderKind { return graph.UIA }
+func (s *stubUIAProvider) Query(context.Context, graph.Selector) ([]graph.Node, error) {
+	return nil, nil
+}
+func (s *stubUIAProvider) Read(context.Context, graph.CellRef) (graph.StateCell, error) {
+	return graph.StateCell{}, nil
+}
+func (s *stubUIAProvider) Write(context.Context, graph.Write) (graph.Effect, error) {
+	return graph.Effect{}, nil
+}
+func (s *stubUIAProvider) Invoke(context.Context, graph.Action) (graph.Effect, error) {
+	return graph.Effect{}, nil
+}
+func (s *stubUIAProvider) Subscribe(context.Context, graph.Subscription) (<-chan graph.Event, error) {
+	return nil, nil
+}
+func (s *stubUIAProvider) Rollback(context.Context, string) error { return nil }
+func (s *stubUIAProvider) Close() error                           { s.closed = true; return nil }
+
+func TestUIAAttachReplacesUnownedOnly(t *testing.T) {
+	h := testHost(t)
+	h.mu.Lock()
+	w, err := h.workspace("local")
+	h.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned := &stubUIAProvider{}
+	if err := w.graph.Register(owned); err != nil {
+		t.Fatal(err)
+	}
+	w.owners["uia"] = "window-portal"
+	if _, err := w.actions()["uia.attach"].Run(t.Context(), "other", runtime.Rule{}, graph.Event{}); err == nil || err.Error() != "UIA already attached" {
+		t.Fatalf("owned UIA error = %v, want UIA already attached", err)
+	}
+	if owned.closed || !slices.Contains(w.graph.Providers(), "uia") {
+		t.Fatal("mod-owned UIA provider was unexpectedly removed")
+	}
+
+	delete(w.owners, "uia")
+	_, err = w.actions()["uia.attach"].Run(t.Context(), "window-portal", runtime.Rule{}, graph.Event{})
+	if err == nil || err.Error() != "UIA needs an explicit window or process" {
+		t.Fatalf("unowned UIA replacement error = %v, want UIA needs an explicit window or process", err)
+	}
+	if !owned.closed || slices.Contains(w.graph.Providers(), "uia") {
+		t.Fatal("unowned UIA provider was not unregistered before attach")
 	}
 }

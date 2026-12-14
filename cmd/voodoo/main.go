@@ -626,6 +626,13 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 		}
 		return writeJSON(result)
 	}
+	if *mod == "" && !*isolated && (*appName == "" || *appName == "local") && fs.Arg(0) == "local" {
+		result, e := session.Do(ctx, "undo.target", session.Request{Target: "local"})
+		if e != nil {
+			return e
+		}
+		return writeJSON(result)
+	}
 	var app target.App
 	var err error
 	if *mod == "" {

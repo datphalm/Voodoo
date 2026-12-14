@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 $Voodoo = Initialize-VoodooDemo -Voodoo $Voodoo
+Clear-VoodooLocalDemo -Voodoo $Voodoo
 
 function Send-NoteFrame([string] $Event, [hashtable] $Data) {
     $packet = @{ type = 'msg'; event = $Event; data = $Data } | ConvertTo-Json -Depth 4 -Compress

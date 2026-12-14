@@ -309,7 +309,12 @@ func (w *workspace) actions() map[string]runtime.Handler {
 		"ghost":      {Bind: w.bindAction},
 		"uia.attach": {Run: func(ctx context.Context, id string, r runtime.Rule, e graph.Event) (runtime.Undo, error) {
 			if slices.Contains(w.graph.Providers(), "uia") {
-				return nil, errors.New("UIA already attached")
+				if w.owners["uia"] != "" {
+					return nil, errors.New("UIA already attached")
+				}
+				if err := w.graph.Unregister("uia"); err != nil {
+					return nil, err
+				}
 			}
 			opts := uia.Options{PID: uint32(w.session.PID)}
 			if w.native != nil {

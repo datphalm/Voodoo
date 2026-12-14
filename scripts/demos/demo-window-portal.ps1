@@ -14,6 +14,7 @@ if (([bool]$Source -ne [bool]$Target) -or ($Verify -and $Target)) { throw 'Suppl
 $Voodoo = Initialize-VoodooDemo -Voodoo $Voodoo
 $package = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../mods/window-portal')).Path
 $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('verify', $package)
+if (!$Verify) { Clear-VoodooLocalDemo -Voodoo $Voodoo }
 Add-Type -AssemblyName UIAutomationClient
 function Get-PortalWindow([uint32]$Handle) {
     [Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$Handle)).Current
