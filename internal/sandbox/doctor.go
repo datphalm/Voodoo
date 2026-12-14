@@ -15,7 +15,20 @@ var (
 	textSecret  = regexp.MustCompile("(?i)(bearer|basic|digest)\\s+[^\\s]+|(?:token|cookie|secret|auth(?:orization)?|pass(?:word|wd|phrase)|credential|private[-_ ]?key|api[-_ ]?key|access[-_ ]?key|signature|session[-_ ]?id|[?&](?:key|sid|sig)|/devtools/(?:browser|page))\\W{1,8}\\S|://[^/\\s]*@|[a-f0-9]{32,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.|-----BEGIN [A-Z ]*PRIVATE KEY-----")
 )
 
+func plainSafe(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func Redact(s string) string {
+	if len(s) < 32 && plainSafe(s) {
+		return s
+	}
 	if textSecret.MatchString(s) {
 		return redacted
 	}

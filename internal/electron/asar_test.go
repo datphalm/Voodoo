@@ -44,7 +44,7 @@ func buildTestAsar(t *testing.T, path string, pkgJSON string, extra map[string][
 
 func TestAsarPatchAlignmentIdempotentAndUndo(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "localappdata"))
+	privateData(t)
 
 	// Vary package.json & extra entry name lengths across all 4 Pickle mod-4 alignments.
 	for i, mainName := range []string{"a.js", "ab.js", "abc.js", "abcd.js"} {

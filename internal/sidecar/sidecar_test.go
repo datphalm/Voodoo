@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -433,6 +432,7 @@ func TestSidecarLifecycleHelpers(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("LOCALAPPDATA", dataDir)
 	t.Setenv("XDG_CONFIG_HOME", dataDir)
+	t.Setenv("HOME", dataDir)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -455,6 +455,20 @@ func TestSidecarLifecycleHelpers(t *testing.T) {
 		t.Fatalf("sidecar failed to become active in %s", dataDir)
 	}
 
+	if _, st, err := Ensure(ctx, info.Port); err != nil || st == nil || !st.Reused {
+		t.Fatal("active sidecar not reused", err)
+	}
+	other := info.Port%65535 + 1
+	if _, _, err := Ensure(ctx, other); err == nil {
+		t.Fatal("silently switched requested port")
+	}
+	if ServeForeground(ctx, other, nil) == nil || ServeForeground(ctx, info.Port, nil) != nil {
+		t.Fatal("foreground ownership")
+	}
+	if lock, err := LockStopped(); err == nil {
+		lock.Close()
+		t.Fatal("recovery started on a live owner")
+	}
 	st, err := Stop(ctx)
 	if err != nil || st.Running {
 		t.Fatalf("Stop failed: st=%+v err=%v", st, err)
@@ -470,7 +484,16 @@ func TestSidecarLifecycleHelpers(t *testing.T) {
 	if info2, _ := Active(ctx); info2 != nil {
 		t.Fatalf("expected inactive sidecar after stop, got %+v", info2)
 	}
-	_ = fmt.Sprint()
+	lock, err := LockStopped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Stop(ctx); err != nil || st.Running {
+		t.Fatal("repeated stop", err)
+	}
 }
 
 func TestStaleMetadataCleanup(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -83,11 +84,13 @@ type windowClass struct {
 
 type binding struct {
 	*Overlay
-	target           uintptr
-	pid              uint32
-	thread           uintptr
-	destroyed, moved bool
-	width, height    int32
+	target                  uintptr
+	pid                     uint32
+	thread                  uintptr
+	destroyed, moved        bool
+	width, height           int32
+	source, sourceHook      uintptr
+	sourceMoved, sourceGone bool
 }
 
 // NewCallback slots are process-lifetime resources. Reuse the same trampoline
@@ -102,6 +105,15 @@ var onEvent = syscall.NewCallback(func(hook uintptr, event uint32, hwnd uintptr,
 		return 0
 	}
 	b := v.(*binding)
+	if hook == b.sourceHook {
+		if hwnd != b.source || event != eventLocation && event != eventDestroy {
+			return 0
+		}
+		b.sourceMoved = true
+		b.sourceGone = b.sourceGone || event == eventDestroy
+		setEvent.Call(b.wake)
+		return 0
+	}
 	if hwnd != b.target {
 		return 0
 	}
@@ -188,9 +200,17 @@ func (o *Overlay) run(ctx context.Context, target uintptr, opts Options, ready c
 			err = errors.Join(err, fmt.Errorf("DestroyWindow: %w", e))
 		}
 	}()
-	if ok, _, e := layeredAttrs.Call(hwnd, colorKey, uintptr(opts.Opacity), 3); ok == 0 {
+	var hud presenceSurface
+	if opts.presence {
+		defer hud.close()
+	} else if ok, _, e := layeredAttrs.Call(hwnd, colorKey, uintptr(opts.Opacity), 3); ok == 0 {
 		return fmt.Errorf("SetLayeredWindowAttributes: %w", e)
 	}
+	if opts.PaintFrame != nil || opts.presence {
+		frames.Store(hwnd, opts)
+		defer frames.Delete(hwnd)
+	}
+	defer func() { err = errors.Join(err, b.unwatchSource()) }()
 	for _, events := range [][2]uintptr{{eventDestroy, eventHide}, {eventLocation, eventLocation}, {eventForeground, eventForeground}, {eventMinimizeStart, eventMinimizeEnd}} {
 		hook, _, e := setHook.Call(events[0], events[1], 0, onEvent, uintptr(b.pid), b.thread, 0)
 		if hook == 0 {
@@ -217,9 +237,14 @@ func (o *Overlay) run(ctx context.Context, target uintptr, opts Options, ready c
 	const qsAllInput = 0x04ff
 	const inputAvailable = 4
 	var msg message
+	var due time.Time
 	for {
-		result, _, e := waitMessages.Call(1, uintptr(unsafe.Pointer(&wake)), 0xffffffff, qsAllInput, inputAvailable)
-		if uint32(result) > 1 {
+		wait := uintptr(0xffffffff)
+		if !due.IsZero() {
+			wait = uintptr(max(0, (time.Until(due)+time.Millisecond-1)/time.Millisecond))
+		}
+		result, _, e := waitMessages.Call(1, uintptr(unsafe.Pointer(&wake)), wait, qsAllInput, inputAvailable)
+		if uint32(result) > 1 && result != 258 {
 			return fmt.Errorf("MsgWaitForMultipleObjectsEx: %w", e)
 		}
 		if result == 0 {
@@ -228,6 +253,12 @@ func (o *Overlay) run(ctx context.Context, target uintptr, opts Options, ready c
 			o.mu.Unlock()
 			if stopping || b.destroyed {
 				return nil
+			}
+			if err := b.syncSource(); err != nil {
+				return err
+			}
+			if opts.presence && due.IsZero() {
+				due = time.Now()
 			}
 			if next != opts.Text {
 				text, _ := syscall.UTF16PtrFromString(next)
@@ -245,6 +276,23 @@ func (o *Overlay) run(ctx context.Context, target uintptr, opts Options, ready c
 					}
 					return err
 				}
+			}
+		}
+		if !due.IsZero() && !time.Now().Before(due) {
+			o.mu.Lock()
+			state := *o.hud
+			o.mu.Unlock()
+			moving, drawErr := hud.draw(hwnd, b.width, b.height, state)
+			if drawErr != nil {
+				return drawErr
+			}
+			if moving {
+				due = due.Add(time.Second / 60)
+				if due.Before(time.Now()) {
+					due = time.Now().Add(time.Second / 60)
+				}
+			} else {
+				due = time.Time{}
 			}
 		}
 		// Bound one turn even under continuous input so cancellation wins.
@@ -295,7 +343,12 @@ func (b *binding) layout(opts Options) error {
 	if prev == b.hwnd {
 		flags |= noZOrder
 	}
-	if ok, _, e := positionWindow.Call(b.hwnd, prev, uintptr(r.left+opts.X), uintptr(r.top+opts.Y), uintptr(width), uintptr(height), flags); ok == 0 {
+	x, y := r.left+opts.X, r.top+opts.Y
+	if opts.Dock == "bottom-right" {
+		x = max(r.left, r.right-width-20) + opts.X
+		y = max(r.top, r.bottom-height-20) + opts.Y
+	}
+	if ok, _, e := positionWindow.Call(b.hwnd, prev, uintptr(x), uintptr(y), uintptr(width), uintptr(height), flags); ok == 0 {
 		return fmt.Errorf("SetWindowPos: %w", e)
 	}
 	if mini != 0 || width == 0 || height == 0 || (width == b.width && height == b.height) {
@@ -356,4 +409,53 @@ func WindowForPID(pid int) (uintptr, error) {
 		return 0, fmt.Errorf("no visible top-level window for PID %d", pid)
 	}
 	return s.hwnd, nil
+}
+
+func (b *binding) unwatchSource() error {
+	if b.sourceHook != 0 {
+		if ok, _, err := unhook.Call(b.sourceHook); ok == 0 {
+			return fmt.Errorf("release source hook: %w", err)
+		}
+		hooks.Delete(b.sourceHook)
+	}
+	b.sourceHook, b.source = 0, 0
+	b.sourceGone, b.sourceMoved = false, false
+	return nil
+}
+
+func (b *binding) syncSource() error {
+	b.mu.Lock()
+	src, m := b.mirrorSource, b.mirror
+	b.mu.Unlock()
+	if m == nil || m.Closed() {
+		return b.unwatchSource()
+	}
+	if b.source != src {
+		if err := b.unwatchSource(); err != nil {
+			return err
+		}
+		var pid uint32
+		thread, _, _ := getThread.Call(src, uintptr(unsafe.Pointer(&pid)))
+		if thread == 0 || pid == 0 {
+			return m.Close()
+		}
+		hook, _, err := setHook.Call(eventDestroy, eventLocation, 0, onEvent, uintptr(pid), thread, 0)
+		if hook == 0 {
+			return fmt.Errorf("thumbnail source hook: %w", err)
+		}
+		b.sourceHook, b.source = hook, src
+		hooks.Store(hook, b)
+		b.sourceMoved = true
+	}
+	if b.sourceGone {
+		return errors.Join(b.unwatchSource(), m.Close())
+	}
+	if !b.sourceMoved {
+		return nil
+	}
+	b.sourceMoved = false
+	if err := m.Refresh(); err != nil && !errors.Is(err, os.ErrClosed) {
+		return err
+	}
+	return nil
 }

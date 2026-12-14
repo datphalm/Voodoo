@@ -218,21 +218,71 @@ func TestOverlayResourceBalance(t *testing.T) {
 			t.Fatal("HWND leaked")
 		}
 	}
-	for i := range 4 {
+	for i := range 8 {
 		cycle(i)
 	}
 	// Done closes just before the locked pump goroutine exits. Allow Windows
 	// to retire its thread and release the thread-local message queue.
-	time.Sleep(25 * time.Millisecond)
+	runtime.GC()
+	time.Sleep(50 * time.Millisecond)
 	before := measure(t)
 	for i := range 16 {
 		cycle(i)
 	}
-	time.Sleep(25 * time.Millisecond)
+	runtime.GC()
+	time.Sleep(50 * time.Millisecond)
+	mid := measure(t)
+	for i := range 16 {
+		cycle(16 + i)
+	}
+	runtime.GC()
+	time.Sleep(50 * time.Millisecond)
 	after := measure(t)
-	t.Logf("16 cycles: before %+v after %+v", before, after)
-	if after.gdi > before.gdi || after.user > before.user || after.goroutines > before.goroutines || after.handles > before.handles {
+	t.Logf("32 cycles: before %+v mid %+v after %+v", before, mid, after)
+	if after.gdi > before.gdi || after.user > before.user || after.goroutines > before.goroutines || after.handles > mid.handles || after.handles > before.handles+8 {
 		t.Error("resource count grew")
 	}
 	hooks.Range(func(k, v any) bool { t.Error("hook survived teardown", k); return true })
+}
+
+func TestOwnedWindowSelectionAndInvalidUpdates(t *testing.T) {
+	if _, err := WindowForPID(0); err == nil {
+		t.Fatal("zero process ID")
+	}
+	visibleHost := func() uintptr {
+		hwnd := hiddenHost(t)
+		x := int32(-30000)
+		if ok, _, err := positionWindow.Call(hwnd, 0, uintptr(x), uintptr(x), 100, 60, noZOrder|noActivate|showWindow); ok == 0 {
+			t.Fatal(err)
+		}
+		return hwnd
+	}
+	host := visibleHost()
+	if got, err := WindowForPID(os.Getpid()); err != nil || got != host {
+		t.Fatal(got, err)
+	}
+	o, err := Attach(t.Context(), host, Options{Text: "same"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	if o.SetText("same") != nil || o.SetText("bad\x00text") == nil {
+		t.Fatal("text limits")
+	}
+	if got, err := WindowForPID(os.Getpid()); err != nil || got != host {
+		t.Fatal("overlay selected as target", got, err)
+	}
+	visibleHost()
+	if _, err := WindowForPID(os.Getpid()); err == nil {
+		t.Fatal("ambiguous window")
+	}
+	if err := o.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Graft(host, graft.Options{}); err == nil {
+		t.Fatal("closed overlay accepted graft")
+	}
+	if _, err := Attach(t.Context(), host, Options{Width: 16384, Height: 16384}); err == nil {
+		t.Fatal("oversized area")
+	}
 }

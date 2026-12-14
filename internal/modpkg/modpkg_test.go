@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -344,5 +347,139 @@ func TestShowcaseModsNoInnerHTML(t *testing.T) {
 	}
 	if len(want) > 0 {
 		t.Errorf("missing showcase mods: %v", want)
+	}
+}
+
+func TestDeepReferenceScopeAndAmbiguity(t *testing.T) {
+	var ref Reference
+	a := Anchors{Selectors: []string{"#old"}, Globals: []string{"cart.sum"}}
+	raw := json.RawMessage(`{"nodes":[{"id":"o","role":"button","name":"Pay"}],"selectors":{"#old":"o"},"functions":{"cart.sum":"function(x){return x.n*2+1}"}}`)
+	var failure error
+	eval := func(context.Context, string) (json.RawMessage, error) { return raw, failure }
+	ctx := t.Context()
+	if err := ref.Compare(ctx, eval, a, []AnchorCheck{{OK: true}}); err != nil {
+		t.Fatal(err)
+	}
+	raw = json.RawMessage(`{"nodes":[{"id":"n","role":"button","name":"Pay"}],"names":{"n":"#new"},"functions":{"cart.s":"function(y){return y.n*2+1}","other.s":"function(z){return z.n*2+1}"}}`)
+	checks := []AnchorCheck{{Kind: "selector", Target: "#old", Candidates: []string{"#prior", "#new"}}, {Kind: "global", Target: "cart.sum"}, {Kind: "selector", Target: "#absent"}, {OK: true}}
+	if err := ref.Compare(ctx, eval, a, checks); err != nil || !slices.Equal(checks[0].Candidates, []string{"#new", "#prior"}) || checks[1].Structural != "cart.s" || checks[2].Detail == "" || checks[3].Detail != "" {
+		t.Fatal(checks, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := ref.Compare(canceled, eval, a, checks); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	raw = json.RawMessage("{")
+	if ref.Compare(ctx, eval, a, checks) == nil || ref.Compare(ctx, eval, Anchors{Bridges: make([]string, 129)}, checks) == nil {
+		t.Fatal("unbounded comparison")
+	}
+	failure = os.ErrClosed
+	if err := ref.Compare(ctx, eval, a, checks); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+}
+
+func TestResolveAndHealOnlyUnambiguousApplications(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	for _, key := range []string{"LOCALAPPDATA", "XDG_CONFIG_HOME", "HOME"} {
+		t.Setenv(key, t.TempDir())
+	}
+	path := filepath.Join(dir, "mod.toml")
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(path, "[mod]\nid='isolated-demo'")
+	entry := filepath.Join(dir, "mod.js")
+	for _, src := range []string{"", dir, filepath.Join(dir, "absent.toml")} {
+		if _, err := Load(ctx, src, nil); err == nil {
+			t.Fatal("loaded missing entry")
+		}
+	}
+	write(entry, "")
+	if _, err := Load(ctx, dir, nil); err == nil {
+		t.Fatal("empty entry")
+	}
+	if err := os.Truncate(entry, maxEntryBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(ctx, dir, nil); err == nil {
+		t.Fatal("oversized entry")
+	}
+	write(entry, "void 0")
+	d := &stubDriver{apps: []target.App{{ID: "one"}, {ID: "two"}}}
+	resolve := func(_ context.Context, id string) (target.App, error) {
+		for _, app := range d.apps {
+			if app.ID == id {
+				return app, nil
+			}
+		}
+		return target.App{}, os.ErrNotExist
+	}
+	heal := func(src, app string) (string, bool, error) {
+		_, id, attach, err := resolveHealInputs(ctx, d, HealOptions{Source: src, AppQuery: app})
+		return id, attach.Isolated, err
+	}
+	if _, _, err := heal(dir, ""); err == nil {
+		t.Fatal("no running target")
+	}
+	if _, err := Apply(ctx, d, resolve, ApplyOptions{Source: dir}); err == nil {
+		t.Fatal("ambiguous apply")
+	}
+	d.apps[0].Running = []target.ProcInfo{{PID: 23}}
+	if id, _, err := heal(dir, ""); err != nil || id != "one" {
+		t.Fatal(id, err)
+	}
+	res, err := Apply(ctx, d, resolve, ApplyOptions{Source: dir, Attach: target.AttachOptions{Isolated: true}})
+	if err != nil || len(res.Targets) != 1 || res.Targets[0].AppID != "one" {
+		t.Fatal(res, err)
+	}
+	for _, app := range []string{"", "one"} {
+		if id, iso, err := heal("isolated-demo", app); err != nil || id != "one" || !iso {
+			t.Fatal(id, iso, err)
+		}
+	}
+	write(path, "[mod]\nid='scoped'\ntargets=['one','one','missing']")
+	for _, o := range []ApplyOptions{{AppQuery: "two"}, {AppQuery: "absent"}, {Lock: true}, {SourceHWND: 1}, {Watch: true, Mode: target.ModeAsar}} {
+		o.Source = dir
+		if _, err := Apply(ctx, d, resolve, o); err == nil {
+			t.Fatal("accepted", o)
+		}
+	}
+	d.injectErr = os.ErrPermission
+	if _, err := Apply(ctx, d, resolve, ApplyOptions{Source: dir, AppQuery: "one"}); !errors.Is(err, os.ErrPermission) {
+		t.Fatal(err)
+	}
+	if _, err := Apply(ctx, d, resolve, ApplyOptions{Source: dir, Watch: true}); err != nil {
+		t.Fatal(err)
+	}
+	write(path, "[mod]\nid='scoped'\ntargets=['one','two']")
+	if _, err := Apply(ctx, d, resolve, ApplyOptions{Source: dir, Watch: true}); err == nil {
+		t.Fatal("ambiguous watch")
+	}
+	write(path, "[mod]\nid='scoped'\ntargets=['absent']")
+	if _, err := Apply(ctx, d, resolve, ApplyOptions{Source: dir}); err == nil {
+		t.Fatal("missing app")
+	}
+}
+
+func TestRemoteEntryContainment(t *testing.T) {
+	base, err := url.Parse("https://example.test/pkg/mod.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []string{"//remote.test/mod.js", "https://example.test/escape.js", "%2e%2e/escape.js", "%zz"} {
+		if _, err := resolveRemoteEntryURL(base, entry); err == nil {
+			t.Error(entry)
+		}
+	}
+	if _, err := resolveContainedFile(t.TempDir(), "../other.js"); err == nil {
+		t.Fatal("escaped local root")
+	}
+	if _, err := Load(t.Context(), "https://", nil); err == nil {
+		t.Fatal("missing origin")
 	}
 }

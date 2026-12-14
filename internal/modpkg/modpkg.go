@@ -397,13 +397,13 @@ func Apply(ctx context.Context, drv target.Driver, resolve func(context.Context,
 		autoSidecar = autoSidecar || (!opts.ForceSidecar && inject.Sidecar)
 		if inject.Watch {
 			iso := opts.Attach.Isolated || app.RequiresIsolation() || (app.ActivePort == 0 && len(app.Running) > 0 && app.Running[0].Isolated)
-			if err := target.SaveAppliedMod(buildAppliedRecord(app.ID, iso, inject.Mode, loaded)); err != nil {
+			if err := target.SaveAppliedMod(AppliedRecord(app.ID, iso, inject.Mode, loaded)); err != nil {
 				return nil, err
 			}
 			return nil, drv.Watch(ctx, app, inject)
 		}
 		if inject.Mode == target.ModeCDP {
-			record := buildAppliedRecord(app.ID, false, inject.Mode, loaded)
+			record := AppliedRecord(app.ID, false, inject.Mode, loaded)
 			inject.Mod = &record
 			inject.Locked = opts.Lock
 		}
@@ -412,7 +412,7 @@ func Apply(ctx context.Context, drv target.Driver, resolve func(context.Context,
 			return nil, err
 		}
 		if !opts.DryRun && res != nil && !res.Managed {
-			if err := target.SaveAppliedMod(buildAppliedRecord(app.ID, res.Isolated, res.Mode, loaded)); err != nil {
+			if err := target.SaveAppliedMod(AppliedRecord(app.ID, res.Isolated, res.Mode, loaded)); err != nil {
 				return nil, fmt.Errorf("injected into %s but could not record mod: %w", app.ID, err)
 			}
 		}
@@ -429,7 +429,7 @@ func Apply(ctx context.Context, drv target.Driver, resolve func(context.Context,
 	}, nil
 }
 
-func buildAppliedRecord(appID string, isolated bool, mode target.InjectMode, loaded *LoadedMod) target.AppliedMod {
+func AppliedRecord(appID string, isolated bool, mode target.InjectMode, loaded *LoadedMod) target.AppliedMod {
 	return target.AppliedMod{
 		AppID:        appID,
 		Isolated:     isolated,

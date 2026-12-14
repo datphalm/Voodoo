@@ -69,6 +69,7 @@ func stopManaged(ctx context.Context, s target.Session) (int, bool, error) {
 // One CDP connection owns every document-start script and Fetch pattern on a
 // target. Commands run serially in the Sidecar; event readers use snapshots.
 type Managed struct {
+	claim   string
 	live    *liveSession
 	owner   target.Session
 	sc      *sidecar.Info
@@ -93,11 +94,17 @@ func NewManaged(ctx context.Context, s target.Session, req InstallRequest, sc *s
 	}
 	s.TabID, s.KeeperPID, s.KeeperAddr, s.KeeperToken, s.Managed = req.Tab, sc.PID, sc.Addr, sc.ControlToken, true
 	s.ScriptPath = req.Record.EntryPath
-	if err := s.RegisterKeeper(); err != nil {
-		ls.Close()
+	id, err := ClaimPage(ctx, s, req.Tab, "mods", "")
+	if err != nil {
+		_ = ls.Close()
 		return nil, err
 	}
-	return &Managed{live: ls, owner: s, sc: sc, browser: req.Browser}, nil
+	s.KeeperClaim = id
+	if err := s.RegisterKeeper(); err != nil {
+		_ = ls.Close()
+		return nil, errors.Join(err, finishClaim(id, false))
+	}
+	return &Managed{live: ls, owner: s, sc: sc, browser: req.Browser, claim: id}, nil
 }
 
 func (m *Managed) Done() <-chan struct{} { return m.live.ctx.Done() }
@@ -115,7 +122,7 @@ func (m *Managed) Eval(ctx context.Context, tab, expression string) (json.RawMes
 
 func (m *Managed) Add(ctx context.Context, mod runtime.Manifest, script []byte, path string, wire []BinaryRule) ([]target.InjectedPage, error) {
 	item := packageScript{meta: mod.Mod}
-	cfg := bundleConfig{App: m.owner.AppID, Tab: m.owner.TabID, Browser: m.browser, Mod: mod.Mod.ID, Priority: mod.Mod.Priority, Schema: mod.Mod.Schema, Capabilities: mod.Mod.Capabilities}
+	cfg := bundleConfig{Owner: m.claim, App: m.owner.AppID, Tab: m.owner.TabID, Browser: m.browser, Mod: mod.Mod.ID, Priority: mod.Mod.Priority, Schema: mod.Mod.Schema, Capabilities: mod.Mod.Capabilities}
 	if !m.browser && mod.Mod.Schema != 3 {
 		cfg.Sidecar = bundleSidecarFromInfo(m.sc)
 	}
@@ -215,9 +222,11 @@ func (m *Managed) Intercepts(ctx context.Context, action, name string) ([]Interc
 	return m.live.fetch.manage(ctx, action, name)
 }
 
-func (m *Managed) Close() int {
+func (m *Managed) Close() (int, error) {
 	m.owner.ClearKeeper()
-	return m.live.finish(true)
+	expected := len(m.live.clonePages())
+	n := m.live.finish(true)
+	return n, finishClaim(m.claim, n < expected || expected == 0 && len(m.stack) > 0)
 }
 
 func managedIntercepts(ctx context.Context, s target.Session, action, name string) ([]InterceptStatus, error) {

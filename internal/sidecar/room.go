@@ -55,12 +55,11 @@ type room struct {
 
 type roomHub struct {
 	baseCtx context.Context
-	wg      *sync.WaitGroup
 	mu      sync.RWMutex
 	rooms   map[string]*room
 }
 
-func (h *roomHub) getOrCreate(name string) *room {
+func (h *roomHub) lockRoom(name string) *room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r, ok := h.rooms[name]
@@ -68,6 +67,7 @@ func (h *roomHub) getOrCreate(name string) *room {
 		r = &room{name: name, peers: make(map[string]*roomPeer)}
 		h.rooms[name] = r
 	}
+	r.mu.Lock()
 	return r
 }
 
@@ -80,7 +80,7 @@ func (h *roomHub) removePeer(r *room, id string) {
 		h.mu.Lock()
 		// Re-check under both locks to avoid racing with a concurrent join.
 		r.mu.RLock()
-		if len(r.peers) == 0 {
+		if len(r.peers) == 0 && h.rooms[r.name] == r {
 			delete(h.rooms, r.name)
 		}
 		r.mu.RUnlock()
@@ -135,8 +135,7 @@ func (h *roomHub) handleWS(w http.ResponseWriter, req *http.Request) {
 		name:     truncateStr(strings.TrimSpace(q.Get("name")), 64),
 	}
 
-	rm := h.getOrCreate(roomName)
-	rm.mu.Lock()
+	rm := h.lockRoom(roomName)
 	if isValidIdent(reqID) && rm.peers[reqID] == nil {
 		p.id = reqID
 	} else {
@@ -160,7 +159,7 @@ func (h *roomHub) handleWS(w http.ResponseWriter, req *http.Request) {
 	rm.mu.Unlock()
 
 	broadcastCtrl(existing, roomFrame{Type: "join", Room: roomName, Peer: &selfSnap})
-	p.startWriter(h.wg, conn)
+	p.startWriter(conn)
 	defer func() {
 		h.removePeer(rm, p.id)
 		p.closeConn(conn, "slow consumer evicted")

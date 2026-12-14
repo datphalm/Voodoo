@@ -12,7 +12,7 @@ import (
 )
 
 func ValidateURL(raw string) error {
-	if raw == "" {
+	if raw == "" || raw == "chrome://dino/" {
 		return nil
 	}
 	u, err := url.Parse(raw)
@@ -20,6 +20,10 @@ func ValidateURL(raw string) error {
 		return errors.New("--url requires an absolute HTTP(S) URL without credentials")
 	}
 	return nil
+}
+
+func selectedRunner(t target.CDPTarget, tab string, isolatedChrome bool) bool {
+	return isolatedChrome && tab != "" && t.ID == tab && t.Type == "page" && t.URL == "chrome://dino/"
 }
 
 func tabMatches(t target.CDPTarget, filter string) bool {
@@ -31,6 +35,10 @@ func tabMatches(t target.CDPTarget, filter string) bool {
 func SelectTab(ctx context.Context, res *target.AttachResult, opts target.AttachOptions, deferNavigation bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	isolatedChrome := res.Isolated && res.AppID == "chrome"
+	if opts.URL == "chrome://dino/" && !isolatedChrome {
+		return errors.New("the runner requires isolated Chrome")
+	}
 	var pages []target.CDPTarget
 	for _, t := range res.Targets {
 		if t.Type != "page" && t.Type != "webview" {
@@ -39,7 +47,7 @@ func SelectTab(ctx context.Context, res *target.AttachResult, opts target.Attach
 		if opts.Tab == "" && opts.URL != "" && (t.URL != "about:blank" || res.Reused) {
 			continue
 		}
-		if !isEligiblePageTarget(t) && t.URL != "about:blank" {
+		if !isEligiblePageTarget(t) && t.URL != "about:blank" && !selectedRunner(t, opts.Tab, isolatedChrome) {
 			continue
 		}
 		if tabMatches(t, opts.Tab) {
@@ -87,7 +95,8 @@ func navigate(ctx context.Context, c *CDPClient, sid, raw string) error {
 	if err := c.Call(ctx, sid, "Page.navigate", map[string]string{"url": raw}, &out); err != nil {
 		return err
 	}
-	if out.ErrorText != "" {
+	// Chrome serves the built-in runner through its offline error document.
+	if out.ErrorText != "" && !(raw == "chrome://dino/" && out.ErrorText == "net::ERR_INTERNET_DISCONNECTED") {
 		return fmt.Errorf("navigation failed: %s", out.ErrorText)
 	}
 	return nil

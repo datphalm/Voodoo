@@ -386,6 +386,7 @@ func isEligiblePageTarget(t target.CDPTarget) bool {
 	for _, prefix := range []string{
 		"devtools://",
 		"chrome-devtools://",
+		"chrome-error://",
 		"chrome://",
 		"chrome-extension://",
 		"edge://",

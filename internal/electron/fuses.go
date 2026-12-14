@@ -60,7 +60,7 @@ func ReadFuses(exePath string) (target.FuseProfile, error) {
 func dataSectionRanges(f *os.File, fileSize int64) []byteRange {
 	var magic [4]byte
 	if _, err := f.ReadAt(magic[:], 0); err != nil {
-		return []byteRange{{off: 0, size: fileSize}}
+		return nil
 	}
 
 	var out []byteRange
@@ -84,16 +84,13 @@ func dataSectionRanges(f *os.File, fileSize int64) []byteRange {
 			}
 		}
 	}
-	if len(out) > 0 {
-		return out
-	}
-	return []byteRange{{off: 0, size: fileSize}}
+	return out
 }
 
 func appendDataRange(out []byteRange, name string, off, size, fileSize int64) []byteRange {
 	switch name {
 	case ".rdata", "_RDATA", ".rodata", ".data", "__const", "__data_const":
-		if size > 0 && off+size <= fileSize {
+		if off >= 0 && size > 0 && off <= fileSize-size {
 			return append(out, byteRange{off: off, size: size})
 		}
 	}
@@ -102,21 +99,27 @@ func appendDataRange(out []byteRange, name string, off, size, fileSize int64) []
 
 func scanRangeForFuses(r io.ReaderAt, size int64, buf []byte) (target.FuseProfile, bool) {
 	const overlap = 31 // Sentinel is 32 bytes; 31-byte overlap prevents missed boundary matches.
-	if size < int64(len(fuseSentinel)+3) {
+	if len(buf) <= overlap || size < int64(len(fuseSentinel)+3) {
 		return target.FuseProfile{}, false
 	}
 
 	carry := 0
 	for pos := int64(0); pos < size; {
 		toRead := min(len(buf)-carry, int(size-pos))
-		n, err := r.ReadAt(buf[carry:carry+toRead], pos)
-		if n == 0 && err != nil {
+		n, _ := r.ReadAt(buf[carry:carry+toRead], pos)
+		if n == 0 {
 			break
 		}
 		valid := carry + n
-		if idx := bytes.Index(buf[:valid], fuseSentinel); idx >= 0 {
-			var wire [96]byte
-			wn, _ := r.ReadAt(wire[:], (pos-int64(carry))+int64(idx))
+		for start := 0; start < valid; {
+			idx := bytes.Index(buf[start:valid], fuseSentinel)
+			if idx < 0 {
+				break
+			}
+			start += idx
+			var wire [32 + 2 + 255]byte
+			wn, _ := r.ReadAt(wire[:], pos-int64(carry)+int64(start))
+			start += len(fuseSentinel)
 			if prof, ok := decodeFuseWire(wire[:wn]); ok {
 				return prof, true
 			}
@@ -189,16 +192,16 @@ func InspectResources(resDir string) ResourceInfo {
 	}
 
 	appPkg := filepath.Join(resDir, "app", "package.json")
-	if st, err := os.Stat(appPkg); err == nil && !st.IsDir() {
+	if st, err := os.Stat(appPkg); err == nil && st.Mode().IsRegular() {
 		info.HasUnpackedApp = true
-		if data, err := os.ReadFile(appPkg); err == nil {
+		if data, err := readPackage(appPkg); err == nil {
 			applyPackageJSON(data, &info)
 		}
 	} else if st, err := os.Stat(filepath.Join(resDir, "app")); err == nil && st.IsDir() {
 		info.HasUnpackedApp = true
 	}
 
-	if bi, err := os.ReadFile(filepath.Join(resDir, "build_info.json")); err == nil {
+	if bi, err := readPackage(filepath.Join(resDir, "build_info.json")); err == nil {
 		var buildInfo struct {
 			Version string `json:"version"`
 		}
@@ -207,7 +210,7 @@ func InspectResources(resDir string) ResourceInfo {
 		}
 	}
 	if info.Version == "" {
-		if raw, err := os.ReadFile(filepath.Join(filepath.Dir(resDir), "version")); err == nil && len(raw) <= 64 {
+		if raw, err := readPackage(filepath.Join(filepath.Dir(resDir), "version")); err == nil && len(raw) <= 64 {
 			info.Version = strings.TrimSpace(string(raw))
 		}
 	}
@@ -256,7 +259,7 @@ func readAsarMetadata(asarPath string, fileSize int64, info *ResourceInfo) {
 		return
 	}
 	dataBase := int64(8) + int64(p1)
-	if dataBase+off+int64(pkgEntry.Size) > fileSize {
+	if off > fileSize-dataBase-int64(pkgEntry.Size) {
 		return
 	}
 	pkgBuf := make([]byte, pkgEntry.Size)

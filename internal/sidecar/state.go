@@ -334,11 +334,19 @@ func (st *stateStore) readIndexLocked(app, slot string) (SlotIndex, error) {
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return SlotIndex{}, err
 	}
+	if idx.App != app || idx.Slot != slot || len(idx.Revisions) > maxRevsPerSlot {
+		return SlotIndex{}, errors.New("invalid snapshot index")
+	}
+	for _, rev := range idx.Revisions {
+		if len(rev.SHA256) != 64 || strings.Trim(rev.SHA256, "0123456789abcdef") != "" {
+			return SlotIndex{}, errors.New("invalid snapshot digest")
+		}
+	}
 	return idx, nil
 }
 
 func (st *stateStore) writeIndexLocked(idx SlotIndex) error {
-	raw, err := json.MarshalIndent(idx, "", "  ")
+	raw, err := json.Marshal(idx)
 	if err != nil {
 		return err
 	}
@@ -370,10 +378,12 @@ func (st *stateStore) gcBlobsLocked(app string) {
 		if ent.IsDir() || !strings.HasSuffix(ent.Name(), indexSuffix) {
 			continue
 		}
-		if idx, err := st.readIndexLocked(app, strings.TrimSuffix(ent.Name(), indexSuffix)); err == nil {
-			for _, rec := range idx.Revisions {
-				referenced[rec.SHA256] = struct{}{}
-			}
+		idx, err := st.readIndexLocked(app, strings.TrimSuffix(ent.Name(), indexSuffix))
+		if err != nil {
+			return
+		} // An unreadable branch may still own a blob.
+		for _, rec := range idx.Revisions {
+			referenced[rec.SHA256] = struct{}{}
 		}
 	}
 	blobDir := filepath.Join(appDir, blobDirName)

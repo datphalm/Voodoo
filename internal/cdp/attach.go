@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +37,9 @@ type Runtime struct {
 func ListenerPID(port int) int { return Listeners()[port] }
 
 func Launch(ctx context.Context, app target.App, opts target.AttachOptions, userDataDir string, args, extraEnv []string) (*target.AttachResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for _, arg := range opts.ExtraArgs {
 		key, _, _ := strings.Cut(strings.TrimLeft(strings.ToLower(strings.TrimSpace(arg)), "-/"), "=")
 		switch key {
@@ -57,25 +59,37 @@ func Launch(ctx context.Context, app target.App, opts target.AttachOptions, user
 
 	args = append(args, opts.ExtraArgs...)
 
-	pid, exitCh, err := Spawn(app.ExePath, args, extraEnv)
+	child, exitCh, err := spawn(app.ExePath, args, extraEnv)
 	if err != nil {
 		return nil, fmt.Errorf("launch %s: %w", app.ExePath, err)
 	}
 
+	pid := child.Pid
+	attachedOK := false
+	defer func() {
+		// The retained process handle cannot be redirected by PID reuse or
+		// single-instance handoff. Never terminate the listener by port.
+		if opts.Isolated && !attachedOK {
+			_ = child.Kill()
+			<-exitCh
+		}
+	}()
 	ver, err := waitForCDP(ctx, port, opts.Timeout, exitCh)
 	if err != nil {
 		return nil, fmt.Errorf("%s (pid %d) CDP attach failed on 127.0.0.1:%d: %w", app.ID, pid, port, err)
 	}
 
 	targets := waitForTargets(ctx, port, 1500*time.Millisecond)
-	if runtime.GOOS == "windows" {
-		owner := ListenerPID(port)
-		if owner != pid && (app.Kind == target.KindChromium || owner <= 0 || !opts.Isolated || !strings.EqualFold(FlagValue(CommandLine(owner), "--user-data-dir="), userDataDir)) {
-			return nil, fmt.Errorf("CDP listener on %d does not belong to launched %s", port, app.ID)
-		}
-		pid = owner
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return attached(app, pid, port, false, opts.Isolated, userDataDir, ver, targets)
+	owner := ListenerPID(port)
+	if owner != pid && (app.Kind == target.KindChromium || owner <= 0 || !opts.Isolated || !strings.EqualFold(FlagValue(CommandLine(owner), "--user-data-dir="), userDataDir)) {
+		return nil, fmt.Errorf("CDP listener on %d does not belong to launched %s", port, app.ID)
+	}
+	result, err := attached(app, owner, port, false, opts.Isolated, userDataDir, ver, targets)
+	attachedOK = err == nil
+	return result, err
 }
 
 func Reuse(ctx context.Context, app target.App, opts target.AttachOptions) (*target.AttachResult, bool) {
@@ -89,10 +103,9 @@ func Reuse(ctx context.Context, app target.App, opts target.AttachOptions) (*tar
 			}
 		}
 	}
-	var sess target.Session
-	if port == 0 || runtime.GOOS != "windows" {
-		sess = target.LoadSessions()[target.SessionKey(app.ID, opts.Isolated)]
-		if port == 0 && strings.EqualFold(sess.ExePath, app.ExePath) && strings.EqualFold(sess.UserDataDir, userDir) {
+	if port == 0 {
+		sess := target.LoadSessions()[target.SessionKey(app.ID, opts.Isolated)]
+		if strings.EqualFold(sess.ExePath, app.ExePath) && strings.EqualFold(sess.UserDataDir, userDir) {
 			port = sess.Port
 		}
 	}
@@ -100,16 +113,9 @@ func Reuse(ctx context.Context, app target.App, opts target.AttachOptions) (*tar
 		return nil, false
 	}
 
-	pid := 0
-	if owner := ListenerPID(port); owner > 0 {
-		if idx := IndexOfPID(app.Running, owner); idx < 0 || app.Running[idx].Isolated != opts.Isolated {
-			return nil, false
-		}
-		pid = owner
-	} else if runtime.GOOS == "windows" {
+	pid := ListenerPID(port)
+	if idx := IndexOfPID(app.Running, pid); pid <= 0 || idx < 0 || app.Running[idx].Isolated != opts.Isolated {
 		return nil, false
-	} else {
-		pid = sess.PID
 	}
 
 	ver, err := fetchCDPVersion(ctx, port)
@@ -336,6 +342,14 @@ func Alive(port int) bool {
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 func Spawn(exe string, args, extraEnv []string) (int, <-chan error, error) {
+	child, exit, err := spawn(exe, args, extraEnv)
+	if err != nil {
+		return 0, nil, err
+	}
+	return child.Pid, exit, nil
+}
+
+func spawn(exe string, args, extraEnv []string) (*os.Process, <-chan error, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = filepath.Dir(exe)
 	if len(extraEnv) > 0 {
@@ -343,9 +357,12 @@ func Spawn(exe string, args, extraEnv []string) (int, <-chan error, error) {
 	}
 	configureLaunch(cmd)
 	if err := cmd.Start(); err != nil {
-		return 0, nil, err
+		return nil, nil, err
 	}
 	exit := make(chan error, 1)
-	go func() { exit <- cmd.Wait() }()
-	return cmd.Process.Pid, exit, nil
+	go func() {
+		exit <- cmd.Wait()
+		close(exit)
+	}()
+	return cmd.Process, exit, nil
 }

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"voodoo/internal/journal"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
 )
@@ -157,7 +158,10 @@ func UndoLive(ctx context.Context, app target.App, opts target.UndoOptions) (*ta
 	}
 	if !ok && (app.Kind != target.KindChromium || prev.TabID != "") {
 		if res, reused := Reuse(ctx, app, target.AttachOptions{Isolated: isolated}); reused {
-			pages, _ = directCDPTeardown(ctx, res.BrowserWSURL, prev.TabID)
+			pages, err = directCDPTeardown(ctx, res, prev.TabID, prev.KeeperClaim)
+			if err != nil {
+				return nil, false, err
+			}
 		}
 	}
 	out.CDPRestoredPages = pages
@@ -225,15 +229,31 @@ func RunKeeper() error {
 	return err
 }
 
-func (k keeperConfig) run(ctx context.Context, watch bool) error {
+func (k keeperConfig) run(ctx context.Context, watch bool) (exitErr error) {
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	data, err := readScriptWithRetry(k.ScriptPath)
 	if err != nil {
 		return err
 	}
+	wal := journal.Default()
+	processID, err := wal.TrackSelf(ctx, "keeper")
+	if err != nil {
+		return err
+	}
+	defer func() { exitErr = errors.Join(exitErr, wal.Release(context.Background(), processID)) }()
+	session := target.LoadSessions()[target.SessionKey(k.AppID, k.Isolated)]
+	if session.BrowserWSURL != k.WSURL {
+		return errors.New("keeper target session changed")
+	}
+	pageID, err := ClaimPage(ctx, session, k.TabID, "mods", "")
+	if err != nil {
+		return err
+	}
+	var uncertain bool
+	defer func() { exitErr = errors.Join(exitErr, finishClaim(pageID, uncertain)) }()
 	sc, _ := sidecar.Active(ctx)
-	cfg := bundleConfig{App: k.AppID, Browser: k.Browser, Tab: k.TabID}
+	cfg := bundleConfig{Owner: pageID, App: k.AppID, Browser: k.Browser, Tab: k.TabID}
 	if !k.Browser {
 		cfg.Sidecar = bundleSidecarFromInfo(sc)
 	}
@@ -245,13 +265,16 @@ func (k keeperConfig) run(ctx context.Context, watch bool) error {
 	if err != nil {
 		return err
 	}
-	defer ls.Close()
+	defer func() {
+		_ = ls.Close()
+		uncertain = uncertain || ls.partial.Load()
+	}()
 	addr, token, closeSrv, stopCh, controlled, err := startKeeperServer(ls)
 	if err != nil {
 		return err
 	}
 	defer closeSrv()
-	owner := target.Session{AppID: k.AppID, Isolated: k.Isolated, BrowserWSURL: k.WSURL, KeeperPID: os.Getpid(), KeeperAddr: addr, KeeperToken: token, ScriptPath: k.ScriptPath, TabID: k.TabID}
+	owner := target.Session{AppID: k.AppID, Isolated: k.Isolated, BrowserWSURL: k.WSURL, KeeperPID: os.Getpid(), KeeperClaim: pageID, KeeperAddr: addr, KeeperToken: token, ScriptPath: k.ScriptPath, TabID: k.TabID}
 	if err := owner.RegisterKeeper(); err != nil {
 		if os.IsExist(err) {
 			return fmt.Errorf("another mod operation is in progress for %s", k.AppID)
@@ -277,6 +300,7 @@ func (k keeperConfig) run(ctx context.Context, watch bool) error {
 		ticks = ticker.C
 	} else {
 		if err := json.NewEncoder(os.Stdout).Encode(keeperReply{Pages: pages}); err != nil {
+			ls.finish(true)
 			return err
 		}
 		_ = os.Stdout.Close()
@@ -286,17 +310,25 @@ func (k keeperConfig) run(ctx context.Context, watch bool) error {
 		case <-ls.ctx.Done():
 			if controlled.Load() {
 				<-stopCh
+			} else {
+				uncertain = true
 			}
 			return nil
 		case <-stopCh:
 			return nil
 		case <-sigCtx.Done():
+			if !controlled.CompareAndSwap(false, true) {
+				<-stopCh
+				return nil
+			}
 			closeSrv()
-			ls.finish(len(k.Intercepts) > 0)
-			if watch && ctx.Err() == nil && len(k.Intercepts) == 0 {
+			detach := watch && ctx.Err() == nil && len(k.Intercepts) == 0
+			ls.finish(!detach)
+			if detach {
 				k.URL = ""
 				owner.ClearKeeper()
 				if _, err := k.spawn(ctx); err != nil {
+					uncertain = true
 					return err
 				}
 				fmt.Fprintln(os.Stderr, "watcher detached; use voodoo undo to remove the active mod")

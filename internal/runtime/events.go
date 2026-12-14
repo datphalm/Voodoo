@@ -39,7 +39,9 @@ func (s *Stack) Dispatch(ctx context.Context, e graph.Event) error {
 }
 
 func (s *Stack) fire(ctx context.Context, m *installed, e graph.Event) error {
-	matches := func(r *reaction) bool { return r.Trigger == e.Topic || e.Cell != "" && r.Trigger == "cell:"+e.Cell }
+	matches := func(r *reaction) bool {
+		return r.Trigger == e.Topic || r.Trigger == "uia.changed" && e.Topic == "graph.changed" || e.Cell != "" && r.Trigger == "cell:"+e.Cell
+	}
 	first := 0
 	for first < len(m.rules) && !matches(&m.rules[first]) {
 		first++
@@ -64,8 +66,8 @@ func (s *Stack) fire(ctx context.Context, m *installed, e graph.Event) error {
 		if !matches(r) {
 			continue
 		}
-		perNode := r.when.op != "" || r.Selector != "" || r.args.Node == "" && strings.HasPrefix(r.Action, "graph.") || r.Action == "bus.publish" && r.args.Data == nil
-		if e.Diff != nil && e.Node == "" && r.Trigger == "graph.changed" && perNode {
+		perNode := r.Trigger == "uia.changed" || r.when.op != "" || r.Selector != "" || r.args.Node == "" && strings.HasPrefix(r.Action, "graph.") || r.Action == "bus.publish" && r.args.Data == nil
+		if e.Diff != nil && e.Node == "" && e.Topic == "graph.changed" && perNode {
 			for _, nodes := range [][]graph.Node{e.Diff.Added, e.Diff.Updated} {
 				for _, n := range nodes {
 					raw, err := json.Marshal(n)
@@ -96,6 +98,19 @@ func (s *Stack) fire(ctx context.Context, m *installed, e graph.Event) error {
 func (s *Stack) react(ctx context.Context, m *installed, r *reaction, e graph.Event) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if r.Trigger == "uia.changed" {
+		if !strings.HasPrefix(string(e.Node), "uia/") {
+			return nil
+		}
+		e.Topic = r.Trigger
+	}
+	if r.Transform != "" {
+		data, err := transform(r.Transform, e.Data)
+		if err != nil {
+			return fmt.Errorf("%s/%s: %w", m.meta.ID, r.Name, err)
+		}
+		e.Data = data
 	}
 	if !r.when.matches(e) {
 		return nil
@@ -128,7 +143,7 @@ func (s *Stack) react(ctx context.Context, m *installed, r *reaction, e graph.Ev
 func (s *Stack) subscribe(m *installed) error {
 	var graphEvents, cells bool
 	for _, r := range m.rules {
-		graphEvents = graphEvents || r.Trigger == "graph.changed"
+		graphEvents = graphEvents || r.Trigger == "graph.changed" || r.Trigger == "uia.changed"
 		cells = cells || strings.HasPrefix(r.Trigger, "cell:")
 	}
 	if !graphEvents && !cells {

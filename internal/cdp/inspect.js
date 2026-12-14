@@ -39,13 +39,19 @@
     const MAX_DEPTH = 5;
     const MAX_ITEMS = 50;
     const MAX_STR = 2000;
+    let remaining = 2048, truncated = false;
 
     function walk(v, depth) {
+      if (--remaining < 0) { truncated = true; return "..."; }
       if (v === undefined) return "[undefined]";
       if (v === null || typeof v === "boolean") return v;
       if (typeof v === "number") return isFinite(v) ? v : String(v);
       if (typeof v === "bigint") return v.toString() + "n";
-      if (typeof v === "string") return v.length > MAX_STR ? v.slice(0, MAX_STR - 3) + "..." : v;
+      if (typeof v === "string") {
+        if (v.length <= MAX_STR) return v;
+        truncated = true;
+        return v.slice(0, MAX_STR - 3) + "...";
+      }
       if (typeof v === "symbol") return String(v);
       if (typeof v === "function") return "[Function " + (v.name || "anonymous") + "]";
       if (v instanceof Error) {
@@ -58,6 +64,7 @@
 
       if (seen.has(v)) return "[Circular]";
       if (depth >= MAX_DEPTH) {
+        truncated = true;
         return Array.isArray(v) ? "[Array(" + v.length + ")]" : "[Object]";
       }
       seen.add(v);
@@ -67,14 +74,17 @@
           const out = [];
           const len = Math.min(v.length, MAX_ITEMS);
           for (let i = 0; i < len; i++) out.push(walk(v[i], depth + 1));
-          if (v.length > len) out.push("...+" + (v.length - len) + " more");
+          if (v.length > len) {
+            truncated = true;
+            out.push("...+" + (v.length - len) + " more");
+          }
           return out;
         }
         if (v instanceof Map) {
           const out = { __type: "Map", size: v.size, entries: [] };
           let n = 0;
           for (const pair of v.entries()) {
-            if (n++ >= MAX_ITEMS) break;
+            if (n++ >= MAX_ITEMS || remaining <= 0) { truncated = true; break; }
             out.entries.push([walk(pair[0], depth + 1), walk(pair[1], depth + 1)]);
           }
           return out;
@@ -83,20 +93,24 @@
           const out = { __type: "Set", size: v.size, values: [] };
           let n = 0;
           for (const item of v.values()) {
-            if (n++ >= MAX_ITEMS) break;
+            if (n++ >= MAX_ITEMS || remaining <= 0) { truncated = true; break; }
             out.values.push(walk(item, depth + 1));
           }
           return out;
         }
-        const out = {};
+        const out = Object.create(null);
         const keys = Object.keys(v);
         const limit = Math.min(keys.length, MAX_ITEMS);
         for (let i = 0; i < limit; i++) {
           const k = keys[i];
+          if (k.length > MAX_STR || remaining <= 0) { truncated = true; continue; }
           const got = safeGet(v, k);
           out[k] = got.ok ? walk(got.value, depth + 1) : "[Threw: " + got.error + "]";
         }
-        if (keys.length > limit) out.__moreKeys = keys.length - limit;
+        if (keys.length > limit) {
+          truncated = true;
+          out.__moreKeys = keys.length - limit;
+        }
         return out;
       } finally {
         seen.delete(v);
@@ -106,7 +120,7 @@
     if (root === undefined) return { type: "undefined" };
     if (root === null) return { type: "null", value: null };
     const t = Array.isArray(root) ? "array" : (isNodeLike(root) ? "node" : typeof root);
-    return { type: t, value: walk(root, 0) };
+    return { type: t, value: walk(root, 0), truncated };
   }
 
   if (typeof evalFn === "function") {

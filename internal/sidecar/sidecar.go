@@ -22,6 +22,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"voodoo/internal/journal"
 	"voodoo/internal/target"
 )
 
@@ -79,7 +80,8 @@ type Server struct {
 	bus         *busHub
 	states      *stateStore
 	relayClient *http.Client
-	wg          sync.WaitGroup
+	sockets     sync.RWMutex
+	closeErr    error
 	closeOnce   sync.Once
 	stopCh      chan struct{}
 }
@@ -120,8 +122,8 @@ func StartServer(cfg Config) (*Server, error) {
 		relayClient: newRelayClient(port),
 		stopCh:      make(chan struct{}),
 	}
-	s.rooms = &roomHub{baseCtx: baseCtx, wg: &s.wg, rooms: make(map[string]*room)}
-	s.bus = &busHub{baseCtx: baseCtx, wg: &s.wg, peers: make(map[string]*busPeer)}
+	s.rooms = &roomHub{baseCtx: baseCtx, rooms: make(map[string]*room)}
+	s.bus = &busHub{baseCtx: baseCtx, peers: make(map[string]*busPeer)}
 
 	if cfg.Control != nil {
 		s.info.ControlToken = randHex(32)
@@ -136,8 +138,18 @@ func StartServer(cfg Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.Status()) })
 
-	mux.HandleFunc("GET /ws/room/{room}", s.rooms.handleWS)
-	mux.HandleFunc("GET /ws/bus", s.bus.handleWS)
+	// HTTP shutdown does not wait for hijacked connections.
+	socket := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			s.sockets.RLock()
+			defer s.sockets.RUnlock()
+			if baseCtx.Err() == nil {
+				next(w, r)
+			}
+		}
+	}
+	mux.HandleFunc("GET /ws/room/{room}", socket(s.rooms.handleWS))
+	mux.HandleFunc("GET /ws/bus", socket(s.bus.handleWS))
 	mux.HandleFunc("POST /api/bus", s.bus.handleHTTPPublish)
 	mux.HandleFunc("GET /api/state/{app}", s.states.handleListApp)
 	mux.HandleFunc("GET /api/state/{app}/{slot}", s.states.handleGet)
@@ -191,21 +203,22 @@ func (s *Server) Status() Status {
 }
 
 func (s *Server) Close() error {
-	var err error
 	s.closeOnce.Do(func() {
 		s.baseCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-		err = s.httpSrv.Shutdown(ctx)
+		s.closeErr = s.httpSrv.Shutdown(ctx)
 		cancel()
 		_ = s.httpSrv.Close()
 		_ = s.ln.Close()
-		s.wg.Wait()
+		s.relayClient.CloseIdleConnections()
+		s.sockets.Lock()
+		s.sockets.Unlock()
 		if s.control.Close != nil {
-			err = errors.Join(err, s.control.Close())
+			s.closeErr = errors.Join(s.closeErr, s.control.Close())
 		}
 		close(s.stopCh)
 	})
-	return err
+	return s.closeErr
 }
 
 func (s *Server) withAuthAndCORS(next http.Handler) http.Handler {
@@ -269,6 +282,9 @@ func Active(ctx context.Context) (*Info, *Status) {
 }
 
 func Ensure(ctx context.Context, port int) (*Info, *Status, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if info, st := Active(ctx); info != nil {
 		if port > 0 && info.Port != port {
 			return nil, nil, fmt.Errorf("sidecar already running on %s (requested port %d)", info.Addr, port)
@@ -277,6 +293,9 @@ func Ensure(ctx context.Context, port int) (*Info, *Status, error) {
 		return info, st, nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, nil, err
@@ -305,7 +324,17 @@ func Ensure(ctx context.Context, port int) (*Info, *Status, error) {
 	return nil, nil, errors.New("timed out waiting for detached sidecar startup")
 }
 
-func ServeForeground(ctx context.Context, port int, control func(*Server) Control) error {
+// Hold the startup lock for the whole recovery. A failed status probe
+// alone cannot distinguish a crashed Sidecar from a busy one.
+func LockStopped() (*os.File, error) {
+	f, err := claim(filepath.Join(target.DataDir(), ".sidecar.lock"))
+	if err != nil {
+		return nil, fmt.Errorf("Sidecar lifecycle is busy: %w", err)
+	}
+	return f, nil
+}
+
+func ServeForeground(ctx context.Context, port int, control func(*Server) Control) (exitErr error) {
 	if info, _ := Active(ctx); info != nil {
 		if port > 0 && info.Port != port {
 			return fmt.Errorf("sidecar already running on %s (requested port %d)", info.Addr, port)
@@ -326,6 +355,12 @@ func ServeForeground(ctx context.Context, port int, control func(*Server) Contro
 		return fmt.Errorf("sidecar already starting or stopping: %w", err)
 	}
 	defer lock.Close()
+	wal := journal.Default()
+	claimID, err := wal.TrackSelf(ctx, "sidecar")
+	if err != nil {
+		return err
+	}
+	defer func() { exitErr = errors.Join(exitErr, wal.Release(context.Background(), claimID)) }()
 	srv, err := StartServer(Config{Port: bindPort, DataDir: dataDir, Control: control})
 	if err != nil && port == 0 {
 		if info, _ := Active(ctx); info != nil {
@@ -352,7 +387,7 @@ func ServeForeground(ctx context.Context, port int, control func(*Server) Contro
 	case <-ctx.Done():
 		return srv.Close()
 	case <-srv.Done():
-		return nil
+		return srv.Close()
 	}
 }
 
@@ -515,10 +550,8 @@ func (c *wsClient) enqueueData(b []byte) {
 	}
 }
 
-func (c *wsClient) startWriter(wg *sync.WaitGroup, conn *websocket.Conn) {
-	wg.Add(1)
+func (c *wsClient) startWriter(conn *websocket.Conn) {
 	go func() {
-		defer wg.Done()
 		defer close(c.sendDone)
 		writeOne := func(msg []byte) bool {
 			wCtx, cancel := context.WithTimeout(c.ctx, wsWritePeriod)
@@ -585,16 +618,25 @@ func isValidIdent(s string) bool {
 
 func readJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
-			return false
+	dec := json.NewDecoder(r.Body)
+	err := dec.Decode(dst)
+	if err == nil {
+		err = dec.Decode(&struct{}{})
+		if err == io.EOF {
+			return true
 		}
-		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		if err == nil {
+			err = errors.New("multiple JSON values")
+		}
+	}
+
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return false
 	}
-	return true
+	writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

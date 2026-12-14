@@ -27,9 +27,13 @@ type Host struct {
 	OnError func(error)
 }
 
+type RunAction func(context.Context, string, Rule, graph.Event) (Undo, error)
+
 type Handler struct {
 	Requires []string
-	Run      func(context.Context, string, Rule, graph.Event) (Undo, error)
+	Run      RunAction
+	// Bind captures a scope before concurrent event dispatch begins.
+	Bind func(context.Context, string, Rule) (RunAction, Undo, error)
 }
 
 type Hook struct {
@@ -266,6 +270,23 @@ func (s *Stack) start(ctx context.Context, m *installed, drivers []DriverSpec) e
 		if undo == nil {
 			return errors.New("installed hook missing undo")
 		}
+	}
+	for i := range m.rules {
+		r := &m.rules[i]
+		if r.custom.Bind == nil {
+			continue
+		}
+		run, undo, err := r.custom.Bind(ctx, m.meta.ID, r.Rule)
+		if undo != nil {
+			m.journal = append(m.journal, undo)
+		}
+		if err != nil {
+			return err
+		}
+		if run == nil {
+			return errors.New("empty bound action")
+		}
+		r.custom.Run = run
 	}
 	if err := s.fire(ctx, m, graph.Event{Topic: "apply"}); err != nil {
 		return err

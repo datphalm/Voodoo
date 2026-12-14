@@ -46,6 +46,7 @@ type liveSession struct {
 	appID, tabID, navURL string
 	browser              bool
 	managed              bool
+	isolatedChrome       bool
 	fetch                *interceptor
 
 	client *CDPClient
@@ -61,6 +62,7 @@ type liveSession struct {
 
 	readyCh chan struct{}
 	ready   atomic.Bool
+	partial atomic.Bool
 	wg      sync.WaitGroup
 }
 
@@ -71,8 +73,9 @@ func startLiveSession(ctx context.Context, k keeperConfig, bundle string, sc *si
 	}
 	sessCtx, cancel := context.WithCancel(context.Background())
 	ls := &liveSession{
-		client: client,
-		appID:  k.AppID, tabID: k.TabID, navURL: k.URL, browser: k.Browser, managed: k.Managed,
+		client:         client,
+		isolatedChrome: k.Isolated && k.Browser && k.AppID == "chrome",
+		appID:          k.AppID, tabID: k.TabID, navURL: k.URL, browser: k.Browser, managed: k.Managed,
 		ctx:       sessCtx,
 		cancel:    cancel,
 		bundle:    bundle,
@@ -137,7 +140,13 @@ func (ls *liveSession) discoverPages(ctx context.Context) ([]target.InjectedPage
 
 		select {
 		case <-ls.ctx.Done():
-			return nil, errors.New("selected tab detached")
+			ls.mu.Lock()
+			err := ls.firstErr
+			ls.mu.Unlock()
+			if err == nil {
+				err = errors.New("selected tab detached")
+			}
+			return nil, err
 		case <-ls.readyCh:
 		case <-ctx.Done():
 			return nil, fmt.Errorf("waiting for an eligible app page: %w", ctx.Err())
@@ -208,6 +217,8 @@ func (ls *liveSession) finish(undo bool) int {
 		ls.removeDocScript(ctx, p.SessionID, p.ScriptID)
 		if !undo || evalScript(ctx, ls.client, p.SessionID, teardownExpr, nil) == nil {
 			restored++
+		} else {
+			ls.partial.Store(true)
 		}
 	}
 	_ = ls.Close()
@@ -266,7 +277,7 @@ func (ls *liveSession) considerTarget(info target.CDPTarget) {
 		return
 	}
 	blank := info.URL == "about:blank" && info.Type == "page" && ((ls.browser && ls.tabID == info.ID) || (ls.appID == "obsidian" && info.OpenerID != "" && info.CanAccessOpener))
-	if !isEligiblePageTarget(info) && !blank {
+	if !isEligiblePageTarget(info) && !blank && !selectedRunner(info, ls.tabID, ls.isolatedChrome) {
 		return
 	}
 	ls.mu.Lock()
@@ -364,8 +375,14 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 		err = navigate(callCtx, ls.client, sid, ls.navURL)
 		info.URL = ls.navURL
 	}
+	if err == nil && selectedRunner(info, ls.tabID, ls.isolatedChrome) && strings.Contains(bundle, "dino-multiverse") {
+		err = ls.client.Call(callCtx, sid, "Runtime.evaluate", map[string]any{"includeCommandLineAPI": true, "expression": runnerRef, "returnByValue": true}, nil)
+	}
 	if err == nil {
 		err = evalBundledMod(callCtx, ls.client, sid, bundle)
+	}
+	if err != nil && info.URL == "chrome://dino/" {
+		_ = evalScript(callCtx, ls.client, sid, "delete window.__voodooDinoHost", nil)
 	}
 	if err != nil {
 		ls.removeDocScript(callCtx, sid, scriptID)
@@ -400,6 +417,19 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 	}
 }
 
+// Current Chromium builds keep the game in a module. Obtain only the
+// keyboard listener that owns the game on the explicitly selected Dino tab.
+const runnerRef = `(() => {
+ if (!["chrome://dino/", "chrome-error://chromewebdata/"].includes(location.href) || window.__voodooDinoHost) return;
+ const keys = getEventListeners(document).keydown || [];
+ for (const {listener:r} of keys) {
+  if (r?.horizon && r.tRex) {
+   Object.defineProperty(window,"__voodooDinoHost",{value:r,configurable:true});
+   return true;
+  }
+ }
+})()`
+
 func (ls *liveSession) failed(err error) {
 	ls.mu.Lock()
 	if ls.firstErr == nil {
@@ -429,8 +459,8 @@ func evalBundledMod(ctx context.Context, c *CDPClient, sessionID, bundle string)
 	return nil
 }
 
-func directCDPTeardown(ctx context.Context, wsURL, tabID string) (int, error) {
-	c, err := DialCDP(ctx, wsURL)
+func directCDPTeardown(ctx context.Context, res *target.AttachResult, tabID, claim string) (int, error) {
+	c, err := DialCDP(ctx, res.BrowserWSURL)
 	if err != nil {
 		return 0, err
 	}
@@ -441,23 +471,28 @@ func directCDPTeardown(ctx context.Context, wsURL, tabID string) (int, error) {
 		return 0, err
 	}
 
+	expr := ownedTeardown(claim)
 	restored := 0
+	var failure error
 	for _, ti := range infos {
 		t := ti.asTarget()
-		if (tabID != "" && t.ID != tabID) || (!isEligiblePageTarget(t) && !(tabID != "" && t.URL == "about:blank")) {
+		if (tabID != "" && t.ID != tabID) || (!isEligiblePageTarget(t) && !(tabID != "" && t.URL == "about:blank") && !selectedRunner(t, tabID, res.Isolated && res.AppID == "chrome")) {
 			continue
 		}
 		sid, err := c.attach(ctx, t.ID)
 		if err != nil {
+			failure = errors.Join(failure, err)
 			continue
 		}
 		var n int
-		if evalScript(ctx, c, sid, teardownExpr, &n) == nil && n > 0 {
+		if err := evalScript(ctx, c, sid, expr, &n); err != nil {
+			failure = errors.Join(failure, err)
+		} else if n > 0 {
 			restored++
 		}
 		c.detach(ctx, sid)
 	}
-	return restored, nil
+	return restored, failure
 }
 
 func startKeeperServer(ls *liveSession) (string, string, func(), <-chan struct{}, *atomic.Bool, error) {
@@ -574,6 +609,7 @@ type bundleSidecar struct {
 }
 
 type bundleConfig struct {
+	Owner        string         `json:"owner,omitempty"`
 	Mod          string         `json:"mod,omitempty"`
 	Schema       int            `json:"schema,omitempty"`
 	Priority     int32          `json:"priority,omitempty"`

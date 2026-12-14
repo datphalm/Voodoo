@@ -13,10 +13,10 @@
 
   const modID = cfg.mod || "";
   let root = window.__voodoo;
-  if (modID && !root?.mods) {
+  if (modID && (!root?.mods || root.owner !== cfg.owner)) {
     root?.teardown?.();
     root = {
-      mods: new Map(), chains: new WeakMap(), doc: document, app: appId, active: true,
+      owner: cfg.owner, mods: new Map(), chains: new WeakMap(), doc: document, app: appId, active: true,
       fetch: window.fetch?.bind(window), ws: window.WebSocket,
       teardown() {
         for (const mod of [...this.mods.values()].reverse()) mod.teardown();
@@ -31,7 +31,7 @@
     window.__voodoo = root;
   }
   const prev = modID ? root.mods.get(modID) : root;
-  if (prev && prev.active && prev.rev === REV && prev.sidecarSig === scSig && prev.doc === document) {
+  if (prev && prev.active && prev.owner === cfg.owner && prev.rev === REV && prev.sidecarSig === scSig && prev.doc === document) {
     return { ok: true, dedup: true, rev: REV };
   }
   if (prev && typeof prev.teardown === "function") prev.teardown();
@@ -68,6 +68,7 @@
   const patches = [];
 
   const state = {
+    owner: cfg.owner,
     rev: REV,
     script: SCRIPT_NAME,
     app: appId,
@@ -666,6 +667,12 @@
   if (cfg.schema === 3) {
     const caps = new Set(cfg.capabilities);
     if (!caps.has("bus")) delete api.bus;
+    else if (modID) state.receive = (topic, data) => {
+      if (!state.active) return;
+      for (const [pattern, fns] of busHandlers) {
+        if (matchGlob(pattern, topic)) for (const fn of fns) fn(data, { topic, data });
+      }
+    };
     if (!caps.has("state")) delete api.state;
     if (!caps.has("room")) delete api.room;
     delete api.sidecar;

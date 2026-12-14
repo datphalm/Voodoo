@@ -22,13 +22,13 @@ var graphJS string
 // Page owns one flattened target session. All graph and state operations stay
 // on this tab even if another tab becomes active.
 type Page struct {
-	client     *CDPClient
-	sid, key   string
-	Target     target.CDPTarget
-	mu         sync.Mutex
-	subscribed bool
-	closed     bool
-	wg         sync.WaitGroup
+	client          *CDPClient
+	sid, key, claim string
+	Target          target.CDPTarget
+	mu              sync.Mutex
+	subscribed      bool
+	closed          bool
+	wg              sync.WaitGroup
 }
 
 func OpenPage(ctx context.Context, s target.Session, filter string) (*Page, error) {
@@ -52,7 +52,7 @@ func OpenPage(ctx context.Context, s target.Session, filter string) (*Page, erro
 	}
 	for _, info := range infos {
 		t := info.asTarget()
-		if (isEligiblePageTarget(t) || t.Type == "page" && t.URL == "about:blank") && tabMatches(t, filter) {
+		if (isEligiblePageTarget(t) || t.Type == "page" && t.URL == "about:blank" || selectedRunner(t, filter, s.Isolated && s.AppID == "chrome")) && tabMatches(t, filter) {
 			if filter != "" && t.ID == filter {
 				pages = []target.CDPTarget{t}
 				break
@@ -87,6 +87,20 @@ func (p *Page) Done() <-chan struct{}  { return p.client.Done() }
 
 func (p *Page) Input() ghost.Dispatcher {
 	return ghost.CDP{Session: p.sid, Call: p.client.Call}
+}
+
+func (p *Page) Call(ctx context.Context, method string, params, out any) error {
+	return p.client.Call(ctx, p.sid, method, params, out)
+}
+
+func (p *Page) AddInit(ctx context.Context, source string) (string, error) {
+	var script struct{ Identifier string }
+	err := p.Call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]string{"source": source}, &script)
+	return script.Identifier, err
+}
+
+func (p *Page) RemoveInit(ctx context.Context, id string) error {
+	return p.Call(ctx, "Page.removeScriptToEvaluateOnNewDocument", map[string]string{"identifier": id}, nil)
 }
 
 func (p *Page) Eval(ctx context.Context, expr string) (json.RawMessage, error) {
@@ -245,8 +259,10 @@ func (p *Page) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	var err error
+	disconnected := false
 	select {
 	case <-p.client.Done():
+		disconnected = true
 	default:
 		err = p.run(ctx, "close", nil, nil)
 		_ = p.client.Call(ctx, p.sid, "Runtime.removeBinding", map[string]string{"name": p.key}, nil)
@@ -256,5 +272,8 @@ func (p *Page) Close() error {
 	}
 	_ = p.client.Close()
 	p.wg.Wait()
+	if p.claim != "" {
+		return finishClaim(p.claim, disconnected || err != nil)
+	}
 	return err
 }

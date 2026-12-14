@@ -19,25 +19,64 @@ type Options struct {
 	PID          uint32
 	HWND         uintptr
 	Depth, Limit int
+	AllowWrite   bool     `json:"-"`
+	ReadValues   bool     `json:"-"`
+	Journal      *Journal `json:"-"`
+}
+
+// Journal is called on the owning apartment thread. Claim must be durable
+// before it returns. Release runs only after the original state is verified.
+type Journal struct {
+	Claim   func(context.Context, Receipt) error
+	Release func(context.Context, string) error
+}
+
+type Receipt struct {
+	ID           string          `json:"id"`
+	PID          uint32          `json:"pid"`
+	HWND         uintptr         `json:"hwnd"`
+	ProcessStart uint64          `json:"processStart"`
+	Node         graph.NodeID    `json:"node"`
+	Action       string          `json:"action"`
+	Before       json.RawMessage `json:"before"`
+	After        json.RawMessage `json:"after"`
+}
+
+type backend struct {
+	snapshot func(context.Context, context.Context, graph.NodeID) ([]graph.Node, error)
+	change   func(context.Context, mutation) (graph.Effect, error)
+	release  func() error
 }
 
 type Provider struct {
-	opts   Options
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	calls  chan request
+	opts     Options
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+	calls    chan request
+	closeErr error
+}
+
+type mutation struct {
+	action   graph.Action
+	expected *uint64
+	want     json.RawMessage
+	undo     string
+	restore  *Receipt
 }
 
 type request struct {
-	ctx   context.Context
-	sub   *watch
-	reply chan response
+	ctx    context.Context
+	sub    *watch
+	focus  graph.NodeID
+	change *mutation
+	reply  chan response
 }
 
 type response struct {
-	nodes []graph.Node
-	err   error
+	nodes  []graph.Node
+	effect graph.Effect
+	err    error
 }
 
 type watch struct {
@@ -55,6 +94,15 @@ var ErrReadOnly = errors.New("UIA is an inspection provider")
 func New(ctx context.Context, opts Options) (*Provider, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if opts.AllowWrite || opts.ReadValues {
+		if opts.PID == 0 && opts.HWND == 0 {
+			return nil, errors.New("UIA control patterns require an explicit PID or HWND")
+		}
+		opts.ReadValues = true
+	}
+	if j := opts.Journal; j != nil && (!opts.AllowWrite || j.Claim == nil || j.Release == nil) {
+		return nil, errors.New("UIA journal requires writable scope and both callbacks")
 	}
 	if opts.ID == "" {
 		opts.ID = "uia"
@@ -87,18 +135,18 @@ func New(ctx context.Context, opts Options) (*Provider, error) {
 
 func (p *Provider) ID() string               { return p.opts.ID }
 func (p *Provider) Kind() graph.ProviderKind { return graph.UIA }
-func (p *Provider) Close() error             { p.cancel(); <-p.done; return nil }
+func (p *Provider) Close() error             { p.cancel(); <-p.done; return p.closeErr }
 
 func (p *Provider) run(ready chan<- error) {
 	defer close(p.done)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	snapshot, release, err := open(p.opts)
+	b, err := connect(p.opts)
 	ready <- err
 	if err != nil {
 		return
 	}
-	defer release()
+	defer func() { p.closeErr = b.release() }()
 	var watches []*watch
 	const poll = 500 * time.Millisecond
 	timer := time.NewTimer(poll)
@@ -111,13 +159,18 @@ func (p *Provider) run(ready chan<- error) {
 	}()
 	var previous map[graph.NodeID]graph.Node
 	var rev uint64
-	scan := func(ctx context.Context) ([]graph.Node, error) {
-		nodes, err := snapshot(ctx, p.ctx)
+	scan := func(ctx context.Context, focus graph.NodeID) ([]graph.Node, error) {
+		nodes, err := b.snapshot(ctx, p.ctx, focus)
 		if err != nil {
 			return nil, err
 		}
 		rev++
-		current := make(map[graph.NodeID]graph.Node, len(nodes))
+		current := previous
+		if _, known := previous[focus]; runtime.GOOS != "windows" || focus == "" || previous == nil || !known && len(nodes) > 0 && len(previous) >= p.opts.Limit {
+			current = make(map[graph.NodeID]graph.Node, len(nodes))
+		} else if len(nodes) == 0 {
+			delete(current, focus)
+		}
 		for i := range nodes {
 			n := &nodes[i]
 			last, ok := previous[n.ID]
@@ -139,14 +192,32 @@ func (p *Provider) run(ready chan<- error) {
 		case <-p.ctx.Done():
 			return
 		case req := <-p.calls:
+			if m := req.change; m != nil {
+				var r response
+				if m.expected != nil {
+					if _, r.err = scan(req.ctx, m.action.Node); r.err == nil {
+						n, ok := previous[m.action.Node]
+						if !ok || n.Revision != *m.expected || n.Attributes["value"] == nil {
+							r.err = errors.New("UIA revision conflict")
+						} else {
+							m.want = n.Attributes["value"]
+						}
+					}
+				}
+				if r.err == nil {
+					r.effect, r.err = b.change(req.ctx, *m)
+				}
+				req.reply <- r
+				continue
+			}
 			w := req.sub
 			if w != nil && len(watches) >= min(32, 8192/p.opts.Limit) {
 				req.reply <- response{err: errors.New("too many UIA subscriptions")}
 				continue
 			}
-			nodes, err := scan(req.ctx)
+			nodes, err := scan(req.ctx, req.focus)
 			if w == nil || err != nil {
-				req.reply <- response{nodes, err}
+				req.reply <- response{nodes: nodes, err: err}
 				continue
 			}
 			if _, err = w.update(nodes, rev); err == nil {
@@ -167,7 +238,13 @@ func (p *Provider) run(ready chan<- error) {
 			if len(watches) == 0 {
 				continue
 			}
-			nodes, err := scan(p.ctx)
+			var focus graph.NodeID
+			if len(watches) == 1 && len(watches[0].cells) == 1 && watches[0].selector.CSS == "" {
+				for cell := range watches[0].cells {
+					focus = cell.Node
+				}
+			}
+			nodes, err := scan(p.ctx, focus)
 			watches = slices.DeleteFunc(watches, func(w *watch) bool {
 				if err != nil || !w.emit(nodes, rev) {
 					close(w.events)
@@ -182,8 +259,8 @@ func (p *Provider) run(ready chan<- error) {
 	}
 }
 
-func (p *Provider) snapshot(ctx context.Context, w *watch) ([]graph.Node, error) {
-	req := request{ctx, w, make(chan response, 1)}
+func (p *Provider) snapshot(ctx context.Context, w *watch, focus graph.NodeID) ([]graph.Node, error) {
+	req := request{ctx: ctx, sub: w, focus: focus, reply: make(chan response, 1)}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -202,7 +279,7 @@ func (p *Provider) snapshot(ctx context.Context, w *watch) ([]graph.Node, error)
 }
 
 func (p *Provider) Query(ctx context.Context, s graph.Selector) ([]graph.Node, error) {
-	nodes, err := p.snapshot(ctx, nil)
+	nodes, err := p.snapshot(ctx, nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +305,7 @@ func clone(n graph.Node) graph.Node {
 }
 
 func (p *Provider) find(ctx context.Context, id graph.NodeID) (graph.Node, error) {
-	nodes, err := p.snapshot(ctx, nil)
+	nodes, err := p.snapshot(ctx, nil, id)
 	if err != nil {
 		return graph.Node{}, err
 	}
@@ -256,7 +333,17 @@ func (p *Provider) Read(ctx context.Context, ref graph.CellRef) (graph.StateCell
 
 func (p *Provider) Invoke(ctx context.Context, action graph.Action) (graph.Effect, error) {
 	if action.Name != "inspect" {
-		return graph.Effect{}, ErrReadOnly
+		if action.Name == "set-value" && p.opts.AllowWrite {
+			arg := bytes.TrimSpace(action.Args)
+			if len(arg) > 0 && arg[0] == '{' {
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(arg, &fields) != nil || len(fields) != 1 || fields["value"] == nil {
+					return graph.Effect{}, errors.New("UIA set-value expects a string or a value field")
+				}
+				action.Args = fields["value"]
+			}
+		}
+		return p.mutate(ctx, mutation{action: action})
 	}
 	n, err := p.find(ctx, action.Node)
 	if err != nil {
@@ -266,10 +353,34 @@ func (p *Provider) Invoke(ctx context.Context, action graph.Action) (graph.Effec
 	return graph.Effect{Value: value}, err
 }
 
-func (p *Provider) Write(context.Context, graph.Write) (graph.Effect, error) {
-	return graph.Effect{}, ErrReadOnly
+func (p *Provider) Write(ctx context.Context, w graph.Write) (graph.Effect, error) {
+	if !p.opts.AllowWrite || w.Cell.Name != "value" {
+		return graph.Effect{}, ErrReadOnly
+	}
+	return p.mutate(ctx, mutation{action: graph.Action{Node: w.Cell.Node, Name: "set-value", Args: w.Value}, expected: w.Expected})
 }
-func (p *Provider) Rollback(context.Context, string) error { return ErrReadOnly }
+
+func (p *Provider) Rollback(ctx context.Context, id string) error {
+	_, err := p.mutate(ctx, mutation{undo: id})
+	return err
+}
+
+func (p *Provider) mutate(ctx context.Context, change mutation) (graph.Effect, error) {
+	if !p.opts.AllowWrite {
+		return graph.Effect{}, ErrReadOnly
+	}
+	req := request{ctx: ctx, change: &change, reply: make(chan response, 1)}
+	select {
+	case <-p.ctx.Done():
+		return graph.Effect{}, p.ctx.Err()
+	case <-ctx.Done():
+		return graph.Effect{}, ctx.Err()
+	case p.calls <- req:
+	}
+	// Once a mutation is accepted, its receipt must survive caller cancellation.
+	r := <-req.reply
+	return r.effect, r.err
+}
 
 func (p *Provider) Subscribe(ctx context.Context, s graph.Subscription) (<-chan graph.Event, error) {
 	if len(s.Topics) > 0 && !slices.Contains(s.Topics, "graph.changed") && !slices.Contains(s.Topics, "*") {
@@ -289,7 +400,7 @@ func (p *Provider) Subscribe(ctx context.Context, s graph.Subscription) (<-chan 
 			w.cells[ref] = struct{}{}
 		}
 	}
-	if _, err := p.snapshot(ctx, w); err != nil {
+	if _, err := p.snapshot(ctx, w, ""); err != nil {
 		return nil, err
 	}
 	return w.events, nil

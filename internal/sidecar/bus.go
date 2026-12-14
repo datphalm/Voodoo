@@ -25,7 +25,6 @@ type busPeer struct {
 type busHub struct {
 	event   func(string, string, json.RawMessage)
 	baseCtx context.Context
-	wg      *sync.WaitGroup
 	mu      sync.RWMutex
 	peers   map[string]*busPeer
 }
@@ -120,7 +119,7 @@ func (b *busHub) handleWS(w http.ResponseWriter, r *http.Request) {
 	b.peers[p.id] = p
 	b.mu.Unlock()
 
-	p.startWriter(b.wg, conn)
+	p.startWriter(conn)
 	defer func() {
 		b.mu.Lock()
 		delete(b.peers, p.id)

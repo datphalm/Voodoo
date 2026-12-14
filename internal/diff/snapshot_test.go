@@ -3,6 +3,7 @@ package diff
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -194,5 +195,126 @@ func BenchmarkCompare(b *testing.B) {
 		if len(Compare(old, next)) != 1 {
 			b.Fatal("bad delta")
 		}
+	}
+}
+
+func TestBrowserSnapshotTransport(t *testing.T) {
+	ctx := t.Context()
+	raw := json.RawMessage(`["broken!"]`)
+	var expr string
+	eval := func(_ context.Context, s string) (json.RawMessage, error) { expr = s; return raw, nil }
+	b := Browser{Eval: eval, Globals: []string{"app.document", "app.version"}, WASM: []Watch{{"m", 0, 4}, {"m", 4, 4}}}
+	if _, err := (Browser{}).Capture(ctx); err == nil {
+		t.Fatal("missing eval")
+	}
+	for _, invalid := range []Browser{
+		{Globals: []string{"a.b", "a"}}, {Globals: []string{strings.Repeat("a", 32769)}},
+		{IndexedDB: []Store{{"db", "key"}, {"db", "key"}}}, {IndexedDB: make([]Store, 17)},
+		{WASM: []Watch{{"m", 1, 0}}}, {WASM: []Watch{{"m", ^uint32(0) - 1, 4}, {"m", ^uint32(0), 8}}},
+	} {
+		invalid.Eval = eval
+		if _, err := invalid.Capture(ctx); err == nil || expr != "" {
+			t.Fatal("invalid watch reached browser")
+		}
+	}
+	if _, err := b.Capture(ctx); err == nil {
+		t.Fatal("base64")
+	}
+	for _, s := range []string{"{", "{}", `{"page":{"origin":"test"},"unknown":{}}`, `{"page":{"origin":"test"},"globals":{"n":9007199254740993}}`} {
+		enc := base64.StdEncoding.EncodeToString([]byte(s))
+		raw, _ = json.Marshal([]string{enc[:2], enc[2:]})
+		snap, err := b.Capture(ctx)
+		if !strings.Contains(s, "globals") {
+			if err == nil {
+				t.Fatal("accepted", s)
+			}
+			continue
+		}
+		if err != nil || string(snap[Globals]["n"]) != "9007199254740993" {
+			t.Fatal(snap, err)
+		}
+		snap[VDP] = map[string]json.RawMessage{"private-cell": json.RawMessage("45")}
+		raw = json.RawMessage("false")
+		if b.Restore(ctx, snap) == nil {
+			t.Fatal("missing confirmation")
+		}
+		raw = json.RawMessage("true")
+		if err := b.Restore(ctx, snap); err != nil || strings.Contains(expr, "private-cell") || !strings.Contains(expr, "9007199254740993") {
+			t.Fatal("restore payload", err)
+		}
+		for _, invalid := range []json.RawMessage{nil, json.RawMessage(`"` + strings.Repeat("x", 65536) + `"`)} {
+			snap[Globals]["n"] = invalid
+			if b.Restore(ctx, snap) == nil {
+				t.Fatal("accepted bad restore")
+			}
+		}
+	}
+	if b.Restore(ctx, Snapshot{}) == nil {
+		t.Fatal("missing origin")
+	}
+	for _, value := range []string{"null", "[]", strings.Repeat(" ", 16385)} {
+		raw = json.RawMessage(value)
+		if _, err := b.Capture(ctx); err == nil {
+			t.Fatal("incomplete snapshot")
+		}
+	}
+	c, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := b.Capture(c); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestPartialSnapshotsAreDiscarded(t *testing.T) {
+	fail := errors.New("source failed")
+	for _, s := range []Sources{
+		{Browser: func(context.Context) (Snapshot, error) { return nil, fail }},
+		{VDP: func(context.Context) (map[string]json.RawMessage, error) { return nil, fail }},
+		{Graph: func(context.Context) ([]graph.Node, error) { return nil, fail }},
+		{Bus: func(context.Context) ([]graph.Event, error) { return nil, fail }},
+	} {
+		if snap, err := Capture(t.Context(), s); snap != nil || !errors.Is(err, fail) {
+			t.Fatal(snap, err)
+		}
+	}
+	for _, s := range []Sources{
+		{Browser: func(context.Context) (Snapshot, error) { return Snapshot{VDP: {}}, nil }},
+		{VDP: func(context.Context) (map[string]json.RawMessage, error) {
+			return map[string]json.RawMessage{"bad": nil}, nil
+		}},
+		{Bus: func(context.Context) ([]graph.Event, error) { return []graph.Event{{Sequence: 1}, {Sequence: 1}}, nil }},
+		{Bus: func(context.Context) ([]graph.Event, error) { return []graph.Event{{Data: json.RawMessage("{")}}, nil }},
+		{Graph: func(context.Context) ([]graph.Node, error) {
+			return []graph.Node{{ID: "x", Attributes: graph.AttributeMap{"x": json.RawMessage("{")}}}, nil
+		}},
+	} {
+		if snap, err := Capture(t.Context(), s); snap != nil || err == nil {
+			t.Fatal(snap, err)
+		}
+	}
+	if Snapshot(nil).Set(Graph, "node", 7) == nil {
+		t.Fatal("nil snapshot")
+	}
+}
+
+func TestUnstableAnchors(t *testing.T) {
+	nodes := []graph.Node{{ID: "a"}, {ID: "a"}}
+	for _, p := range [][2][]graph.Node{{nodes, nil}, {nil, nodes}, {nil, nil}} {
+		if _, err := DeepHeal(p[0], p[1], "absent"); err == nil {
+			t.Fatal("invalid anchors")
+		}
+	}
+	const f = "function f(x){return x*x+1}"
+	for _, src := range []string{"/*", f + f, "function g(x){return x}"} {
+		if _, err := HealJS(src, f, "f"); err == nil {
+			t.Fatal("invalid source", src)
+		}
+	}
+	a, err := FingerprintJS(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.Match(map[string]string{"miss": "3", "invalid": "/*", "match": "function h(x){return x*x+1}"}); err != nil || got != "match" {
+		t.Fatal(got, err)
 	}
 }

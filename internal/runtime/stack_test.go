@@ -140,6 +140,11 @@ body="ok"`))
 	if err := s.Install(ctx, manifest(t, "y", 0, ""), first); err == nil {
 		t.Fatal("missing hook conflict")
 	}
+	shared := first
+	shared.Exclusive = false
+	if err := s.Install(ctx, manifest(t, "shared", 0, ""), shared); err == nil {
+		t.Fatal("shared hook displaced an exclusive owner")
+	}
 	original := []byte("abcdef")
 	if out, err := s.Transform(ctx, "exclusive", original); err == nil || string(original) != "abcdef" || !bytes.Equal(out, original) {
 		t.Fatal(string(out), err)
@@ -405,5 +410,99 @@ func BenchmarkRewriteThreeMods(b *testing.B) {
 		if _, hits, err := s.Rewrite(b.Context(), "https://example.test:443/api/doc", "Fetch", payload); err != nil || len(hits) != 3 {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestRulePreflightRejectsAmbiguousEffects(t *testing.T) {
+	m := manifest(t, "guard", 0, "")
+	m.Mod.Capabilities = append(m.Mod.Capabilities, "vdp")
+	for _, r := range []rt.Rule{
+		{Trigger: "apply", Action: "graph.write", Args: `{"node":"a","name":"text"}`},
+		{Trigger: "apply", Action: "graph.invoke", Args: `{"name":"run"}`},
+		{Trigger: "apply", Action: "graph.invoke", Selector: "*", Args: `{"node":"a","name":"run"}`},
+		{Trigger: "apply", Action: "graph.invoke", Args: `{"node":"a","name":"run","extra":1}`},
+		{Trigger: "apply", Action: "vdp.write", Args: `{"driver":"missing","name":"a","node":"b","value":1}`},
+		{Trigger: "bus.in", Action: "bus.publish", Selector: "*", Args: `{"topic":"out"}`},
+		{Trigger: "apply", Action: " "},
+		{Trigger: "apply", Action: strings.Repeat("x", 129)},
+	} {
+		r.Name = "attempt"
+		m.Rules = []rt.Rule{r}
+		if rt.Validate(m) == nil {
+			t.Errorf("accepted %+v", r)
+		}
+	}
+	r := rt.Rule{Name: "publish", Trigger: "apply", Action: "bus.publish", Args: `{"topic":"ok"}`}
+	m.Rules = []rt.Rule{r, r}
+	if rt.Validate(m) == nil {
+		t.Fatal("duplicate rule")
+	}
+	m.Rules = nil
+	m.Drivers = []rt.DriverSpec{{Name: "d"}, {Name: "d"}}
+	if rt.Validate(m) == nil {
+		t.Fatal("duplicate driver")
+	}
+	s := stack(t, rt.Host{})
+	m.Drivers = m.Drivers[:1]
+	if err := s.Install(t.Context(), m); err == nil || !strings.Contains(err.Error(), "bridge unavailable") {
+		t.Fatal(err)
+	}
+	m.Drivers = nil
+	for _, trigger := range []string{"graph.changed", "cell:value", "apply"} {
+		r.Trigger = trigger
+		m.Rules = []rt.Rule{r}
+		if err := s.Install(t.Context(), m); err == nil || !strings.Contains(err.Error(), "unavailable") {
+			t.Fatal(trigger, err)
+		}
+	}
+	if len(s.Mods()) != 0 {
+		t.Fatal("failed preflight left installed mods")
+	}
+}
+
+func TestCanceledAndRecursivePipelineRestoresInput(t *testing.T) {
+	s := stack(t, rt.Host{})
+	m := manifest(t, "guard", 0, fmt.Sprintf(intercept, "A"))
+	ctx := t.Context()
+	tooLarge := make([]byte, target.MaxInterceptBody+1)
+	err := s.Install(ctx, m, rt.Hook{Target: "test", Transform: func(call context.Context, b []byte) ([]byte, error) {
+		b[0] = '!'
+		if s.Dispatch(call, graph.Event{Topic: "bus.e"}) == nil {
+			t.Error("recursive dispatch")
+		}
+		if _, err := s.Transform(call, "test", b); err == nil {
+			t.Error("recursive transform")
+		}
+		return tooLarge, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("ok$")
+	for _, b := range [][]byte{original, tooLarge} {
+		out, err := s.Transform(ctx, "test", b)
+		if err == nil || &out[0] != &b[0] || string(original) != "ok$" {
+			t.Fatal("failed transform didn't restore original", err)
+		}
+	}
+	if _, _, err := s.Rewrite(ctx, "", "", tooLarge); err == nil {
+		t.Fatal("oversized response")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, err := s.Rewrite(canceled, "https://example.test:443/api/a", "Fetch", original); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, hits, err := s.Rewrite(ctx, "https://example.test:443/api/a", "Image", original); err != nil || len(hits) > 0 {
+		t.Fatal(hits, err)
+	}
+	if out, err := s.Transform(ctx, "other", original); err != nil || &out[0] != &original[0] {
+		t.Fatal(err)
+	}
+	if s.Dispatch(ctx, graph.Event{Topic: "bus.bad", Data: json.RawMessage("{")}) == nil {
+		t.Fatal("invalid event")
+	}
+	if s.UndoMod("missing") == nil {
+		t.Fatal("unknown mod")
 	}
 }

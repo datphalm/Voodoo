@@ -84,3 +84,28 @@ func TestCompareVersion(t *testing.T) {
 		t.Fatalf("expected Zalo-26.11.10 > Zalo-26.9.2")
 	}
 }
+
+func TestFuseValidationAndMultipleCandidates(t *testing.T) {
+	data := append(bytes.Clone(fuseSentinel), 1, 0)
+	data = append(data, fuseSentinel...)
+	data = append(data, 1, 6, 'r', 'i', '?', '0', '1', '1')
+	f, ok := scanRangeForFuses(bytes.NewReader(data), int64(len(data)), make([]byte, 256))
+	if !ok || f.RunAsNode != target.FuseRemoved || f.CookieEncryption != target.FuseInherit || f.NodeOptions != target.FuseUnknown || f.AsarIntegrity != target.FuseEnabled {
+		t.Fatal(f)
+	}
+	if _, ok := decodeFuseWire(nil); ok {
+		t.Fatal("truncated wire")
+	}
+	if _, ok := scanRangeForFuses(bytes.NewReader(data), int64(len(data)), make([]byte, 31)); ok {
+		t.Fatal("undersized buffer")
+	}
+	if ValidatePatchTarget(target.App{}) == nil || ValidatePatchTarget(target.App{HasUnpackedApp: true, Fuses: target.FuseProfile{Present: true, OnlyLoadAppFromAsar: target.FuseEnabled}}) == nil {
+		t.Fatal("unsafe patch")
+	}
+	if CompareVersion("v2", "v10") >= 0 || CompareVersion("old", "new") <= 0 || CompareVersion("2", "2") != 0 {
+		t.Fatal("version ordering")
+	}
+	if len(appendDataRange(nil, ".data", 1, 1<<62, 1024)) != 0 {
+		t.Fatal("out of bounds")
+	}
+}

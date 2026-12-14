@@ -13,6 +13,9 @@ import (
 )
 
 func (d *Driver) Attach(ctx context.Context, app target.App, opts target.AttachOptions) (*target.AttachResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if opts.URL != "" {
 		return nil, fmt.Errorf("--url requires a Chromium target")
 	}

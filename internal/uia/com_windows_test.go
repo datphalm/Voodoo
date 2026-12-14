@@ -38,7 +38,7 @@ func TestDesktopRoot(t *testing.T) {
 }
 
 // The UIA client must never block the window thread that handles WM_GETOBJECT.
-func ownedWindow(t *testing.T) uintptr {
+func ownedWindow(t *testing.T, setup ...func(uintptr)) uintptr {
 	t.Helper()
 	created := make(chan uintptr, 1)
 	done := make(chan struct{})
@@ -46,9 +46,19 @@ func ownedWindow(t *testing.T) uintptr {
 		defer close(done)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		class, _ := syscall.UTF16PtrFromString("Static")
+		typeName := "Static"
+		if len(setup) > 0 {
+			typeName = "#32770"
+		}
+		class, _ := syscall.UTF16PtrFromString(typeName)
 		name, _ := syscall.UTF16PtrFromString("Voodoo UIA π")
-		hwnd, _, _ := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(name)), 0x00cf0000, 0, 0, 320, 200, 0, 0, 0, 0)
+		hwnd, _, _ := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(name)), 0x00cf0000, 0, 0, 320, 320, 0, 0, 0, 0)
+		if hwnd != 0 {
+			for _, fn := range setup {
+				fn(hwnd)
+				user.NewProc("SetWindowPos").Call(hwnd, 0, 0xffff8000, 0xffff8000, 0, 0, 0x55)
+			}
+		}
 		created <- hwnd
 		if hwnd == 0 {
 			return
@@ -158,7 +168,7 @@ func TestCOMOwnership(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var a apartment
-	if err := a.open(); err != nil {
+	if err := a.open(false); err != nil {
 		t.Fatal(err)
 	}
 	defer a.close()

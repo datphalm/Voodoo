@@ -20,31 +20,15 @@ type Driver struct{ cdp.Runtime }
 func New() *Driver           { d := &Driver{}; d.Connect = d.Attach; return d }
 func (*Driver) Name() string { return string(target.KindChromium) }
 
-var browsers = []struct{ id, name, path string }{
-	{"chrome", "Google Chrome", `Google\Chrome\Application\chrome.exe`},
-	{"edge", "Microsoft Edge", `Microsoft\Edge\Application\msedge.exe`},
-	{"brave", "Brave", `BraveSoftware\Brave-Browser\Application\brave.exe`},
-}
+type browser struct{ id, name, path string }
 
 func browserApp(id, name, path string) target.App {
 	return target.App{ID: id, Name: name, Kind: target.KindChromium, ExePath: path, Vectors: []string{"cdp"}, UserDataDir: cdp.ProfileDir(id)}
 }
 
 func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
-	var apps []target.App
-	for _, b := range browsers {
-		for _, v := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
-			root := os.Getenv(v)
-			if root == "" {
-				continue
-			}
-			path := filepath.Join(root, b.path)
-			if fi, err := os.Stat(path); err == nil && !fi.IsDir() {
-				apps = append(apps, browserApp(b.id, b.name, path))
-				break
-			}
-		}
-	}
+	apps := installedBrowsers()
+	browsers := browserList()
 	listeners := cdp.Listeners()
 	owners := make(map[int]bool, len(listeners))
 	for _, pid := range listeners {
@@ -57,8 +41,9 @@ func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
 		}
 		exe := strings.ToLower(filepath.Base(p.ExePath))
 		var a *target.App
+		id := browserID(p.ExePath)
 		for _, b := range browsers {
-			if exe != filepath.Base(b.path) {
+			if id != b.id {
 				continue
 			}
 			idx := slices.IndexFunc(apps, func(app target.App) bool { return app.ID == b.id })
@@ -66,7 +51,7 @@ func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
 				apps = append(apps, browserApp(b.id, b.name, p.ExePath))
 				idx = len(apps) - 1
 			}
-			if strings.EqualFold(apps[idx].ExePath, p.ExePath) {
+			if sameBrowser(apps[idx].ExePath, p.ExePath) {
 				a = &apps[idx]
 			}
 			break
@@ -121,13 +106,13 @@ func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
 }
 
 func Resolve(ctx context.Context, q string) (target.App, bool, error) {
-	base := strings.ToLower(filepath.Base(q))
-	for _, b := range browsers {
-		if !strings.EqualFold(q, b.id) && !strings.EqualFold(q, b.name) && base != filepath.Base(b.path) && !(b.id == "edge" && strings.EqualFold(q, "msedge")) {
+	id := browserID(q)
+	for _, b := range browserList() {
+		if !strings.EqualFold(q, b.id) && !strings.EqualFold(q, b.name) && id != b.id && !(b.id == "edge" && strings.EqualFold(q, "msedge")) {
 			continue
 		}
 		var path string
-		if base == filepath.Base(b.path) {
+		if id == b.id {
 			fi, err := os.Stat(q)
 			if err == nil && fi.Mode().IsRegular() {
 				path, err = filepath.Abs(q)
@@ -168,6 +153,9 @@ func (*Driver) Attach(ctx context.Context, app target.App, opts target.AttachOpt
 		}
 	} else {
 		opts.Isolated = true
+	}
+	if opts.URL == "chrome://dino/" && (app.ID != "chrome" || !opts.Isolated) {
+		return nil, errors.New("the runner requires isolated Chrome")
 	}
 	if err := cdp.ValidateURL(opts.URL); err != nil {
 		return nil, err

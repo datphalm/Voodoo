@@ -215,6 +215,35 @@ func TestMergeAndConflict(t *testing.T) {
 	}
 }
 
+func TestRewindAndResetBoundaries(t *testing.T) {
+	ctx := t.Context()
+	live := diff.Snapshot{}
+	must(t, live.Set(diff.Globals, "step", 0))
+	d, err := New(ctx, Hooks{
+		Capture: func(context.Context) (diff.Snapshot, error) { return live, nil },
+		Restore: func(_ context.Context, s diff.Snapshot) error { live = s; return nil },
+	})
+	must(t, err)
+	for step := 1; step <= 3; step++ {
+		must(t, live.Set(diff.Globals, "step", step))
+		must(t, d.Checkpoint(ctx))
+	}
+	must(t, d.Rewind(ctx))
+	if got := string(live[diff.Globals]["step"]); got != "2" {
+		t.Fatalf("rewind skipped the previous checkpoint: %s", got)
+	}
+	for i := range 127 {
+		must(t, d.Fork(ctx, fmt.Sprintf("b%d", i)))
+	}
+	if err := d.Fork(ctx, "overflow"); !errors.Is(err, ErrLimit) || d.Current() != "b126" || len(d.List()) != 128 {
+		t.Fatalf("branch limit: %v, current %q, heads %d", err, d.Current(), len(d.List()))
+	}
+	must(t, d.Reset(ctx))
+	if got := string(live[diff.Globals]["step"]); got != "0" || d.Current() != "main" || len(d.List()) != 1 {
+		t.Fatalf("reset left step %s on %q", got, d.Current())
+	}
+}
+
 func TestResetAfterDriverDisconnect(t *testing.T) {
 	ctx := t.Context()
 	live := diff.Snapshot{diff.Globals: {"units": json.RawMessage("7")}, diff.VDP: {"count": json.RawMessage("1")}}

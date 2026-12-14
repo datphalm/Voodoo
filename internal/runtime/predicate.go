@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -108,6 +109,18 @@ func (p condition) compare(got any) bool {
 		if aErr == nil && bErr == nil {
 			return numericMatch(a, b, p.op)
 		}
+		// Adjacent integer IDs beyond int64 can collapse to the same float.
+		if !strings.ContainsAny(n.String(), ".eE") && !strings.ContainsAny(want.String(), ".eE") {
+			x, y := n.String(), want.String()
+			if x[0] == '-' && y[0] == '-' {
+				x, y = y[1:], x[1:]
+			}
+			d := strings.Compare(x, y)
+			if (x[0] == '-') == (y[0] == '-') {
+				d = cmp.Or(cmp.Compare(len(x), len(y)), d)
+			}
+			return numericMatch(d, 0, p.op)
+		}
 		x, xErr := strconv.ParseFloat(n.String(), 64)
 		y, yErr := strconv.ParseFloat(want.String(), 64)
 		return xErr == nil && yErr == nil && numericMatch(x, y, p.op)
@@ -119,7 +132,7 @@ func (p condition) compare(got any) bool {
 	return false
 }
 
-func numericMatch[T int64 | float64](x, y T, op string) bool {
+func numericMatch[T int | int64 | float64](x, y T, op string) bool {
 	switch op {
 	case "==":
 		return x == y

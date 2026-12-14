@@ -212,9 +212,16 @@ func (s Snapshot) Apply(c Change) {
 	s[c.Layer][c.Key] = c.After
 }
 
+// Reserve pre-sizes a layer map when the root delta count is known.
+func (s Snapshot) Reserve(layer Layer, n int) {
+	if s[layer] == nil && n > 0 {
+		s[layer] = make(map[string]json.RawMessage, n)
+	}
+}
+
 // Compare borrows immutable input values. Changes are ordered by layer and key.
 func Compare(a, b Snapshot) []Change {
-	changes := []Change{}
+	var changes []Change
 	for layer, values := range a {
 		next := b[layer]
 		common := 0
@@ -242,6 +249,9 @@ func Compare(a, b Snapshot) []Change {
 		for key, after := range values {
 			changes = append(changes, Change{layer, key, nil, after})
 		}
+	}
+	if len(changes) == 0 {
+		return []Change{}
 	}
 	slices.SortFunc(changes, func(a, b Change) int {
 		if a.Layer != b.Layer {

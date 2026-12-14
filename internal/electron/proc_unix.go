@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"voodoo/internal/platform/unix"
 	"voodoo/internal/target"
 )
 
@@ -92,4 +93,16 @@ func anyAlive(procs []target.ProcInfo) bool {
 		}
 	}
 	return false
+}
+
+func resolveSingleRoot(root string, hint installHint) (resolvedLayout, bool) {
+	exe, res, ok := unix.ElectronLayout(root, hint.Exe)
+	return resolvedLayout{RootDir: root, ExePath: exe, ResDir: res, Hint: hint}, ok
+}
+
+func resourcesPath(dir string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(dir, "..", "Resources")
+	}
+	return filepath.Join(dir, "resources")
 }

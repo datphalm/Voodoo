@@ -43,7 +43,7 @@ func decodeSection(m *Manifest, key string, value any) error {
 			return errors.New("too many rules")
 		}
 		r := runtime.Rule{Name: name}
-		if err := decode(&r, "trigger predicate action selector args"); err != nil {
+		if err := decode(&r, "trigger transform predicate action selector args"); err != nil {
 			return err
 		}
 		if strings.TrimSpace(r.Trigger) == "" || strings.TrimSpace(r.Action) == "" || r.Args != "" && !json.Valid([]byte(r.Args)) {
@@ -77,8 +77,11 @@ func decodeSection(m *Manifest, key string, value any) error {
 		return decode(m.Expose, "port origins selectors actions topics")
 	case "layer":
 		m.Layer = &runtime.LayerSpec{Opacity: 255, ClickThrough: true}
-		if err := decode(m.Layer, "target width height opacity click_through"); err != nil {
+		if err := decode(m.Layer, "target width height opacity click_through dock frame"); err != nil {
 			return err
+		}
+		if m.Layer.Dock != "" && m.Layer.Dock != "bottom-right" || m.Layer.Frame != "" && m.Layer.Frame != "portal" {
+			return errors.New("unknown layer dock or frame")
 		}
 		if m.Layer.Width < 0 || m.Layer.Height < 0 || m.Layer.Width > 16384 || m.Layer.Height > 16384 {
 			return errors.New("invalid layer dimensions")

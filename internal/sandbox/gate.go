@@ -26,7 +26,7 @@ func ParseCapability(raw string) (string, error) {
 	}
 	c := strings.ToLower(raw)
 	switch c {
-	case "dom", "graph", "bus", "room", "layer", "vdp", "state", "relay", "sidecar":
+	case "dom", "graph", "bus", "room", "layer", "vdp", "state", "relay", "sidecar", "uia", "ghost", "shader":
 		return c, nil
 	}
 	host, ok := strings.CutPrefix(c, "net:")

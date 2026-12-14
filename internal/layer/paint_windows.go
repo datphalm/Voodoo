@@ -1,6 +1,7 @@
 package layer
 
 import (
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -28,6 +29,9 @@ type paintStruct struct {
 	reserved        [32]byte
 }
 
+var frames sync.Map
+var getClientRect = user32.NewProc("GetClientRect")
+
 var windowProc = syscall.NewCallback(func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	switch msg {
 	case 0x84: // WM_NCHITTEST
@@ -49,6 +53,11 @@ func paint(hwnd uintptr) {
 		return
 	}
 	defer endPaint.Call(hwnd, uintptr(unsafe.Pointer(&p)))
+	frame, _ := frames.Load(hwnd)
+	opts, _ := frame.(Options)
+	if opts.presence {
+		return
+	}
 	const dcBrush, defaultFont = 18, 17
 	brush, _, _ := stock.Call(dcBrush)
 	brushColor.Call(dc, colorKey)
@@ -56,6 +65,13 @@ func paint(hwnd uintptr) {
 
 	var buf [1025]uint16
 	n, _, _ := readText.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if opts.PaintFrame != nil {
+		var r rect
+		if ok, _, _ := getClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r))); ok != 0 {
+			opts.PaintFrame(dc, r.right, r.bottom, syscall.UTF16ToString(buf[:]))
+		}
+		return
+	}
 	if n == 0 {
 		return
 	}

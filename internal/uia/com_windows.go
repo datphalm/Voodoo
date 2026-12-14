@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -33,6 +34,7 @@ var (
 
 	clsid = syscall.GUID{Data1: 0xff48dba4, Data2: 0x60ef, Data3: 0x4201, Data4: [8]byte{0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}}
 	iid   = syscall.GUID{Data1: 0x30cbe57d, Data2: 0xd9d0, Data3: 0x452a, Data4: [8]byte{0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}}
+	comMu sync.Mutex
 )
 
 // UIAutomationClient.h slots include IUnknown. All pointers live on the owning MTA thread.
@@ -114,21 +116,30 @@ type apartment struct {
 	client, walker, cache *object
 }
 
-func open(opts Options) (func(context.Context, context.Context) ([]graph.Node, error), func(), error) {
+func connect(opts Options) (backend, error) {
 	if opts.HWND != 0 && opts.PID == 0 {
 		windowPID.Call(opts.HWND, uintptr(unsafe.Pointer(&opts.PID)))
 		if opts.PID == 0 {
-			return nil, nil, fmt.Errorf("invalid UIA HWND %#x", opts.HWND)
+			return backend{}, fmt.Errorf("invalid UIA HWND %#x", opts.HWND)
 		}
 	}
-	a := &apartment{}
-	if err := a.open(); err != nil {
-		return nil, nil, err
+	c := &controls{opts: opts}
+	if opts.ReadValues {
+		var err error
+		c.started, err = processStart(opts.PID)
+		if err != nil {
+			return backend{}, err
+		}
 	}
-	return func(ctx, stop context.Context) ([]graph.Node, error) { return a.snapshot(ctx, stop, opts) }, a.close, nil
+	if err := c.open(opts.ReadValues); err != nil {
+		return backend{}, err
+	}
+	return backend{snapshot: c.snapshot, change: c.change, release: c.finish}, nil
 }
 
-func (a *apartment) open() error {
+func (a *apartment) open(patterns bool) error {
+	comMu.Lock()
+	defer comMu.Unlock()
 	// COINIT_MULTITHREADED is zero. S_FALSE still owns one CoUninitialize.
 	hr, _, _ := initialize.Call(0, 0)
 	if int32(hr) < 0 {
@@ -136,30 +147,40 @@ func (a *apartment) open() error {
 	}
 	hr, _, _ = create.Call(uintptr(unsafe.Pointer(&clsid)), 0, 1, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&a.client)))
 	if int32(hr) < 0 || a.client == nil {
-		a.close()
+		a.closeLocked()
 		return fmt.Errorf("CoCreateInstance(CUIAutomation): 0x%08x", uint32(hr))
 	}
 	if a.client.get(14, unsafe.Pointer(&a.walker)) < 0 || a.walker == nil ||
 		a.client.get(20, unsafe.Pointer(&a.cache)) < 0 || a.cache == nil {
-		a.close()
+		a.closeLocked()
 		return fmt.Errorf("UIA control walker or cache unavailable")
 	}
 	// Fetch the property set in the same call that navigates to each control.
-	for _, prop := range []uintptr{30000, 30001, 30002, 30003, 30005, 30008, 30010, 30011, 30012, 30019, 30020, 30022, 30024} {
+	properties := [...]uintptr{30000, 30001, 30002, 30003, 30005, 30008, 30010, 30011, 30012, 30019, 30020, 30022, 30024, 30031, 30036, 30041, 30043}
+	for _, prop := range properties {
+		if !patterns && prop >= 30031 {
+			break
+		}
 		hr, _, _ = syscall.SyscallN(a.cache.vt[3], uintptr(unsafe.Pointer(a.cache)), prop)
 		if int32(hr) < 0 {
-			a.close()
+			a.closeLocked()
 			return fmt.Errorf("UIA cache property %d: 0x%08x", prop, uint32(hr))
 		}
 	}
 	return nil
 }
 
-func (a *apartment) close() {
+func (a *apartment) closeLocked() {
 	a.cache.release()
 	a.walker.release()
 	a.client.release()
 	uninitialize.Call()
+}
+
+func (a *apartment) close() {
+	comMu.Lock()
+	defer comMu.Unlock()
+	a.closeLocked()
 }
 
 func (a *apartment) root(hwnd uintptr) (*object, error) {
@@ -189,13 +210,13 @@ func (a *apartment) navigate(slot int, from *object) *object {
 
 var roles = strings.Fields("button calendar checkbox combobox edit hyperlink image listitem list menu menubar menuitem progressbar radiobutton scrollbar slider spinner statusbar tab tabitem text toolbar tooltip tree treeitem custom group thumb datagrid dataitem document splitbutton window pane header headeritem table titlebar separator semanticzoom appbar")
 
-func describe(e *object, id string, parent, fallback graph.NodeID) graph.Node {
+func describe(e *object, id string, parent, node graph.NodeID) graph.Node {
 	kind := e.number(53) - 50000
 	role := "control"
 	if kind >= 0 && kind < int32(len(roles)) {
 		role = roles[kind]
 	}
-	n := graph.Node{ID: e.id(fallback), Parent: parent, Provider: id, Kind: graph.UIA, Role: role, Attributes: make(graph.AttributeMap)}
+	n := graph.Node{ID: node, Parent: parent, Provider: id, Kind: graph.UIA, Role: role, Attributes: make(graph.AttributeMap)}
 	if e.number(67) == 0 {
 		n.Name = e.text(55)
 	} else {
@@ -273,32 +294,64 @@ func (o Options) windows() ([]uintptr, error) {
 	return h.windows, nil
 }
 
-func (a *apartment) snapshot(ctx context.Context, stop context.Context, o Options) ([]graph.Node, error) {
-	windows, err := o.windows()
+func (c *controls) snapshot(ctx, stop context.Context, focus graph.NodeID) ([]graph.Node, error) {
+	if c.opts.ReadValues {
+		if err := c.checkOwner(); err != nil {
+			return nil, err
+		}
+	}
+	size := min(c.opts.Limit, 32)
+	if focus != "" {
+		size = 1
+	}
+	nodes := make([]graph.Node, 0, size)
+	budget := 1 << 20
+	err := c.walk(ctx, stop, c.opts, func(_ uintptr, e *object, parent, id graph.NodeID) bool {
+		if focus != "" && focus != id {
+			return false
+		}
+		n := describe(e, c.opts.ID, parent, id)
+		if c.opts.ReadValues && n.Attributes["protected"] == nil {
+			e.describePatterns(&n, c.opts.AllowWrite, &budget)
+		}
+		nodes = append(nodes, n)
+		return focus != ""
+	})
 	if err != nil {
 		return nil, err
 	}
-	nodes := make([]graph.Node, 0, min(o.Limit, 32))
+	return nodes, nil
+}
+
+func (a *apartment) walk(ctx, stop context.Context, o Options, visit func(uintptr, *object, graph.NodeID, graph.NodeID) bool) error {
+	windows, err := o.windows()
+	if err != nil {
+		return err
+	}
 	remaining := o.Limit
 	seen := make(map[graph.NodeID]struct{})
+	var hwnd uintptr
 	var walk func(*object, graph.NodeID, graph.NodeID, int)
 	walk = func(e *object, parent, fallback graph.NodeID, depth int) {
 		remaining--
 		if o.PID != 0 && uint32(e.number(52)) != o.PID {
 			return
 		}
-		n := describe(e, o.ID, parent, fallback)
-		if _, duplicate := seen[n.ID]; duplicate {
+		id := e.id(fallback)
+		if _, duplicate := seen[id]; duplicate {
 			return
 		}
-		seen[n.ID] = struct{}{}
-		nodes = append(nodes, n)
+		seen[id] = struct{}{}
+		if visit(hwnd, e, parent, id) {
+			remaining = 0
+			return
+		}
 		if depth >= o.Depth || remaining == 0 || ctx.Err() != nil || stop.Err() != nil {
 			return
 		}
 		child := a.navigate(10, e)
 		for i := 0; child != nil; i++ {
-			walk(child, n.ID, n.ID+"~"+graph.NodeID(strconv.Itoa(i)), depth+1)
+			walk(child, id, id+"~"+graph.NodeID(strconv.Itoa(i)), depth+1)
 			var next *object
 			if remaining > 0 && ctx.Err() == nil && stop.Err() == nil {
 				next = a.navigate(12, child)
@@ -308,7 +361,7 @@ func (a *apartment) snapshot(ctx context.Context, stop context.Context, o Option
 		}
 	}
 	var last error
-	for _, hwnd := range windows {
+	for _, hwnd = range windows {
 		if remaining == 0 || ctx.Err() != nil || stop.Err() != nil {
 			break
 		}
@@ -321,16 +374,16 @@ func (a *apartment) snapshot(ctx context.Context, stop context.Context, o Option
 		root.release()
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
 	if stop.Err() != nil {
-		return nil, stop.Err()
+		return stop.Err()
 	}
-	if len(nodes) == 0 {
+	if len(seen) == 0 {
 		if last != nil {
-			return nil, last
+			return last
 		}
-		return nil, fmt.Errorf("UIA target is no longer available")
+		return fmt.Errorf("UIA target is no longer available")
 	}
-	return nodes, nil
+	return nil
 }

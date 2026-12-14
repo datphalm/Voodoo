@@ -38,6 +38,7 @@ type Manifest struct {
 type Rule struct {
 	Name      string `json:"name"`
 	Trigger   string `json:"trigger"`
+	Transform string `json:"transform,omitempty"`
 	Predicate string `json:"predicate,omitempty"`
 	Action    string `json:"action"`
 	Selector  string `json:"selector,omitempty"`
@@ -61,6 +62,8 @@ type ExposeSpec struct {
 }
 
 type LayerSpec struct {
+	Dock         string `json:"dock,omitempty"`
+	Frame        string `json:"frame,omitempty"`
 	Target       string `json:"target"`
 	Width        int32  `json:"width"`
 	Height       int32  `json:"height"`

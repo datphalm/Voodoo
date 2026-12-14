@@ -1,6 +1,7 @@
 package electron
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"voodoo/internal/cdp"
+	"voodoo/internal/journal"
 	"voodoo/internal/target"
 )
 
@@ -72,6 +74,9 @@ func ValidatePatchTarget(app target.App) error {
 func (d *Driver) Inject(ctx context.Context, app target.App, opts target.InjectOptions) (*target.InjectResult, error) {
 	if opts.Mode != target.ModeAsar {
 		return d.Runtime.Inject(ctx, app, opts)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if opts.Attach.Isolated && !opts.DryRun {
 		return nil, errors.New("--asar modifies the installation and cannot be used with --isolated")
@@ -141,14 +146,11 @@ func (d *Driver) Inject(ctx context.Context, app target.App, opts target.InjectO
 	}
 	var rec target.PatchRecord
 	if isAsar {
-		rec, err = patchAsarFile(app.ID, targetPath, absScript, bundle)
+		rec, err = patchAsarFile(ctx, app.ID, targetPath, absScript, bundle)
 	} else {
-		rec, err = patchUnpackedApp(app.ID, targetPath, absScript, bundle)
+		rec, err = patchUnpackedApp(ctx, app.ID, targetPath, absScript, bundle)
 	}
 	if err != nil {
-		return nil, err
-	}
-	if err := target.SavePatch(rec); err != nil {
 		return nil, err
 	}
 	cdp.ClearStaleAppliedMod(app.ID, false, absScript)
@@ -184,56 +186,40 @@ func (d *Driver) Undo(ctx context.Context, app target.App, opts target.UndoOptio
 	}
 	// A stale isolated session must not hide an offline installation backup.
 	out.Isolated = false
-	patchRec, hasPatchRec, targetPath, backupPath, bootFilePath := resolveUndoPatchPaths(app)
-	if backupPath != "" {
-		if _, err := os.Stat(backupPath); err == nil {
-			relaunched, err := stopRunningForPatch(app, opts.Relaunch, filepath.Base(targetPath))
+	rec, recorded := resolvePatch(app)
+	if rec.BackupPath != "" {
+		_, statErr := os.Lstat(rec.BackupPath)
+		if statErr == nil || recorded {
+			relaunched, err := stopRunningForPatch(app, opts.Relaunch, filepath.Base(rec.TargetPath))
 			if err != nil {
 				return nil, err
 			}
-
-			bakSHA, err := fileSHA256(backupPath)
-			if err != nil {
-				return nil, err
-			}
-			if hasPatchRec && patchRec.OrigSHA256 != "" && bakSHA != patchRec.OrigSHA256 {
-				return nil, fmt.Errorf("backup %s SHA-256 mismatch (got %s, want %s); refusing unsafe rollback", backupPath, bakSHA, patchRec.OrigSHA256)
-			}
-			if strings.HasSuffix(strings.ToLower(targetPath), ".asar") {
-				if _, _, _, _, err := parseAsarLayout(backupPath); err != nil {
-					return nil, fmt.Errorf("backup %s failed ASAR header check: %w", backupPath, err)
+			receipt := patchReceipt{PatchRecord: rec}
+			if !recorded {
+				receipt.OrigSHA256, err = fileSHA256(rec.BackupPath)
+				if err != nil {
+					return nil, err
 				}
 			}
-
-			tmpRestore := targetPath + ".voodoo.restore"
-			if err := copyFileVerified(backupPath, tmpRestore, bakSHA); err != nil {
-				_ = os.Remove(tmpRestore)
+			if err := receipt.restore(ctx); err != nil {
 				return nil, err
 			}
-			if err := os.Rename(tmpRestore, targetPath); err != nil {
-				_ = os.Remove(tmpRestore)
+			if err := journal.Default().Release(ctx, patchID(rec.TargetPath)); err != nil {
 				return nil, err
 			}
-			_ = os.Remove(backupPath)
-			if bootFilePath != "" {
-				_ = os.Remove(bootFilePath)
-			}
-			_ = target.DeletePatch(app.ID)
-
-			out.PatchRestored = targetPath
-			out.OrigSHA256 = bakSHA
-
+			out.PatchRestored, out.OrigSHA256 = rec.TargetPath, receipt.OrigSHA256
 			if relaunched {
-				_, _, _ = cdp.Spawn(app.ExePath, nil, nil)
+				if _, _, err := cdp.Spawn(app.ExePath, nil, nil); err != nil {
+					return nil, err
+				}
 			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return nil, statErr
 		}
 	}
 
 	if out.CDPRestoredPages == 0 && !keeperStopped && out.PatchRestored == "" {
 		return nil, fmt.Errorf("no active live injection or .orig.bak patch found for %s", app.ID)
-	}
-	if out.PatchRestored != "" {
-		_ = target.DeleteAppliedMod(app.ID, false)
 	}
 	return out, nil
 }
@@ -254,28 +240,29 @@ func stopRunningForPatch(app target.App, relaunch bool, desc string) (bool, erro
 	return true, nil
 }
 
-func resolveUndoPatchPaths(app target.App) (target.PatchRecord, bool, string, string, string) {
+func resolvePatch(app target.App) (target.PatchRecord, bool) {
 	if rec, ok := target.LoadPatches()[app.ID]; ok {
-		return rec, true, rec.TargetPath, rec.BackupPath, rec.BootFilePath
+		return rec, true
 	}
-	if app.AsarPath != "" {
-		return target.PatchRecord{}, false, app.AsarPath, app.AsarPath + ".orig.bak", ""
+	rec := target.PatchRecord{AppID: app.ID, TargetPath: app.AsarPath}
+	if rec.TargetPath == "" && app.HasUnpackedApp {
+		rec.TargetPath = filepath.Join(app.ResourcesDir, "app", "package.json")
+		rec.BootFilePath = filepath.Join(filepath.Dir(rec.TargetPath), asarBootName)
 	}
-	if app.HasUnpackedApp {
-		pkg := filepath.Join(app.ResourcesDir, "app", "package.json")
-		return target.PatchRecord{}, false, pkg, pkg + ".orig.bak", filepath.Join(app.ResourcesDir, "app", asarBootName)
+	if rec.TargetPath != "" {
+		rec.BackupPath = rec.TargetPath + ".orig.bak"
 	}
-	return target.PatchRecord{}, false, "", "", ""
+	return rec, false
 }
 
-func patchAsarFile(appID, asarPath, scriptPath, bundle string) (target.PatchRecord, error) {
+func patchAsarFile(ctx context.Context, appID, asarPath, scriptPath, bundle string) (target.PatchRecord, error) {
 	backupPath := asarPath + ".orig.bak"
-	origSHA, err := ensureOrigBackup(appID, asarPath, backupPath)
+	source, origSHA, err := patchSource(appID, asarPath)
 	if err != nil {
 		return target.PatchRecord{}, err
 	}
 
-	hdr, dataBase, bakSize, pkgBytes, err := parseAsarLayout(backupPath)
+	hdr, dataBase, bakSize, pkgBytes, err := parseAsarLayout(source)
 	if err != nil {
 		return target.PatchRecord{}, err
 	}
@@ -303,20 +290,18 @@ func patchAsarFile(appID, asarPath, scriptPath, bundle string) (target.PatchReco
 		return target.PatchRecord{}, err
 	}
 
-	tmpPath := asarPath + ".voodoo.tmp"
-	outFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	outFile, err := os.CreateTemp(filepath.Dir(asarPath), ".voodoo-*.tmp")
 	if err != nil {
 		return target.PatchRecord{}, err
 	}
-	cleanupTmp := true
-	defer func() {
-		if cleanupTmp {
-			_ = outFile.Close()
-			_ = os.Remove(tmpPath)
-		}
-	}()
+	tmpPath := outFile.Name()
+	defer os.Remove(tmpPath)
+	defer outFile.Close()
+	if err := outFile.Chmod(0644); err != nil {
+		return target.PatchRecord{}, err
+	}
 
-	bakFile, err := os.Open(backupPath)
+	bakFile, err := os.Open(source)
 	if err != nil {
 		return target.PatchRecord{}, err
 	}
@@ -331,7 +316,10 @@ func patchAsarFile(appID, asarPath, scriptPath, bundle string) (target.PatchReco
 	if _, err := mw.Write(framedHeader); err != nil {
 		return target.PatchRecord{}, err
 	}
-	if _, err := io.CopyBuffer(mw, io.LimitReader(bakFile, oldDataLen), make([]byte, 256*1024)); err != nil {
+	if _, err := io.CopyN(mw, bakFile, oldDataLen); err != nil {
+		return target.PatchRecord{}, err
+	}
+	if err := bakFile.Close(); err != nil {
 		return target.PatchRecord{}, err
 	}
 	if _, err := mw.Write(bootBytes); err != nil {
@@ -346,19 +334,15 @@ func patchAsarFile(appID, asarPath, scriptPath, bundle string) (target.PatchReco
 	if err := outFile.Close(); err != nil {
 		return target.PatchRecord{}, err
 	}
-	if err := os.Rename(tmpPath, asarPath); err != nil {
-		return target.PatchRecord{}, err
-	}
-	cleanupTmp = false
-
-	return target.PatchRecord{
+	rec := target.PatchRecord{
 		AppID:         appID,
 		TargetPath:    asarPath,
 		BackupPath:    backupPath,
 		OrigSHA256:    origSHA,
 		PatchedSHA256: hex.EncodeToString(hasher.Sum(nil)),
 		ScriptPath:    scriptPath,
-	}, nil
+	}
+	return rec, commitPatch(ctx, rec, func() error { return os.Rename(tmpPath, asarPath) })
 }
 
 func encodeAsarPickle(hdr asarHeader) ([]byte, error) {
@@ -380,13 +364,13 @@ func encodeAsarPickle(hdr asarHeader) ([]byte, error) {
 	return out, nil
 }
 
-func patchUnpackedApp(appID, pkgPath, scriptPath, bundle string) (target.PatchRecord, error) {
+func patchUnpackedApp(ctx context.Context, appID, pkgPath, scriptPath, bundle string) (target.PatchRecord, error) {
 	backupPath := pkgPath + ".orig.bak"
-	origSHA, err := ensureOrigBackup(appID, pkgPath, backupPath)
+	source, origSHA, err := patchSource(appID, pkgPath)
 	if err != nil {
 		return target.PatchRecord{}, err
 	}
-	pkgBytes, err := os.ReadFile(backupPath)
+	pkgBytes, err := readPackage(source)
 	if err != nil {
 		return target.PatchRecord{}, err
 	}
@@ -396,13 +380,8 @@ func patchUnpackedApp(appID, pkgPath, scriptPath, bundle string) (target.PatchRe
 	}
 	bootPath := filepath.Join(filepath.Dir(pkgPath), asarBootName)
 	bootBytes := buildAsarBootJS(origMain, bundle, isESM)
-	if err := atomicWriteSync(bootPath, bootBytes, 0o644); err != nil {
-		return target.PatchRecord{}, err
-	}
-	if err := atomicWriteSync(pkgPath, newPkgBytes, 0o644); err != nil {
-		return target.PatchRecord{}, err
-	}
-	return target.PatchRecord{
+	rec := target.PatchRecord{
+		BootSHA256:    cdp.SHA256(bootBytes),
 		AppID:         appID,
 		TargetPath:    pkgPath,
 		BackupPath:    backupPath,
@@ -410,35 +389,43 @@ func patchUnpackedApp(appID, pkgPath, scriptPath, bundle string) (target.PatchRe
 		OrigSHA256:    origSHA,
 		PatchedSHA256: cdp.SHA256(newPkgBytes),
 		ScriptPath:    scriptPath,
-	}, nil
+	}
+	return rec, commitPatch(ctx, rec, func() error {
+		if err := writeVerified(bootPath, bytes.NewReader(bootBytes), rec.BootSHA256); err != nil {
+			return err
+		}
+		return writeVerified(pkgPath, bytes.NewReader(newPkgBytes), rec.PatchedSHA256)
+	})
 }
 
-func ensureOrigBackup(appID, targetPath, backupPath string) (string, error) {
-	if _, err := os.Stat(backupPath); err == nil {
-		bakSHA, err := fileSHA256(backupPath)
-		if err != nil {
-			return "", err
+func patchSource(appID, path string) (string, string, error) {
+	rec, ok := target.LoadPatches()[appID]
+	if ok {
+		if rec.TargetPath != path || rec.BackupPath != path+".orig.bak" {
+			return "", "", errors.New("different installation already owns this patch ID")
 		}
-		if rec, ok := target.LoadPatches()[appID]; ok && rec.BackupPath == backupPath && rec.OrigSHA256 != "" && bakSHA != rec.OrigSHA256 {
-			return "", fmt.Errorf("existing backup %s SHA-256 mismatch (got %s, want %s)", backupPath, bakSHA, rec.OrigSHA256)
-		}
-		return bakSHA, nil
+		path = rec.BackupPath
+	} else if _, err := os.Lstat(path + ".orig.bak"); !errors.Is(err, os.ErrNotExist) {
+		return "", "", errors.New("existing backup without patch record; run undo first")
 	}
+	sha, err := fileSHA256(path)
+	if err == nil && ok && sha != rec.OrigSHA256 {
+		return "", "", errors.New("existing backup SHA-256 mismatch")
+	}
+	return path, sha, err
+}
 
-	origSHA, err := fileSHA256(targetPath)
+func readPackage(path string) ([]byte, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	tmpBak := backupPath + ".tmp"
-	if err := copyFileVerified(targetPath, tmpBak, origSHA); err != nil {
-		_ = os.Remove(tmpBak)
-		return "", err
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 16<<20+1))
+	if len(data) > 16<<20 {
+		return nil, errors.New("package metadata exceeds 16 MiB")
 	}
-	if err := os.Rename(tmpBak, backupPath); err != nil {
-		_ = os.Remove(tmpBak)
-		return "", err
-	}
-	return origSHA, nil
+	return data, err
 }
 
 func parseAsarLayout(asarPath string) (asarHeader, int64, int64, []byte, error) {
@@ -463,7 +450,7 @@ func parseAsarLayout(asarPath string) (asarHeader, int64, int64, []byte, error) 
 	p2 := binary.LittleEndian.Uint32(hdr[8:12])
 	strLen := binary.LittleEndian.Uint32(hdr[12:16])
 	dataBase := int64(8) + int64(p1)
-	if p0 != 4 || p1 < 8 || p2 < 4 || strLen == 0 || strLen > 16<<20 || int64(16)+int64(strLen) > dataBase || dataBase > fileSize {
+	if p0 != 4 || p1 < 8 || p2 != p1-4 || strLen == 0 || strLen > 16<<20 || p2 != 4+((strLen+3)&^uint32(3)) || int64(16)+int64(strLen) > dataBase || dataBase > fileSize {
 		return asarHeader{}, 0, 0, nil, fmt.Errorf("corrupt ASAR Pickle header (p0=%d p1=%d p2=%d strLen=%d)", p0, p1, p2, strLen)
 	}
 
@@ -486,7 +473,7 @@ func parseAsarLayout(asarPath string) (asarHeader, int64, int64, []byte, error) 
 		return asarHeader{}, 0, 0, nil, err
 	}
 	off, err := strconv.ParseInt(pkgMeta.Offset, 10, 64)
-	if err != nil || off < 0 || pkgMeta.Size <= 0 || dataBase+off+int64(pkgMeta.Size) > fileSize {
+	if err != nil || off < 0 || pkgMeta.Size <= 0 || pkgMeta.Size > 16<<20 || off > fileSize-dataBase-int64(pkgMeta.Size) {
 		return asarHeader{}, 0, 0, nil, errors.New("invalid package.json offset/size in ASAR")
 	}
 	pkgBuf := make([]byte, pkgMeta.Size)
@@ -500,6 +487,9 @@ func rewritePackageJSON(pkgBytes []byte) (string, []byte, bool, error) {
 	pkgMap := map[string]any{}
 	if err := json.Unmarshal(pkgBytes, &pkgMap); err != nil {
 		return "", nil, false, fmt.Errorf("parse package.json: %w", err)
+	}
+	if pkgMap == nil {
+		return "", nil, false, errors.New("package.json must be an object")
 	}
 	origMain, _ := pkgMap["main"].(string)
 	if origMain == "" {
@@ -580,6 +570,13 @@ func makeAsarFileEntry(data []byte, offset int64) (json.RawMessage, error) {
 }
 
 func fileSHA256(path string) (string, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -599,50 +596,31 @@ func copyFileVerified(srcPath, dstPath, wantSHA string) error {
 	}
 	defer src.Close()
 
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = dst.Close()
-		}
-	}()
-
-	h := sha256.New()
-	if _, err := io.CopyBuffer(io.MultiWriter(dst, h), src, make([]byte, 256*1024)); err != nil {
-		return err
-	}
-	if err := dst.Sync(); err != nil {
-		return err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA {
-		return fmt.Errorf("SHA-256 verification failed copying %s (got %s, want %s)", srcPath, got, wantSHA)
-	}
-	closed = true
-	return dst.Close()
+	return writeVerified(dstPath, src, wantSHA)
 }
 
-func atomicWriteSync(path string, data []byte, mode os.FileMode) error {
-	tmp := path + ".voodoo.tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+func writeVerified(path string, src io.Reader, wantSHA string) error {
+	dst, err := os.CreateTemp(filepath.Dir(path), ".voodoo-*.tmp")
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
+	defer os.Remove(dst.Name())
+	defer dst.Close()
+	if err = dst.Chmod(0644); err != nil {
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
+	h := sha256.New()
+	if _, err = io.Copy(io.MultiWriter(dst, h), src); err != nil {
 		return err
 	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
+	if hex.EncodeToString(h.Sum(nil)) != wantSHA {
+		return fmt.Errorf("SHA-256 verification failed copying %s", path)
+	}
+	if err = dst.Sync(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err = dst.Close(); err != nil {
+		return err
+	}
+	return os.Rename(dst.Name(), path)
 }

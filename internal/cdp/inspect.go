@@ -130,8 +130,9 @@ func (d *Runtime) Eval(ctx context.Context, app target.App, opts target.EvalOpti
 
 	wrappedExpr := fmt.Sprintf("(%s)(null, async () => (\n%s\n))", strings.TrimSpace(inspectJS), expr)
 	var out struct {
-		Type  string          `json:"type"`
-		Value json.RawMessage `json:"value"`
+		Type      string
+		Value     json.RawMessage
+		Truncated bool
 	}
 	err = evalScriptWithRetry(ctx, ps.client, ps.sessionID, wrappedExpr, &out, 2)
 	if err != nil && strings.Contains(err.Error(), "SyntaxError") {
@@ -142,11 +143,16 @@ func (d *Runtime) Eval(ctx context.Context, app target.App, opts target.EvalOpti
 		return nil, err
 	}
 
-	truncated := false
 	if len(out.Value) > maxEvalJSONBytes {
-		truncated = true
-		clipped, _ := json.Marshal(truncatePreview(string(out.Value), maxEvalJSONBytes-64))
-		out.Value = clipped
+		out.Truncated = true
+		// Size the escaped preview, since one input byte can expand to six.
+		for n := maxEvalJSONBytes - 5; ; n /= 2 {
+			clipped, _ := json.Marshal(string(out.Value[:n]) + "...")
+			if len(clipped) <= maxEvalJSONBytes {
+				out.Value = clipped
+				break
+			}
+		}
 	}
 	if out.Type == "" {
 		out.Type = "undefined"
@@ -160,7 +166,7 @@ func (d *Runtime) Eval(ctx context.Context, app target.App, opts target.EvalOpti
 		Page:      ps.page,
 		Type:      out.Type,
 		Value:     out.Value,
-		Truncated: truncated,
+		Truncated: out.Truncated,
 		ElapsedMs: float64(time.Since(start).Microseconds()) / 1000.0,
 	}, nil
 }
@@ -191,7 +197,7 @@ func (d *Runtime) openPageSession(ctx context.Context, app target.App, attachOpt
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	matches, err := waitEligiblePages(ctx, client, targetFilter, timeout)
+	matches, err := waitEligiblePages(ctx, client, targetFilter, timeout, attachRes.Isolated && app.ID == "chrome")
 	if err != nil {
 		_ = client.Close()
 		return nil, err
@@ -223,14 +229,14 @@ func (d *Runtime) openPageSession(ctx context.Context, app target.App, attachOpt
 	}, nil
 }
 
-func waitEligiblePages(ctx context.Context, client *CDPClient, filter string, timeout time.Duration) ([]target.CDPTarget, error) {
+func waitEligiblePages(ctx context.Context, client *CDPClient, filter string, timeout time.Duration, isolatedChrome bool) ([]target.CDPTarget, error) {
 	filterLower := strings.ToLower(strings.TrimSpace(filter))
 	collect := func() []target.CDPTarget {
 		infos, _ := client.targets(ctx)
 		var out []target.CDPTarget
 		for _, ti := range infos {
 			t := ti.asTarget()
-			if !isEligiblePageTarget(t) && !(t.Type == "page" && t.URL == "about:blank" && filterLower != "") {
+			if !isEligiblePageTarget(t) && !(t.Type == "page" && t.URL == "about:blank" && filterLower != "") && !selectedRunner(t, filter, isolatedChrome) {
 				continue
 			}
 			if !tabMatches(t, filterLower) {

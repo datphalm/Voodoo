@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+const Version = "1.0.0"
+
 type Kind string
 
 const (
@@ -165,6 +167,7 @@ type PatchRecord struct {
 	BootFilePath  string    `json:"bootFilePath,omitempty"`
 	OrigSHA256    string    `json:"origSha256"`
 	PatchedSHA256 string    `json:"patchedSha256"`
+	BootSHA256    string    `json:"bootSha256,omitempty"`
 	ScriptPath    string    `json:"scriptPath"`
 	PatchedAt     time.Time `json:"patchedAt"`
 }
@@ -376,6 +379,7 @@ type Session struct {
 	Isolated     bool      `json:"isolated,omitempty"`
 	TabID        string    `json:"tabId,omitempty"`
 	KeeperPID    int       `json:"keeperPid,omitempty"`
+	KeeperClaim  string    `json:"keeperClaim,omitempty"`
 	KeeperAddr   string    `json:"keeperAddr,omitempty"`
 	KeeperToken  string    `json:"keeperToken,omitempty"`
 	ScriptPath   string    `json:"scriptPath,omitempty"`
@@ -434,10 +438,10 @@ func (k Session) RegisterKeeper() error {
 		if !ok || s.BrowserWSURL != k.BrowserWSURL {
 			return false, os.ErrNotExist
 		}
-		if s.KeeperToken != "" && s.KeeperToken != k.KeeperToken {
+		if s.KeeperToken != "" && (s.KeeperToken != k.KeeperToken || s.KeeperClaim != k.KeeperClaim) {
 			return false, os.ErrExist
 		}
-		s.KeeperPID, s.KeeperAddr, s.KeeperToken = k.KeeperPID, k.KeeperAddr, k.KeeperToken
+		s.KeeperPID, s.KeeperAddr, s.KeeperToken, s.KeeperClaim = k.KeeperPID, k.KeeperAddr, k.KeeperToken, k.KeeperClaim
 		s.ScriptPath, s.TabID, s.Managed = k.ScriptPath, k.TabID, k.Managed
 		s.UpdatedAt = time.Now().UTC()
 		sessions[key] = s
@@ -449,10 +453,10 @@ func (k Session) ClearKeeper() {
 	_ = editRecords("sessions.json", func(sessions map[string]Session) (bool, error) {
 		key := SessionKey(k.AppID, k.Isolated)
 		s := sessions[key]
-		if k.KeeperToken == "" || s.KeeperToken != k.KeeperToken {
+		if k.KeeperToken == "" || s.KeeperToken != k.KeeperToken || s.KeeperClaim != k.KeeperClaim {
 			return false, nil
 		}
-		s.KeeperPID, s.KeeperAddr, s.KeeperToken, s.ScriptPath, s.TabID, s.Managed = 0, "", "", "", "", false
+		s.KeeperPID, s.KeeperAddr, s.KeeperToken, s.KeeperClaim, s.ScriptPath, s.TabID, s.Managed = 0, "", "", "", "", "", false
 		s.UpdatedAt = time.Now().UTC()
 		sessions[key] = s
 		return true, nil

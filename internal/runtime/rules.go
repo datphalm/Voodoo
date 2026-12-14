@@ -33,11 +33,21 @@ type reaction struct {
 // These actions acquire resources for the lifetime of a package. Their
 // capabilities must be checked during preflight as well as at installation.
 var resourceCaps = map[string][]string{
-	"uia.attach":   {"graph"},
-	"branch.start": {"state", "graph"},
-	"replay.serve": {"net:127.0.0.1"},
-	"graft.attach": {"layer"},
-	"relay.serve":  {"room", "relay"},
+	"room.sync":      {"graph", "uia", "layer", "room", "relay"},
+	"shader.install": {"dom", "shader"},
+	"uia.attach":     {"graph"},
+	"branch.start":   {"state", "graph"},
+	"replay.serve":   {"net:127.0.0.1"},
+	"graft.attach":   {"layer"},
+	"relay.serve":    {"room", "relay"},
+}
+
+var reactiveCaps = map[string][]string{
+	"bus.deliver": {"dom", "bus"},
+	"uia.action":  {"graph", "uia"},
+	"layer":       {"layer"},
+	"ghost":       {"dom", "ghost"},
+	"shader":      {"dom", "shader"},
 }
 
 func Validate(m Manifest) error {
@@ -119,7 +129,7 @@ func (r *reaction) compile(m *installed, host *Host) error {
 	case r.Trigger == "apply":
 	case strings.HasPrefix(r.Trigger, "bus.") && validTopic(r.Trigger[4:]):
 		err = m.gate.Require("bus")
-	case r.Trigger == "graph.changed":
+	case r.Trigger == "graph.changed" || r.Trigger == "uia.changed":
 		err = m.gate.Require("graph")
 		if err == nil && host != nil && host.Graph == nil {
 			err = errors.New("graph unavailable")
@@ -141,6 +151,14 @@ func (r *reaction) compile(m *installed, host *Host) error {
 	}
 	if err != nil {
 		return err
+	}
+	if r.Transform != "" {
+		if r.Transform != "proto" && r.Transform != "wasm" {
+			return errors.New("invalid binary transform")
+		}
+		if !strings.HasPrefix(r.Trigger, "cell:") && !strings.HasPrefix(r.Trigger, "bus.") {
+			return errors.New("binary transforms require a bus or cell payload")
+		}
 	}
 	if r.Selector != "" && !strings.HasPrefix(r.Action, "vdp.") {
 		if err := m.gate.Require("graph"); err != nil {
@@ -166,7 +184,7 @@ func (r *reaction) compile(m *installed, host *Host) error {
 			if !validTopic(r.args.Topic) || "bus."+r.args.Topic == r.Trigger {
 				return errors.New("invalid or recursive bus topic")
 			}
-			if r.Selector != "" && r.Trigger != "graph.changed" {
+			if r.Selector != "" && r.Trigger != "graph.changed" && r.Trigger != "uia.changed" {
 				return errors.New("bus.publish selector requires graph.changed")
 			}
 			if host != nil && host.Publish == nil {
@@ -199,9 +217,15 @@ func (r *reaction) compile(m *installed, host *Host) error {
 		if len(required) > 0 && r.Trigger != "apply" {
 			return errors.New("resource actions require the apply trigger")
 		}
+		if caps := reactiveCaps[r.Action]; caps != nil {
+			required = caps
+			if _, err := DecodeAction(r.Rule, m.meta.ID); err != nil {
+				return err
+			}
+		}
 		if host != nil {
 			r.custom = host.Actions[r.Action]
-			if r.custom.Run == nil {
+			if r.custom.Run == nil && r.custom.Bind == nil {
 				return fmt.Errorf("unsupported action %q", r.Action)
 			}
 			if len(required) == 0 {

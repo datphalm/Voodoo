@@ -73,3 +73,32 @@ func TestLockCoversCompleteMod(t *testing.T) {
 		t.Fatal("missing entry accepted")
 	}
 }
+
+func TestLockRejectsInvalidRootsAndSizeChanges(t *testing.T) {
+	dir := t.TempDir()
+	if rt.WriteLock(filepath.Join(dir, "missing")) == nil || rt.WriteLock(dir) == nil {
+		t.Fatal("locked directory without manifest")
+	}
+	file := filepath.Join(dir, "mod.toml")
+	if err := os.WriteFile(file, []byte("[mod]\nid='small'"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WriteLock(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(file, 128<<20+1); err != nil {
+		t.Fatal(err)
+	}
+	if rt.VerifyLock(dir) == nil || rt.WriteLock(dir) == nil {
+		t.Fatal("oversized content accepted")
+	}
+	if err := os.Truncate(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(dir, "voodoo.lock"), 1<<20+1); err != nil {
+		t.Fatal(err)
+	}
+	if rt.VerifyLock(dir) == nil {
+		t.Fatal("oversized lock accepted")
+	}
+}

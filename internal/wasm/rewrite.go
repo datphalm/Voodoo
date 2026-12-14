@@ -39,7 +39,13 @@ type Rollback struct {
 }
 
 func (r *Rollback) Restore(patched []byte) ([]byte, error) {
-	if r == nil || len(patched) > MaxModuleBytes || fmt.Sprintf("%x", sha256.Sum256(patched)) != r.PatchedSHA256 {
+	if r == nil || len(patched) > MaxModuleBytes {
+		return nil, errors.New("wasm: patch digest mismatch")
+	}
+	var sumBuf [sha256.Size * 2]byte
+	sum := sha256.Sum256(patched)
+	hex.Encode(sumBuf[:], sum[:])
+	if string(sumBuf[:]) != r.PatchedSHA256 {
 		return nil, errors.New("wasm: patch digest mismatch")
 	}
 	size, prev := len(patched), 0
@@ -64,7 +70,9 @@ func (r *Rollback) Restore(patched []byte) ([]byte, error) {
 		prev = c.Offset + c.Length
 	}
 	out = append(out, patched[prev:]...)
-	if fmt.Sprintf("%x", sha256.Sum256(out)) != r.OriginalSHA256 {
+	sum = sha256.Sum256(out)
+	hex.Encode(sumBuf[:], sum[:])
+	if string(sumBuf[:]) != r.OriginalSHA256 {
 		return nil, errors.New("wasm: original digest mismatch")
 	}
 	return out, nil

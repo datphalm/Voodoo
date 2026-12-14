@@ -9,8 +9,8 @@
     for (const id of Array.from(g.undo.keys()).reverse()) {
       try { g.restore(id); } catch (err) { failure ??= err; }
     }
-    delete window[symbol];
     if (failure) throw failure;
+    delete window[symbol];
     return;
   }
   if (!g) {
@@ -89,7 +89,7 @@
       } catch {}
       const signature = JSON.stringify([id(el.parentElement),attrs,cells]);
       const revision = before?.signature === signature ? before.revision : ++g.revision;
-      nodes.set(nodeID,{el,signature,revision});
+      nodes.set(nodeID,{el,signature,revision,text,hidden:cells[0].value});
       seen.add(nodeID);
       for (const cell of cells) cell.revision = revision;
       out.push({id:nodeID,parent:id(el.parentElement),provider:"cdp",kind:"cdp",
@@ -105,6 +105,10 @@
   if (!entry?.el?.isConnected) throw Error("Unknown or detached graph node");
   const el = entry.el, name = arg.cell.name, value = arg.value;
   const current = read(el,name);
+  if (current !== entry[name]) {
+    entry[name] = current;
+    entry.revision = ++g.revision;
+  }
   if (op === "read") return {name,value:current,writable:true,revision:entry.revision};
   if (arg.expected !== undefined && arg.expected !== entry.revision) throw Error("State revision conflict");
   if (typeof value !== typeof current || (typeof value === "string" && value.length > 1024)) throw Error("Invalid state value");
@@ -113,6 +117,7 @@
   const before = name === "hidden" ? el.getAttribute(name) : current;
   put(el,name,name === "hidden" ? (value ? "" : null) : value);
   undo.set(token,{el,name,before,after:value});
+  entry[name] = value;
   entry.revision = ++g.revision;
   return {value,undoId:token};
 }

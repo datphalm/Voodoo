@@ -1,0 +1,316 @@
+package trace
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"voodoo/internal/graph"
+	"voodoo/internal/sandbox"
+)
+
+const (
+	maxEvents  = 8192
+	maxPayload = 8 << 10
+	maxBytes   = 4 << 20
+)
+
+type entry struct {
+	event TraceEvent
+	hint  *WishTraceHint
+	bytes int
+}
+
+type Recorder struct {
+	target, binding    string
+	filter             TraceFilter
+	mu                 sync.Mutex
+	ring               []entry
+	first, size, bytes int
+	next, dropped      uint64
+	done               chan struct{}
+	pageMu             sync.Mutex
+	page               *capture
+}
+
+func New(target string, filter TraceFilter) (*Recorder, error) {
+	if filter.Capacity == 0 {
+		filter.Capacity = 1024
+	}
+	if filter.Window == 0 {
+		filter.Window = 750 * time.Millisecond
+	}
+	if filter.Capacity < 1 || filter.Capacity > maxEvents || filter.Window < time.Millisecond || filter.Window > time.Minute || !label(target, 256) {
+		return nil, errors.New("trace requires a target, 1..8192 events and a 1ms..1m causal window")
+	}
+	for _, list := range [][]string{filter.Topics, filter.Sources} {
+		if len(list) > 64 {
+			return nil, errors.New("too many trace filters")
+		}
+		for _, pattern := range list {
+			if !label(pattern, 128) || strings.Contains(strings.TrimSuffix(pattern, "*"), "*") {
+				return nil, errors.New("trace filter expects a name or trailing wildcard")
+			}
+		}
+	}
+	filter.Topics, filter.Sources = slices.Clone(filter.Topics), slices.Clone(filter.Sources)
+	return &Recorder{target: target, binding: bindingPrefix + rand.Text(), filter: filter, ring: make([]entry, filter.Capacity), done: make(chan struct{})}, nil
+}
+
+func label(s string, limit int) bool {
+	return s != "" && len(s) <= limit && utf8.ValidString(s) && !strings.ContainsAny(s, "\x00\r\n") && sandbox.Redact(s) == s
+}
+
+func match(patterns []string, s string) bool {
+	for _, p := range patterns {
+		if p == s || strings.HasSuffix(p, "*") && strings.HasPrefix(s, p[:len(p)-1]) {
+			return true
+		}
+	}
+	return len(patterns) == 0
+}
+
+// No redacted value should become an instruction to publish or write a literal
+// "[redacted]". Retain the event metadata when the payload is unsuitable.
+func payload(b json.RawMessage) json.RawMessage {
+	if len(b) == 0 || len(b) > maxPayload || !utf8.Valid(b) || !json.Valid(b) {
+		return nil
+	}
+	if !bytes.ContainsRune(b, '"') {
+		return bytes.Clone(b)
+	}
+	clean, err := sandbox.Doctor(b)
+	if err != nil || bytes.Contains(clean, []byte("[redacted]")) {
+		return nil
+	}
+	var out bytes.Buffer
+	if json.Compact(&out, clean) != nil || out.Len() > maxPayload {
+		return nil
+	}
+	return out.Bytes()
+}
+
+func (r *Recorder) Record(e TraceEvent) uint64 {
+	if e.Source == "bus" && !strings.HasPrefix(e.Topic, "wire.") && !strings.Contains(e.Topic, "*") && strings.TrimSpace(e.Topic) == e.Topic {
+		return r.add(e, &WishTraceHint{Action: "bus.publish", Topic: e.Topic})
+	}
+	return r.add(e, nil)
+}
+
+func (r *Recorder) add(e TraceEvent, h *WishTraceHint) uint64 {
+	if !match(r.filter.Topics, e.Topic) || !match(r.filter.Sources, e.Source) {
+		return 0
+	}
+	e.At = e.At.UTC()
+	valid := label(e.Source, 64) && label(e.Topic, 128) && e.At.Year() >= 0 && e.At.Year() <= 9999 &&
+		(e.Node == "" || label(string(e.Node), 512)) &&
+		(e.Cell == "" || label(e.Cell, 512)) &&
+		(e.Selector == "" || label(e.Selector, 512)) &&
+		(e.Fingerprint == "" || label(e.Fingerprint, 512))
+	if valid {
+		e.Data = payload(e.Data)
+	}
+	if h != nil {
+		if e.Data == nil {
+			h = nil
+		} else if h.Action == "graph.invoke" {
+			h.Args = e.Data
+		} else {
+			h.Value = e.Data
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	select {
+	case <-r.done:
+		return 0
+	default:
+	}
+	if !valid {
+		r.dropped++
+		return 0
+	}
+	if e.At.IsZero() {
+		e.At = time.Now().UTC()
+	}
+	n := len(r.ring)
+	if r.size != 0 && !isInput(e) {
+		prev := &r.ring[(r.first+r.size-1)%n].event
+		delta := e.At.Sub(prev.At)
+		if delta >= 0 && delta <= min(r.filter.Window, 16*time.Millisecond) &&
+			e.Source == prev.Source && e.Topic == prev.Topic && e.Node == prev.Node && e.Cell == prev.Cell &&
+			e.Selector == prev.Selector && e.Fingerprint == prev.Fingerprint && bytes.Equal(e.Data, prev.Data) {
+			prev.Count++
+			return prev.ID
+		}
+	}
+	cost := len(e.Data) + len(e.Source) + len(e.Topic) + len(e.Node) + len(e.Cell) + len(e.Selector) + len(e.Fingerprint)
+	if h != nil && len(h.Snapshot) > 0 {
+		cost += 1024
+	}
+	for r.size == n || r.bytes+cost > maxBytes {
+		r.bytes -= r.ring[r.first].bytes
+		r.ring[r.first] = entry{}
+		r.first = (r.first + 1) % n
+		r.size--
+		r.dropped++
+	}
+	r.next++
+	e.ID, e.Count = r.next, 1
+	if h != nil {
+		h.Event = e.ID
+	}
+	r.ring[(r.first+r.size)%n] = entry{e, h, cost}
+	r.bytes += cost
+	r.size++
+	return e.ID
+}
+
+func (r *Recorder) Listen(ctx context.Context, in <-chan graph.Event) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-r.done:
+			return nil
+		case e, ok := <-in:
+			if !ok {
+				return nil
+			}
+			r.Observe(e)
+		}
+	}
+}
+
+func (r *Recorder) Snapshot() TraceSession {
+	r.mu.Lock()
+	s := TraceSession{Target: r.target, Dropped: r.dropped, Events: make([]TraceEvent, r.size)}
+	for i := range s.Events {
+		item := &r.ring[(r.first+i)%len(r.ring)]
+		s.Events[i] = item.event
+		if item.hint != nil {
+			s.Hints = append(s.Hints, *item.hint)
+		}
+	}
+	r.mu.Unlock()
+	// Entries own immutable payloads. Copy nested data after releasing the
+	// ring lock so exporting a full timeline cannot stall concurrent producers.
+	for i := range s.Events {
+		s.Events[i].Data = bytes.Clone(s.Events[i].Data)
+	}
+	for i := range s.Hints {
+		h := &s.Hints[i]
+		h.Value, h.Args = bytes.Clone(h.Value), bytes.Clone(h.Args)
+		h.Snapshot = slices.Clone(h.Snapshot)
+		if len(h.Snapshot) == 0 {
+			continue
+		}
+		n := &h.Snapshot[0]
+		n.Cells = slices.Clone(n.Cells)
+		n.Actions = slices.Clone(n.Actions)
+		attrs := make(graph.AttributeMap, len(n.Attributes))
+		for k, v := range n.Attributes {
+			attrs[k] = bytes.Clone(v)
+		}
+		n.Attributes = attrs
+	}
+	s.correlate(r.filter.Window)
+	return s
+}
+
+func isInput(e TraceEvent) bool {
+	return e.Source == "input" || strings.HasPrefix(e.Topic, "input.")
+}
+
+// Correlation is a temporal hypothesis. A new input or a gap past the
+// initiating event opens a span even in a continuously busy session.
+func (s *TraceSession) correlate(window time.Duration) {
+	if len(s.Events) == 0 {
+		return
+	}
+	var start, previous time.Time
+	var parent uint64
+	spanCount := 0
+	for _, e := range s.Events {
+		if parent == 0 || isInput(e) || e.At.Before(previous) || e.At.Sub(start) > window {
+			spanCount++
+			start = e.At
+			parent = 0
+		}
+		if !(e.Source == "wire" || strings.HasPrefix(e.Topic, "wire.")) || parent == 0 {
+			parent = e.ID
+		}
+		previous = e.At
+	}
+	s.Spans = make([]CausalSpan, 0, spanCount)
+	eventIDs := make([]uint64, len(s.Events))
+	edges := make([]CausalEdge, 0, len(s.Events)-spanCount)
+	start, previous, parent = time.Time{}, time.Time{}, 0
+	evStart, edStart := 0, 0
+	for i, e := range s.Events {
+		if parent == 0 || isInput(e) || e.At.Before(previous) || e.At.Sub(start) > window {
+			if len(s.Spans) > 0 {
+				last := &s.Spans[len(s.Spans)-1]
+				last.Events = eventIDs[evStart:i:i]
+				last.Edges = edges[edStart:len(edges):len(edges)]
+			}
+			s.Spans = append(s.Spans, CausalSpan{Root: e.ID})
+			start = e.At
+			parent = 0
+			evStart = i
+			edStart = len(edges)
+		}
+		eventIDs[i] = e.ID
+		wire := e.Source == "wire" || strings.HasPrefix(e.Topic, "wire.")
+		if parent != 0 {
+			kind := "observed"
+			switch {
+			case wire:
+				kind = "wire"
+			case e.Source == "bus":
+				kind = "bus"
+			case e.Node != "" || strings.HasPrefix(e.Topic, "dom.") || strings.HasPrefix(e.Topic, "graph."):
+				kind = "state"
+			}
+			edges = append(edges, CausalEdge{parent, e.ID, kind})
+		}
+		if !wire || parent == 0 {
+			parent = e.ID
+		}
+		previous = e.At
+	}
+	last := &s.Spans[len(s.Spans)-1]
+	last.Events = eventIDs[evStart:len(s.Events):len(s.Events)]
+	last.Edges = edges[edStart:len(edges):len(edges)]
+}
+
+func (s TraceSession) Mermaid() string {
+	var out strings.Builder
+	out.WriteString("flowchart LR\n")
+	for _, e := range s.Events {
+		fmt.Fprintf(&out, "  e%d[\"%s · %s ×%d\"]\n", e.ID, diagramText(e.Source), diagramText(e.Topic), e.Count)
+	}
+	for _, span := range s.Spans {
+		for _, edge := range span.Edges {
+			fmt.Fprintf(&out, "  e%d -->|%s| e%d\n", edge.From, diagramText(edge.Kind), edge.To)
+		}
+	}
+	return out.String()
+}
+
+func diagramText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, s)
+}

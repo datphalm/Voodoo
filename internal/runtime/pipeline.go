@@ -138,6 +138,7 @@ func (s *Stack) Transform(ctx context.Context, targetName string, body []byte) (
 	}
 	out := body
 	owned := false
+	var guardCtx context.Context
 	for _, m := range s.snapshot() {
 		for _, h := range m.hooks {
 			if h.Target != targetName || h.Transform == nil {
@@ -153,9 +154,10 @@ func (s *Stack) Transform(ctx context.Context, targetName string, body []byte) (
 			}
 			if !owned {
 				out = bytes.Clone(body)
+				guardCtx = context.WithValue(ctx, s, true)
 				owned = true
 			}
-			call, cancel := context.WithCancel(context.WithValue(ctx, s, true))
+			call, cancel := context.WithCancel(guardCtx)
 			stop := context.AfterFunc(m.ctx, cancel)
 			next, err := h.Transform(call, out)
 			stop()

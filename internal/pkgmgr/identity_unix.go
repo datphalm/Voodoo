@@ -1,0 +1,18 @@
+//go:build !windows
+
+package pkgmgr
+
+import (
+	"fmt"
+	"os"
+	"syscall"
+)
+
+func identity(dir string) (string, error) {
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	s := st.Sys().(*syscall.Stat_t)
+	return fmt.Sprintf("%x:%x", s.Dev, s.Ino), nil
+}

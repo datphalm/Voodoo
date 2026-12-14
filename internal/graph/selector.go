@@ -32,21 +32,43 @@ func filter(nodes []Node, s Selector, groups [][]step) []Node {
 	if len(groups) == 0 && s.Provider == "" && s.Kind == "" && len(s.Attributes) == 0 {
 		return nodes
 	}
+	if len(groups) == 1 && len(groups[0]) == 1 {
+		term := groups[0][0]
+		out := make([]Node, 0, min(len(nodes), 32))
+		for i := range nodes {
+			if term.matches(&nodes[i]) && matchesSelector(nodes[i], s) {
+				out = append(out, nodes[i])
+			}
+		}
+		return out
+	}
 	var selected map[NodeID]bool
 	for _, chain := range groups {
 		var prev map[NodeID]bool
 		for i, term := range chain {
-			matches := make(map[NodeID]bool)
-			if i > 0 && !term.direct {
-				prev = descendants(nodes, prev)
+			if i > 0 {
+				if len(prev) == 0 {
+					prev = nil
+					break
+				}
+				if !term.direct {
+					prev = descendants(nodes, prev)
+				}
 			}
+			var matches map[NodeID]bool
 			for j := range nodes {
 				n := &nodes[j]
 				if (i == 0 || prev[n.Parent]) && term.matches(n) {
+					if matches == nil {
+						matches = make(map[NodeID]bool, min(len(nodes)-j, 16))
+					}
 					matches[n.ID] = true
 				}
 			}
 			prev = matches
+		}
+		if len(prev) == 0 {
+			continue
 		}
 		if selected == nil {
 			selected = prev
@@ -54,7 +76,10 @@ func filter(nodes []Node, s Selector, groups [][]step) []Node {
 			maps.Copy(selected, prev)
 		}
 	}
-	out := make([]Node, 0)
+	if len(groups) > 0 && len(selected) == 0 {
+		return []Node{}
+	}
+	out := make([]Node, 0, min(len(nodes), 16))
 	for _, n := range nodes {
 		if (selected == nil || selected[n.ID]) && matchesSelector(n, s) {
 			out = append(out, n)
@@ -121,6 +146,9 @@ func attr(n *Node, key string) (string, bool) {
 		return "", false
 	}
 	if len(b) > 0 && b[0] == '"' {
+		if len(b) >= 2 && b[len(b)-1] == '"' && plainJSONString(b[1:len(b)-1]) {
+			return string(b[1 : len(b)-1]), true
+		}
 		var val string
 		if json.Unmarshal(b, &val) != nil {
 			return "", false
@@ -128,6 +156,15 @@ func attr(n *Node, key string) (string, bool) {
 		return val, true
 	}
 	return string(b), true
+}
+
+func plainJSONString(b []byte) bool {
+	for _, c := range b {
+		if c < 0x20 || c >= 0x80 || c == '"' || c == '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 func (t step) matches(n *Node) bool {
@@ -186,7 +223,9 @@ func parseSelector(css string) ([][]step, error) {
 	if css == "" || css == "*" {
 		return nil, nil
 	}
-	groups := make([][]step, 1)
+	var single [1][]step
+	groups := single[:0]
+	groups = append(groups, make([]step, 0, 1+strings.Count(css, " ")))
 	var direct bool
 	for count := 0; ; count++ {
 		if count == 32 || css == "" {

@@ -98,3 +98,52 @@ func TestResourcePreflight(t *testing.T) {
 		}
 	}
 }
+
+func TestTOMLStringsAndMalformedBoundaries(t *testing.T) {
+	src := `"k" = "\"\\\/\b\f\n\r\t\u03BB" # escaped
+'quoted key' = 'literal'`
+	got, err := ParseTOML([]byte(src))
+	if err != nil || got["k"] != "\"\\/\b\f\n\r\tλ" || got["quoted key"] != "literal" {
+		t.Fatal(got, err)
+	}
+	for _, s := range []string{"\xff", "k=1\n[k]", "=1", "k=1\nk=2", "key 1", "[bad", "key=", "key='\n'", "key=\"\x00\"", `k="x\`, `k="\u0`, `k="\uD800"`, `k="\v"`, "k=[", "k=[1]", "k=['unfinished", "k=['x'", "k=['x' 'y']"} {
+		if _, err := ParseTOML([]byte(s)); err == nil {
+			t.Errorf("accepted %q", s)
+		}
+	}
+}
+
+func TestManifestLimitsAndSectionTypes(t *testing.T) {
+	const head = "[mod]\nid='m'\n"
+	for _, s := range []string{"", "anchors=0\n" + head, "k=0\n" + head, strings.Repeat(" ", maxManifestBytes+1), "[mod]\nid=17", "[mod]\nid='m space'", "[mod]\nid='..'"} {
+		if _, err := ParseManifest([]byte(s)); err == nil {
+			t.Errorf("accepted invalid manifest of size %d", len(s))
+		}
+	}
+	for _, tail := range []string{"priority=0", "schema=4", "priority=2147483648", "targets=true", "bad='x'", "entry='a//b.js'", "entry='a.css'", "[anchors]\nfoo=[]", "[anchors]\nselectors=1", "[unknown]", "[rules.r]\nargs=['x']", "[drivers.d]\nargs=true", "[drivers.d]\ntransport='socket'", "[drivers.d]\ntransport='pipe'\npipe='remote'", "[layer]\nwidth=16385", "[layer]\nframe='desktop'", "[layer]\nopacity=256", "[intercept.i]\nregex=1"} {
+		if _, err := ParseManifest([]byte(head + tail)); err == nil {
+			t.Errorf("accepted %q", tail)
+		}
+	}
+	for _, tc := range []struct {
+		limit   int
+		section string
+	}{
+		{128, "[rules.n%d]\ntrigger='apply'\naction='a'\n"},
+		{16, "[drivers.n%d]\ntransport='stdio'\ncommand='worker'\n"},
+		{64, "[intercept.n%d]\nurl='https://example.test/a'\nresource_type='Fetch'\nbody='x'\n"},
+	} {
+		var b strings.Builder
+		b.WriteString(head + "schema=3\n")
+		for i := range tc.limit {
+			fmt.Fprintf(&b, tc.section, i)
+		}
+		if _, err := ParseManifest([]byte(b.String())); err != nil {
+			t.Fatal(tc.limit, err)
+		}
+		fmt.Fprintf(&b, tc.section, tc.limit)
+		if _, err := ParseManifest([]byte(b.String())); err == nil {
+			t.Fatal("accepted limit + 1", tc.limit)
+		}
+	}
+}

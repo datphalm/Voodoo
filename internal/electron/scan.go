@@ -28,6 +28,9 @@ type resolvedLayout struct {
 }
 
 func (d *Driver) Scan(ctx context.Context) ([]target.App, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	osProcs, _ := cdp.Processes()
 	hints := discoverInstallCandidates()
 
@@ -38,7 +41,7 @@ func (d *Driver) Scan(ctx context.Context) ([]target.App, error) {
 			continue
 		}
 		seen[dir] = true
-		if hasElectronResources(filepath.Join(dir, "resources")) {
+		if hasElectronResources(resourcesPath(dir)) {
 			hints = append(hints, installHint{Dir: dir, Exe: p.ExePath})
 		}
 	}
@@ -67,14 +70,18 @@ func (d *Driver) Scan(ctx context.Context) ([]target.App, error) {
 		if app.ID == "" {
 			continue
 		}
-		if count := usedIDs[app.ID]; count > 0 {
-			if pSlug := slugify(filepath.Base(layouts[i].RootDir)); pSlug != "" && pSlug != app.ID {
-				app.ID = pSlug
-			} else {
-				app.ID = app.ID + "-" + strconv.Itoa(count+1)
+		if usedIDs[app.ID] != 0 {
+			alt := slugify(filepath.Base(layouts[i].RootDir))
+			if alt != "" && usedIDs[alt] == 0 {
+				app.ID = alt
+			}
+			base := app.ID
+			for usedIDs[app.ID] != 0 {
+				usedIDs[base]++
+				app.ID = base + "-" + strconv.Itoa(usedIDs[base])
 			}
 		}
-		usedIDs[app.ID]++
+		usedIDs[app.ID] = 1
 		out = append(out, app)
 	}
 
@@ -116,51 +123,6 @@ func resolveLayouts(hints []installHint) []resolvedLayout {
 	return out
 }
 
-func resolveSingleRoot(root string, hint installHint) (resolvedLayout, bool) {
-	directRes := filepath.Join(root, "resources")
-	if hasElectronResources(directRes) {
-		if exe := pickMainExe(root, hint.Exe); exe != "" {
-			return resolvedLayout{RootDir: root, ExePath: exe, ResDir: directRes, Hint: hint}, true
-		}
-	}
-
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return resolvedLayout{}, false
-	}
-
-	var versionDirs []string
-	for _, ent := range entries {
-		if !ent.IsDir() || shouldIgnoreDir(ent.Name()) {
-			continue
-		}
-		sub := filepath.Join(root, ent.Name())
-		if hasElectronResources(filepath.Join(sub, "resources")) {
-			versionDirs = append(versionDirs, sub)
-		}
-	}
-	if len(versionDirs) == 0 {
-		return resolvedLayout{}, false
-	}
-
-	sort.Slice(versionDirs, func(i, j int) bool {
-		return CompareVersion(filepath.Base(versionDirs[i]), filepath.Base(versionDirs[j])) > 0
-	})
-
-	for _, bestSub := range versionDirs {
-		resDir := filepath.Join(bestSub, "resources")
-		// Squirrel layout keeps the real runtime binary inside the versioned folder.
-		if exe := pickMainExe(bestSub, ""); exe != "" {
-			return resolvedLayout{RootDir: root, ExePath: exe, ResDir: resDir, Hint: hint}, true
-		}
-		// Split layout (e.g. VS Code) keeps the binary in root and resources in a commit dir.
-		if exe := pickMainExe(root, hint.Exe); exe != "" {
-			return resolvedLayout{RootDir: root, ExePath: exe, ResDir: resDir, Hint: hint}, true
-		}
-	}
-	return resolvedLayout{}, false
-}
-
 func hasElectronResources(resDir string) bool {
 	if info, err := os.Stat(resDir); err != nil || !info.IsDir() {
 		return false
@@ -179,54 +141,6 @@ func hasElectronResources(resDir string) bool {
 		}
 	}
 	return false
-}
-
-func pickMainExe(dir, hintExe string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	hintBase := strings.ToLower(filepath.Base(hintExe))
-
-	bestPath := ""
-	var bestScore int64
-	for _, ent := range entries {
-		if ent.IsDir() {
-			continue
-		}
-		name := ent.Name()
-		lower := strings.ToLower(name)
-		if !strings.HasSuffix(lower, ".exe") || isHelperExe(lower) {
-			continue
-		}
-		info, err := ent.Info()
-		// Real Electron runtime binaries statically link Chromium/V8 (>15 MB), filtering tiny stubs.
-		if err != nil || info.Size() < 15*1024*1024 {
-			continue
-		}
-		score := info.Size()
-		if hintExe != "" && lower == hintBase {
-			score += 1 << 40
-		}
-		if strings.EqualFold(strings.TrimSuffix(name, filepath.Ext(name)), filepath.Base(dir)) {
-			score += 1 << 39
-		}
-		if score > bestScore {
-			bestScore = score
-			bestPath = filepath.Join(dir, name)
-		}
-	}
-	return bestPath
-}
-
-func isHelperExe(lower string) bool {
-	switch lower {
-	case "update.exe", "squirrel.exe", "elevate.exe", "updater_bootstrap.exe", "updater_launcher.exe":
-		return true
-	}
-	return strings.HasPrefix(lower, "unins") ||
-		strings.Contains(lower, "crashpad") ||
-		strings.HasSuffix(lower, "launcher.exe")
 }
 
 func shouldIgnoreDir(name string) bool {
@@ -333,14 +247,10 @@ func matchAppProcesses(app target.App, rootDir string, osProcs []cdp.Process, se
 			continue
 		}
 		seen[port] = true
-		if owner := cdp.ListenerPID(port); owner > 0 {
-			idx := cdp.IndexOfPID(running, owner)
-			if idx < 0 || running[idx].Isolated {
-				continue
-			}
+		owner := cdp.ListenerPID(port)
+		idx := cdp.IndexOfPID(running, owner)
+		if owner > 0 && idx >= 0 && !running[idx].Isolated && cdp.Alive(port) {
 			running[idx].CDPPort = port
-		}
-		if cdp.Alive(port) {
 			return running, port
 		}
 	}
@@ -374,7 +284,7 @@ func AppFromExe(exePath string) (target.App, error) {
 		return target.App{}, err
 	}
 	dir := filepath.Dir(abs)
-	resDir := filepath.Join(dir, "resources")
+	resDir := resourcesPath(dir)
 
 	osProcs, _ := cdp.Processes()
 	app, ok := buildApp(resolvedLayout{RootDir: dir, ExePath: abs, ResDir: resDir}, osProcs, target.LoadSessions())

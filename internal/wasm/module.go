@@ -130,7 +130,11 @@ func (d *decoder) scan(data []byte, m *Module, w *rewriter) error {
 		return errors.New("wasm: invalid magic, version or module size")
 	}
 	d.Size = len(magic)
-	d.Sections = make([]Section, 0, min(14, (len(data)-d.Size)/3))
+	capSections := min(14, (len(data)-d.Size)/3)
+	d.Sections = make([]Section, 0, capSections)
+	if m != nil {
+		m.frames = make([][]byte, 0, capSections)
+	}
 	for d.Size < len(data) {
 		src := data[d.Size:]
 		r := reader{data: src, pos: 1}
@@ -204,6 +208,9 @@ func (d *decoder) parse(r *reader, s *Section) {
 	s.Entries = r.vector(maxItems)
 	switch s.ID {
 	case 1:
+		if cap(d.types) == 0 && s.Entries > 0 {
+			d.types = make([]bool, 0, s.Entries)
+		}
 		for range s.Entries {
 			r.check(r.byte() == 0x60, "expected function type")
 			params := r.vector(maxItems)
@@ -220,6 +227,9 @@ func (d *decoder) parse(r *reader, s *Section) {
 			d.types = append(d.types, params == 0 && results == 0)
 		}
 	case 2:
+		if cap(d.Imports) == 0 && s.Entries > 0 {
+			d.Imports = make([]Import, 0, s.Entries)
+		}
 		for range s.Entries {
 			module, name, kind := r.name(), r.name(), r.byte()
 			if int(kind) >= len(kinds) {
@@ -246,7 +256,10 @@ func (d *decoder) parse(r *reader, s *Section) {
 			}
 		}
 	case 7:
-		d.names = make(map[string]bool)
+		d.names = make(map[string]bool, s.Entries)
+		if cap(d.Exports) == 0 && s.Entries > 0 {
+			d.Exports = make([]Export, 0, s.Entries)
+		}
 		for range s.Entries {
 			name, kind, index := r.name(), r.byte(), r.u32()
 			r.check(!d.names[name], "duplicate export")

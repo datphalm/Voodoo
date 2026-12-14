@@ -48,7 +48,7 @@ func (t *Thumbnail) resolve(opts *Options) error {
 		}
 	}
 	// Omitting DWM_TNP_RECTSOURCE would retain a previous crop.
-	if opts.Source == (Rect{}) && t.cropped {
+	if opts.Source == (Rect{}) && (t.cropped || opts.Fit == "cover") {
 		if opts.ClientOnly {
 			if ok, _, err := clientRect.Call(t.source, uintptr(unsafe.Pointer(&opts.Source))); ok == 0 {
 				return fmt.Errorf("source GetClientRect: %w", err)
@@ -60,6 +60,11 @@ func (t *Thumbnail) resolve(opts *Options) error {
 			}
 			opts.Source = Rect{Right: size[0], Bottom: size[1]}
 		}
+	}
+	if opts.Fit == "cover" {
+		var err error
+		opts.Source, err = cover(opts.Source, opts.Destination)
+		return err
 	}
 	return nil
 }

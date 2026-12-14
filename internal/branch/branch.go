@@ -109,11 +109,22 @@ func (d *DAG) record(first, second *revision, source string, delta []diff.Change
 // A merge delta is relative to the first parent. The second edge records
 // provenance for future three-way merges and is never replayed twice.
 func (r *revision) state() diff.Snapshot {
-	var chain []*revision
+	var buf [16]*revision
+	chain := buf[:0]
 	for ; r != nil; r = r.first {
 		chain = append(chain, r)
 	}
-	s := diff.Snapshot{}
+	s := make(diff.Snapshot, 4)
+	if len(chain) > 0 {
+		root := chain[len(chain)-1].delta
+		counts := make(map[diff.Layer]int, 4)
+		for _, c := range root {
+			counts[c.Layer]++
+		}
+		for layer, n := range counts {
+			s.Reserve(layer, n)
+		}
+	}
 	for i := len(chain) - 1; i >= 0; i-- {
 		for _, c := range chain[i].delta {
 			s.Apply(c)
@@ -166,6 +177,9 @@ func (d *DAG) Diff(a, b string) ([]diff.Change, error) {
 	d.mu.RUnlock()
 	if !lok || !rok {
 		return nil, fmt.Errorf("unknown branch in %q and %q", a, b)
+	}
+	if left.head == right.head {
+		return []diff.Change{}, nil
 	}
 	changes := diff.Compare(left.head.state(), right.head.state())
 	for i := range changes {

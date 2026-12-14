@@ -216,6 +216,27 @@ func TestCDPMockInspectAndEval(t *testing.T) {
 					},
 				})
 				_ = conn.Write(ctx, websocket.MessageText, ev5)
+				for _, extra := range []string{
+					`{"method":"Network.requestWillBeSent","params":{"requestId":"img","type":"Image","request":{"url":"https://example.test/icon"}}}`,
+					`{"method":"Network.responseReceived","params":{"requestId":"img"}}`,
+					`{"method":"Network.loadingFinished","params":{"requestId":"img"}}`,
+					`{"method":"Network.requestWillBeSent","params":{"requestId":"blob","request":{"url":"blob:internal"}}}`,
+					`{"method":"Network.requestWillBeSent","params":{"requestId":"r2","request":{"url":"https://example.test/cancel"}}}`,
+					`{"method":"Network.responseReceived","params":{"requestId":"r2","type":"Document"}}`,
+					`{"method":"Network.loadingFailed","params":{"requestId":"r2","canceled":true}}`,
+					`{"method":"Network.loadingFailed","params":{"requestId":"unknown","errorText":"unknown"}}`,
+					`{"method":"Network.requestWillBeSent","params":{"requestId":"r3","request":{"url":"https://example.test/error"}}}`,
+					`{"method":"Network.loadingFailed","params":{"requestId":"r3","errorText":"unavailable"}}`,
+					`{"method":"Network.webSocketCreated","params":{"requestId":"chat","url":"ws://example.test/?token=hidden"}}`,
+					`{"method":"Network.webSocketFrameSent","params":{"requestId":"chat","response":{"opcode":2,"payloadData":"AAAA"}}}`,
+					`{"method":"Runtime.exceptionThrown","params":{"exceptionDetails":{"exception":{"description":"bad"},"url":"https://example.test/?sig=private","lineNumber":3}}}`,
+					`{"method":"Runtime.consoleAPICalled","params":{"args":[{"type":"undefined"},{"preview":{"properties":[{"name":"x","value":"y"}]}},{"type":"object","value":[1]}],"stackTrace":{"callFrames":[{"url":"https://example.test/src","lineNumber":7}]}}}`,
+				} {
+					frame := `{"sessionId":"s1",` + extra[1:]
+					if conn.Write(ctx, websocket.MessageText, []byte(frame)) != nil {
+						return
+					}
+				}
 			}
 		}
 	}))
@@ -232,7 +253,7 @@ func TestCDPMockInspectAndEval(t *testing.T) {
 	defer client.Close()
 
 	_ = client.Call(ctx, "", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil)
-	pages, err := waitEligiblePages(ctx, client, "", time.Second)
+	pages, err := waitEligiblePages(ctx, client, "", time.Second, false)
 	if err != nil || len(pages) != 1 || pages[0].ID != "p1" {
 		t.Fatalf("waitEligiblePages = (%v, %v)", pages, err)
 	}
@@ -241,7 +262,7 @@ func TestCDPMockInspectAndEval(t *testing.T) {
 	if err != nil {
 		t.Fatalf("captureSessionEvents: %v", err)
 	}
-	if netSum == nil || len(netSum.Requests) != 1 {
+	if netSum == nil || len(netSum.Requests) != 3 || netSum.IgnoredStatic != 1 || netSum.Requests[1].Error != "canceled" || netSum.Requests[1].Type != "Document" || netSum.Requests[2].Error != "unavailable" {
 		t.Fatalf("unexpected NetSummary: %+v", netSum)
 	}
 	req := netSum.Requests[0]
@@ -254,10 +275,10 @@ func TestCDPMockInspectAndEval(t *testing.T) {
 	if req.BodyPreview != `{"ok":true}` {
 		t.Fatalf("BodyPreview = %q", req.BodyPreview)
 	}
-	if netSum.TotalWSFrames != 1 || netSum.WSFrames[0].URL != "<pre-existing-ws>" {
+	if netSum.TotalWSFrames != 2 || netSum.WSFrames[0].URL != "<pre-existing-ws>" || netSum.WSFrames[1].URL != "ws://example.test/?token=<redacted>" || netSum.WSFrames[1].Direction != "sent" {
 		t.Fatalf("WSFrames = %+v", netSum.WSFrames)
 	}
-	if conSum == nil || len(conSum.Entries) != 1 || conSum.Entries[0].Text != "hello-voodoo" {
+	if conSum == nil || len(conSum.Entries) != 3 || conSum.Entries[0].Text != "hello-voodoo" || conSum.Entries[1].Source != "https://example.test/?sig=<redacted>:4" || conSum.Entries[2].Source != "https://example.test/src:8" || conSum.Entries[2].Text != "undefined {x: y} [1]" {
 		t.Fatalf("ConsoleSummary = %+v", conSum)
 	}
 }
@@ -327,5 +348,143 @@ func TestBuildBundleDeterministicRev(t *testing.T) {
 	if b1 != b2 || !strings.Contains(b1, rev) || !strings.Contains(b1, "voodoo://hud.js") ||
 		!strings.Contains(b1, `"app":"discord"`) || !strings.Contains(b1, `"http://127.0.0.1:17890"`) {
 		t.Fatalf("unexpected bundle output")
+	}
+}
+
+func TestSelectedRunner(t *testing.T) {
+	page := target.CDPTarget{Type: "page", ID: "exact-tab", URL: "chrome://dino/"}
+	for _, tc := range []struct {
+		app, tab       string
+		isolated, want bool
+	}{{"chrome", page.ID, true, true}, {"chrome", "", true, false}, {"chrome", "exact", true, false}, {"chrome", page.ID, false, false}, {"edge", page.ID, true, false}} {
+		res := &target.AttachResult{AppID: tc.app, Isolated: tc.isolated, Targets: []target.CDPTarget{page}}
+		err := SelectTab(t.Context(), res, target.AttachOptions{Tab: tc.tab}, true)
+		if (err == nil) != tc.want {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+	for _, url := range []string{page.URL, "chrome-error://chromewebdata/", "chrome://settings/", "chrome://dino/?x=1"} {
+		page.URL = url
+		if isEligiblePageTarget(page) || url != "chrome://dino/" && (selectedRunner(page, page.ID, true) || ValidateURL(url) == nil) {
+			t.Error("unexpected internal page", url)
+		}
+	}
+}
+
+func TestInspectionBounds(t *testing.T) {
+	if isTextExchange("Image", "image/jpeg") || !isTextExchange("Other", "application/json") || isTextExchange("XHR", "application/octet-stream") {
+		t.Fatal("body classification")
+	}
+	if x := truncatePreview("  🚀🚀🚀\r\n", 4); x != "🚀🚀🚀" {
+		t.Fatal(x)
+	}
+	if x := truncatePreview("Đường🚀", 5); x != "Đư..." {
+		t.Fatal(x)
+	}
+	if x := extractPrintableTokens([]byte("alpha\x00beta\x00gamma"), 4, 1); len(x) != 1 || x[0] != "alpha" {
+		t.Fatal(x)
+	}
+	if n, s := summarizeWSFrame(2, "!"); n != 1 || s != "!" {
+		t.Fatal(n, s)
+	}
+	if n, s := summarizeWSFrame(2, strings.Repeat("A", 80)); n != 60 || !strings.Contains(s, "hex:"+strings.Repeat("0", 48)+"]") {
+		t.Fatal(n, s)
+	}
+	if got := redactQueryPairs("flag&%zz=bad&%74oken=private"); got != "flag&%zz=bad&%74oken=<redacted>" {
+		t.Fatal(got)
+	}
+	h := map[string]any{"X-ignore": "none"}
+	if compactHeaders(h) != nil {
+		t.Fatal("unlisted header")
+	}
+	for i := range 12 {
+		h["X-KEY-"+string(rune('a'+i))] = "not for logs"
+	}
+	if got := compactHeaders(h); len(got) != 10 || got["X-KEY-a"] != "<redacted>" {
+		t.Fatal(got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := captureSessionEvents(ctx, &CDPClient{}, "", time.Second, false, false); err != context.Canceled {
+		t.Fatal(err)
+	}
+}
+
+func TestInFlightCallsOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		for i := 0; i < 11; i++ {
+			_, raw, err := c.Read(ctx)
+			if err != nil {
+				return
+			}
+			var req cdpRequest
+			if err = json.Unmarshal(raw, &req); err != nil {
+				return
+			}
+			if i < 3 {
+				data := []string{
+					`{"id":1,"error":{"code":-1,"message":"Cannot find context","data":"first attempt"}}`,
+					`{"id":2,"result":{"result":{"value":42}}}`,
+					`{"id":3,"error":{"code":-2,"message":"request failed"}}`,
+				}
+				if i == 0 {
+					_ = c.Write(ctx, websocket.MessageText, []byte("{"))
+				}
+				if c.Write(ctx, websocket.MessageText, []byte(data[i])) != nil {
+					return
+				}
+			}
+		}
+	}))
+	defer server.Close()
+	c, err := DialCDP(ctx, "ws"+strings.TrimPrefix(server.URL, "http"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var got int
+	if err = evalScriptWithRetry(ctx, c, "target", "42", &got, 2); err != nil || got != 42 {
+		t.Fatal(got, err)
+	}
+	if err = c.Call(ctx, "", "fail", nil, nil); err == nil || err.Error() != "CDP -2: request failed" {
+		t.Fatal(err)
+	}
+	if err = c.Call(ctx, "", "bad", func() {}, nil); err == nil {
+		t.Fatal("unencodable request")
+	}
+	errs := make(chan error, 8)
+	for range 8 {
+		go func() { errs <- c.Call(ctx, "", "wait", nil, nil) }()
+	}
+	for range 8 {
+		if err := <-errs; err == nil || ctx.Err() != nil {
+			t.Fatal("pending request was lost", err)
+		}
+	}
+	select {
+	case <-c.Done():
+	case <-ctx.Done():
+		t.Fatal("reader did not exit")
+	}
+	if _, err = waitEligiblePages(ctx, c, "", time.Second, false); err == nil {
+		t.Fatal("closed transport")
+	}
+	if _, _, err := captureSessionEvents(ctx, c, "", time.Second, true, false); err == nil {
+		t.Fatal("missing network error")
+	}
+	if _, _, err := captureSessionEvents(ctx, c, "", time.Second, false, true); err == nil {
+		t.Fatal("missing console error")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.pending) != 0 {
+		t.Fatal("calls survived shutdown")
 	}
 }
