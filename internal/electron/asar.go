@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -190,16 +191,13 @@ func (d *Driver) Undo(ctx context.Context, app target.App, opts target.UndoOptio
 	if rec.BackupPath != "" {
 		_, statErr := os.Lstat(rec.BackupPath)
 		if statErr == nil || recorded {
-			relaunched, err := stopRunningForPatch(app, opts.Relaunch, filepath.Base(rec.TargetPath))
+			receipt, err := undoReceipt(ctx, rec, recorded)
 			if err != nil {
 				return nil, err
 			}
-			receipt := patchReceipt{PatchRecord: rec}
-			if !recorded {
-				receipt.OrigSHA256, err = fileSHA256(rec.BackupPath)
-				if err != nil {
-					return nil, err
-				}
+			relaunched, err := stopRunningForPatch(app, opts.Relaunch, filepath.Base(rec.TargetPath))
+			if err != nil {
+				return nil, err
 			}
 			if err := receipt.restore(ctx); err != nil {
 				return nil, err
@@ -297,9 +295,6 @@ func patchAsarFile(ctx context.Context, appID, asarPath, scriptPath, bundle stri
 	tmpPath := outFile.Name()
 	defer os.Remove(tmpPath)
 	defer outFile.Close()
-	if err := outFile.Chmod(0644); err != nil {
-		return target.PatchRecord{}, err
-	}
 
 	bakFile, err := os.Open(source)
 	if err != nil {
@@ -328,7 +323,7 @@ func patchAsarFile(ctx context.Context, appID, asarPath, scriptPath, bundle stri
 	if _, err := mw.Write(newPkgBytes); err != nil {
 		return target.PatchRecord{}, err
 	}
-	if err := outFile.Sync(); err != nil {
+	if err := syncReplacement(outFile, asarPath); err != nil {
 		return target.PatchRecord{}, err
 	}
 	if err := outFile.Close(); err != nil {
@@ -342,7 +337,7 @@ func patchAsarFile(ctx context.Context, appID, asarPath, scriptPath, bundle stri
 		PatchedSHA256: hex.EncodeToString(hasher.Sum(nil)),
 		ScriptPath:    scriptPath,
 	}
-	return rec, commitPatch(ctx, rec, func() error { return os.Rename(tmpPath, asarPath) })
+	return rec, commitPatch(ctx, rec, func() error { return publishPatch(tmpPath, asarPath) })
 }
 
 func encodeAsarPickle(hdr asarHeader) ([]byte, error) {
@@ -606,9 +601,6 @@ func writeVerified(path string, src io.Reader, wantSHA string) error {
 	}
 	defer os.Remove(dst.Name())
 	defer dst.Close()
-	if err = dst.Chmod(0644); err != nil {
-		return err
-	}
 	h := sha256.New()
 	if _, err = io.Copy(io.MultiWriter(dst, h), src); err != nil {
 		return err
@@ -616,11 +608,55 @@ func writeVerified(path string, src io.Reader, wantSHA string) error {
 	if hex.EncodeToString(h.Sum(nil)) != wantSHA {
 		return fmt.Errorf("SHA-256 verification failed copying %s", path)
 	}
-	if err = dst.Sync(); err != nil {
+	if err = syncReplacement(dst, path); err != nil {
 		return err
 	}
 	if err = dst.Close(); err != nil {
 		return err
 	}
-	return os.Rename(dst.Name(), path)
+	return publishPatch(dst.Name(), path)
+}
+
+// Keep newly created backups and boot files private. A replacement must
+// preserve the installed file's permissions instead of making it public.
+func syncReplacement(tmp *os.File, path string) error {
+	info, err := os.Lstat(path)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", path)
+		}
+		if err := tmp.Chmod(info.Mode().Perm()); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return tmp.Sync()
+}
+
+func publishPatch(tmp, path string) error {
+	if strings.HasSuffix(path, ".orig.bak") {
+		// Publish only complete, synced bytes. A competing backup must
+		// survive even if it appeared after our initial existence check.
+		if err := os.Link(tmp, path); err != nil {
+			return err
+		}
+	} else if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return syncPatchDir(path)
+}
+
+// On Unix the directory entry must be durable before replacing the target
+// or removing the last backup. Windows does not support directory fsync.
+func syncPatchDir(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }

@@ -50,6 +50,9 @@ func commitPatch(ctx context.Context, rec target.PatchRecord, replace func() err
 	}
 	if r.Previous == rec.OrigSHA256 {
 		err = copyFileVerified(rec.TargetPath, rec.BackupPath, rec.OrigSHA256)
+		if errors.Is(err, os.ErrExist) {
+			return errors.Join(err, wal.Release(context.WithoutCancel(ctx), id))
+		}
 	}
 	if err == nil {
 		err = replace()
@@ -67,10 +70,43 @@ func commitPatch(ctx context.Context, rec target.PatchRecord, replace func() err
 	return errors.Join(err, wal.Release(cleanup, id))
 }
 
-func RecoverPatch(ctx context.Context, c journal.ResourceClaim) error {
+func decodePatch(c journal.ResourceClaim) (patchReceipt, error) {
 	var r patchReceipt
-	if json.Unmarshal(c.Receipt, &r) != nil || c.Target != r.AppID || c.ID != patchID(r.TargetPath) || r.PatchedSHA256 == "" || r.OrigSHA256 == "" {
-		return errors.New("invalid Electron patch receipt")
+	if c.Kind != "asar" || json.Unmarshal(c.Receipt, &r) != nil || c.Target != r.AppID || c.ID != patchID(r.TargetPath) || r.PatchedSHA256 == "" || r.OrigSHA256 == "" {
+		return patchReceipt{}, errors.New("invalid Electron patch receipt")
+	}
+	return r, nil
+}
+
+// The WAL precedes both the installation change and patches.json. If the
+// latter is missing or stale after a crash, never learn the expected digest
+// from the very backup that we need to authenticate.
+func undoReceipt(ctx context.Context, rec target.PatchRecord, recorded bool) (patchReceipt, error) {
+	claims, err := journal.Default().Pending(ctx)
+	if err != nil {
+		return patchReceipt{}, err
+	}
+	id := patchID(rec.TargetPath)
+	for _, c := range claims {
+		if c.ID == id {
+			if c.Target != rec.AppID {
+				return patchReceipt{}, errors.New("patch belongs to a different app")
+			}
+			return decodePatch(c)
+		}
+	}
+	if !recorded {
+		// Legacy installations without a journal still require boot marker
+		// validation in restore.
+		rec.OrigSHA256, err = fileSHA256(rec.BackupPath)
+	}
+	return patchReceipt{PatchRecord: rec}, err
+}
+
+func RecoverPatch(ctx context.Context, c journal.ResourceClaim) error {
+	r, err := decodePatch(c)
+	if err != nil {
+		return err
 	}
 	return r.restore(ctx)
 }
@@ -144,6 +180,9 @@ func (r patchReceipt) restore(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+	if err := syncPatchDir(r.TargetPath); err != nil {
+		return err
 	}
 	if err := target.DeletePatch(r.AppID); err != nil {
 		return err
