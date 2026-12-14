@@ -1,0 +1,7 @@
+/voodoo-driver-vm.exe
+/testdata/fixture/e2e-*/
+/testdata/fixture/*.class
+/testdata/fixture/Fixture.h
+/testdata/fixture/*.dll
+/testdata/fixture/*-fixture.exe
+/testdata/fixture/dotnet-fixture.runtimeconfig.json

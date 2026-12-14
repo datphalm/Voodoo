@@ -119,6 +119,18 @@ func run(argv []string) (err error) {
 	var options []string
 	var demo func(client) error
 	switch name {
+	case "vm":
+		if len(argv) != 2 {
+			return errors.New("usage: demo vm jvm|python|dotnet|unreal|unity")
+		}
+		switch argv[1] {
+		case "jvm", "python", "dotnet", "unreal", "unity":
+		default:
+			return errors.New("unknown VM backend")
+		}
+		node = "root"
+		options = []string{"-backend", argv[1]}
+		demo = func(c client) error { return managed(c, argv[1]) }
 	case "gfx":
 		if len(argv) != 2 || green[argv[1]] == "" {
 			return errors.New("usage: demo gfx dx11|vulkan|opengl")
