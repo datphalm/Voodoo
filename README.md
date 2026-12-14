@@ -59,10 +59,11 @@ Run the [launchers](scripts/demos/) from a checkout on Windows with PowerShell 5
 
 ### 1. Rewind Chrome from Notepad
 
-<!-- Showcase 1 -->
+<!-- Showcase 1
 <p align="center">
   <img src="https://github.com/user-attachments/assets/0d861b3d-eeaa-4756-936e-0307ce72291b" alt="Chrome runner rewinding after a crash while Notepad supplies commands" width="820" />
 </p>
+-->
 
 Start the [runner adapter](mods/dino-multiverse/) with Chrome and Notepad installed. Press **Space** in Chrome. Type `night` in the new Notepad document and press Enter. After a crash, press **R** in Chrome to try the jump again.
 
@@ -70,14 +71,15 @@ Start the [runner adapter](mods/dino-multiverse/) with Chrome and Notepad instal
 powershell -NoProfile -File .\scripts\demos\demo-dino.ps1 -ChromeDino
 ```
 
-To detach the mod, run `voodoo undo --mod dino-multiverse --app chrome --isolated`.
+To detach the mod, run `.\voodoo.exe undo --mod dino-multiverse --app chrome --isolated`.
 
 ### 2. Dock a live window
 
-<!-- Showcase 2 -->
+<!-- Showcase 2
 <p align="center">
   <img src="https://github.com/user-attachments/assets/bca43b50-0865-4998-947f-d349219ec83d" alt="A DWM thumbnail docked inside Windows Terminal" width="820" />
 </p>
+-->
 
 [Window Portal](mods/window-portal/) tracks a live thumbnail as its host moves. The launcher creates two demo windows and detaches the thumbnail at the end.
 
@@ -87,10 +89,11 @@ powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1
 
 ### 3. Switch WebGL passes
 
-<!-- Showcase 3 -->
+<!-- Showcase 3
 <p align="center">
   <img src="https://github.com/user-attachments/assets/461486b4-0225-4d34-8a9b-1498a79cb950" alt="A 3D scene switching between X-ray, CRT and wireframe passes" width="820" />
 </p>
+-->
 
 Open the [local shader scene](mods/canvas-xray-shader/) in an isolated Chrome profile. Press **1** for X-ray, **2** for CRT, **3** for wireframe or **0** for the original view.
 
@@ -98,14 +101,15 @@ Open the [local shader scene](mods/canvas-xray-shader/) in an isolated Chrome pr
 powershell -NoProfile -File .\scripts\demos\demo-shader-xray.ps1
 ```
 
-Run `voodoo undo --mod canvas-xray-shader --app chrome --isolated` to remove the mod.
+Run `.\voodoo.exe undo --mod canvas-xray-shader --app chrome --isolated` to remove the mod.
 
 ### 4. Pair in VS Code without extensions
 
-<!-- Showcase 4 -->
+<!-- Showcase 4
 <p align="center">
   <img src="https://github.com/user-attachments/assets/392946a2-ffd2-4933-9dfa-aeccf1be986a" alt="Two VS Code windows sharing text and peer cursors" width="820" />
 </p>
+-->
 
 Use a standard Windows installation of VS Code desktop. The [co-op launcher](scripts/demos/demo-vscode-coop.ps1) opens two isolated workbenches with extensions disabled. Type in either [shared scratchpad](mods/vscode-live-coop/) to send edits and cursors through a local `voodoo relay` room.
 
