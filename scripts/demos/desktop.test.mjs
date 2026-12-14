@@ -3,6 +3,52 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { webcrypto } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+if (process.platform === "win32") test("demo cleanup only removes its own profile and selected mods", () => {
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", String.raw`
+    $ErrorActionPreference = "Stop"
+    . ./common.ps1
+    $calls = [Collections.Generic.List[string]]::new()
+    function Invoke-Voodoo($Voodoo, $Arguments) {
+        switch ($Arguments[0]) {
+            "sidecar" { return @{ running = $true } }
+            "top" { return @{ targets = @(
+                @{ id = "local"; mods = @("window-portal") }
+                @{ id = "chrome:isolated"; mods = @("dino-multiverse") }
+                @{ id = "chrome"; mods = @("other") }
+            ) } }
+            "undo" { $calls.Add(($Arguments -join " ")) }
+        }
+    }
+    Clear-VoodooLocalDemo fixture
+    Clear-VoodooChromeDemo fixture
+    if ($calls.Count -ne 2 -or $calls[0] -ne "undo --mod window-portal --app local" -or
+        $calls[1] -ne "undo --mod dino-multiverse --app chrome --isolated") { throw "Unexpected rollback $calls" }
+
+    $base = [IO.Path]::GetTempPath()
+    $root = Join-Path $base ("voodoo-code-" + [guid]::NewGuid().ToString("N"))
+    $other = Join-Path $base ("other-" + [guid]::NewGuid().ToString("N"))
+    [void][IO.Directory]::CreateDirectory($other)
+    [void][IO.Directory]::CreateDirectory($root)
+    try {
+        try { Remove-VoodooDemoDirectory $other; throw "Accepted unrelated profile" }
+        catch { if ($_.Exception.Message -notlike "Unexpected demo directory *") { throw } }
+        $link = Join-Path $root "profile"
+        $null = New-Item -ItemType Junction -Path $link -Target $other
+        try {
+            try { Remove-VoodooDemoDirectory $root; throw "Accepted a junction" }
+            catch { if ($_.Exception.Message -notlike "Linked demo directory *") { throw } }
+        } finally { [IO.Directory]::Delete($link) }
+        Remove-VoodooDemoDirectory $root
+        if ((Test-Path -LiteralPath $root) -or !(Test-Path -LiteralPath $other)) { throw "Unexpected deletion" }
+    } finally {
+        if (Test-Path -LiteralPath $root) { [IO.Directory]::Delete($root) }
+        [IO.Directory]::Delete($other)
+    }
+  `], { cwd: fileURLToPath(new URL(".", import.meta.url)), timeout: 30000 });
+});
 
 const source = path => readFileSync(new URL("../../" + path, import.meta.url), "utf8");
 

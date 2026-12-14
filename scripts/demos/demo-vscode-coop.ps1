@@ -42,7 +42,7 @@ function Open-PairWindow($pair) {
     }
     [IO.File]::WriteAllText((Join-Path $settings 'settings.json'), ($prefs | ConvertTo-Json))
     $extensions = Join-Path $pair.Root 'extensions'
-    $argsList = @('attach', $Code, '--isolated', '--timeout', '30s', '--json', '--',
+    $argsList = @('attach', $Code, '--isolated', '--port', (Get-VoodooDemoPort), '--timeout', '30s', '--json', '--',
         '--new-window', '--disable-extensions', "--extensions-dir=$extensions", '--disable-telemetry',
         "--shared-data-dir=$($pair.Root)\shared", "--agent-plugins-dir=$($pair.Root)\plugins",
         "--agents-user-data-dir=$($pair.Root)\agents", "--agents-extensions-dir=$($pair.Root)\agent-extensions",
@@ -152,13 +152,6 @@ try {
         } finally { $pair.Process.Dispose() }
     }
     if ($failures) { throw "Cleanup failed. Retained $root. $($failures -join ' ')" }
-    # A utility process may briefly keep its profile log open on exit.
-    for ($retry = 0; Test-Path -LiteralPath $root; $retry++) {
-        try { Remove-VoodooDemoDirectory $root }
-        catch [IO.IOException] {
-            if ($retry -ge 90) { throw }
-            Start-Sleep -Milliseconds 500
-        }
-    }
+    Remove-VoodooDemoDirectory $root
 }
 if ($Verify) { [ordered]@{mod='vscode-live-coop'; peers=2; restored=$true} | ConvertTo-Json -Compress }

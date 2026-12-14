@@ -21,16 +21,23 @@ function Invoke-Tool($name, $params) {
 }
 
 function Send-Counts($room, $counts) {
-    if ($room.url -notmatch '^ws://127\.0\.0\.1:[0-9]+$' -or $room.code -cnotmatch '^[A-Z0-9]{6}$') { throw 'Invalid local room' }
+    if ($room.url -notmatch '^ws://127\.0\.0\.1:[0-9]+$' -or $room.code -cnotmatch '^[A-Z0-9]{6}$' -or
+        $room.roomToken -cnotmatch '^v1\.[A-Za-z0-9_-]{43}$') { throw 'Invalid local room' }
     $timeout = [Threading.CancellationTokenSource]::new(5000)
     $token = $timeout.Token
     $sender = [Net.WebSockets.ClientWebSocket]::new()
     $reader = [Net.WebSockets.ClientWebSocket]::new()
     $buf = [ArraySegment[byte]]::new([byte[]]::new(4096))
     function Receive-Frame($socket) {
-        $frame = $socket.ReceiveAsync($buf,$token).GetAwaiter().GetResult()
-        if (!$frame.EndOfMessage -or !$frame.Count) { throw 'Unexpected room frame' }
-        [Text.Encoding]::UTF8.GetString($buf.Array,0,$frame.Count) | ConvertFrom-Json
+        $count = 0
+        do {
+            if ($count -ge $buf.Count) { throw 'Room frame too large' }
+            $chunk = [ArraySegment[byte]]::new($buf.Array,$count,$buf.Count-$count)
+            $frame = $socket.ReceiveAsync($chunk,$token).GetAwaiter().GetResult()
+            if ($frame.MessageType -ne 'Text') { throw 'Expected a text room frame' }
+            $count += $frame.Count
+        } until ($frame.EndOfMessage)
+        [Text.Encoding]::UTF8.GetString($buf.Array,0,$count) | ConvertFrom-Json
     }
     try {
         foreach ($peer in $sender,$reader) {
@@ -61,16 +68,23 @@ $tape = @{exchanges=@(
     @{path=$prefix+'sample.pb'; contentType='application/x-protobuf'; body='CBUSBlNhbXBsZQ=='}
 )}
 $path = [IO.Path]::GetTempFileName()
+$server = $null
 $owned = $applied = $replay = $relay = $false
 try {
     [IO.File]::WriteAllText($path,($tape | ConvertTo-Json -Depth 5 -Compress))
-    $owned = !(Invoke-Voodoo sidecar start).reused
+    $server = Invoke-Voodoo sidecar start
+    $owned = !$server.reused
     $fixture = Invoke-Voodoo replay serve $path
     $replay = $true
+    if ($fixture.url -notmatch '^http://127\.0\.0\.1:\d+$') { throw 'Expected a loopback replay server' }
     $url = $fixture.url + $prefix
     if ($CheckOnly) {
         Add-Type -AssemblyName System.Net.Http
-        $http = [Net.Http.HttpClient]::new()
+        $handler = [Net.Http.HttpClientHandler]::new()
+        $handler.AllowAutoRedirect = $false
+        $handler.UseProxy = $false
+        $http = [Net.Http.HttpClient]::new($handler)
+        $http.Timeout = [TimeSpan]::FromSeconds(8)
         try {
             $module = $http.GetByteArrayAsync($url+'scale.wasm').GetAwaiter().GetResult()
             $sample = $http.GetByteArrayAsync($url+'sample.pb').GetAwaiter().GetResult()
@@ -103,6 +117,9 @@ try {
 } finally {
     Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
     $failures = @()
+    if ($server -and (Invoke-Voodoo sidecar status).pid -ne $server.pid) {
+        throw 'Sidecar changed during the demo. Leaving the new session untouched.'
+    }
     if ($applied) { try { $null = Invoke-Voodoo undo --mod cross-app-graft --app chrome --isolated } catch { $failures += $_ } }
     if ($relay) { try { $null = Invoke-Voodoo relay leave } catch { $failures += $_ } }
     if ($replay) { try { $null = Invoke-Voodoo replay stop } catch { $failures += $_ } }

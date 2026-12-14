@@ -148,11 +148,8 @@ function Clear-VoodooLocalDemo {
     if ($expose.running) {
         Exit-VoodooDemo "active local expose gateway detected; run 'voodoo undo local' first."
     }
-    if ($local.Count -gt 0) {
-        foreach ($m in $activeMods) {
-            $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('undo', '--mod', $m, '--app', 'local')
-        }
-        $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('undo', 'local')
+    foreach ($m in $activeMods) {
+        $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('undo', '--mod', $m, '--app', 'local')
     }
 }
 
@@ -174,13 +171,24 @@ function Clear-VoodooChromeDemo {
             Exit-VoodooDemo "active session on chrome:isolated; run 'voodoo undo chrome --isolated' first."
         }
     }
-    if ($activeMods.Count -gt 0) {
-        $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('undo', 'chrome', '--isolated')
+    foreach ($m in $activeMods) {
+        $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('undo', '--mod', $m, '--app', 'chrome', '--isolated')
     }
 }
 
+# Concurrent disposable launches can otherwise race for the first default port.
+# The CLI also checks availability and ownership after the browser starts.
+function Get-VoodooDemoPort {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try {
+        $listener.Start()
+        return $listener.LocalEndpoint.Port
+    } finally { $listener.Stop() }
+}
+
 function Start-VoodooPage {
-    param([Parameter(Mandatory)][string] $Voodoo, [Parameter(Mandatory)][uri] $Url, [string] $Mod, [switch] $Headless)
+    param([Parameter(Mandatory)][string] $Voodoo, [Parameter(Mandatory)][uri] $Url, [string] $Mod,
+        [switch] $Headless, [int] $Port = 0)
     if ($Mod) {
         Clear-VoodooChromeDemo -Voodoo $Voodoo
     }
@@ -208,10 +216,11 @@ function Start-VoodooPage {
                 [IO.File]::WriteAllText($tapePath, (@{exchanges = @($exchange)} | ConvertTo-Json -Depth 4 -Compress))
                 $server = Invoke-Voodoo $Voodoo @('replay', 'serve', $tapePath)
                 $serve = $true
+                if ($server.url -notmatch '^http://127\.0\.0\.1:\d+$') { throw 'Expected a local replay server.' }
                 $Url = [uri]($server.url + '/' + $query + $Url.Fragment)
             } finally { Remove-Item -LiteralPath $tapePath -Force -ErrorAction SilentlyContinue }
         }
-        $flags = @('attach', 'chrome', '--isolated', '--url', $Url.AbsoluteUri, '--json', '--',
+        $flags = @('attach', 'chrome', '--isolated', '--port', $Port, '--url', $Url.AbsoluteUri, '--json', '--',
                    '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion')
         if ($Headless) { $flags += '--headless=new' }
         $output = & $Voodoo @flags
@@ -221,7 +230,7 @@ function Start-VoodooPage {
         if ($Mod) {
             $null = Invoke-Voodoo $Voodoo @('apply', $Mod, 'chrome', '--lock', '--isolated', '--tab', $result.targets[0].id)
         }
-        return [pscustomobject]@{ Tab = $result.targets[0].id; Pid = $result.pid; Url = $Url.AbsoluteUri }
+        return [pscustomobject]@{ Tab = $result.targets[0].id; Pid = $result.pid; Url = $Url.AbsoluteUri; Reused = [bool]$result.reused }
     } finally {
         if ($serve) { $null = Invoke-Voodoo $Voodoo @('replay', 'stop') }
     }
@@ -235,7 +244,6 @@ function Start-VoodooDocument {
     [IO.File]::WriteAllText($file, $Text)
     $null = Start-Process -FilePath notepad.exe -ArgumentList ('"' + $file + '"') -WindowStyle Normal
     $expected = (ConvertTo-VoodooLF $Text).TrimEnd()
-    $clock = [Diagnostics.Stopwatch]::StartNew()
     $until = [datetime]::UtcNow.AddSeconds(20)
     do {
         Start-Sleep -Milliseconds 150
@@ -244,13 +252,9 @@ function Start-VoodooDocument {
         $wins = @([VoodooDemoWin32]::ListVisible([int[]]$pids))
         if ($wins.Count -eq 0) { continue }
         $titleWins = @($wins | Where-Object { $_.Title -and $_.Title.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
-        if ($clock.Elapsed.TotalSeconds -ge 1.5) {
-            $otherWins = @($wins | Where-Object { $_.ClassName -eq 'Notepad' -and (!$_.Title -or $_.Title.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -lt 0) })
-            $candidates = @($titleWins) + @($otherWins)
-        } else {
-            $candidates = @($titleWins)
-        }
-        foreach ($w in $candidates) {
+        # Never read values from unrelated Notepad windows while looking for
+        # the one opened for this randomly named temporary document.
+        foreach ($w in $titleWins) {
             $nodes = @()
             $prevEap = $ErrorActionPreference
             try {
@@ -288,7 +292,7 @@ function Start-VoodooDocument {
             }
         }
     } until ([datetime]::UtcNow -gt $until)
-    throw "Could not identify the Notepad editor for $name."
+    throw "Could not identify the Notepad editor for $name. Close the temporary tab and remove $file."
 }
 
 function Remove-VoodooDemoDirectory {
@@ -299,12 +303,20 @@ function Remove-VoodooDemoDirectory {
         throw "Unexpected demo directory $target"
     }
     # Windows PowerShell 5 can follow directory junctions while recursing.
-    $dirs = [Collections.Generic.Stack[string]]::new()
-    $dirs.Push($target)
-    while ($dirs.Count) {
-        $dir = $dirs.Pop()
-        if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) { throw "Linked demo directory $dir" }
-        foreach ($child in [IO.Directory]::EnumerateDirectories($dir)) { $dirs.Push($child) }
+    # A helper process may briefly keep a profile log open during shutdown.
+    for ($retry = 0; Test-Path -LiteralPath $target; $retry++) {
+        try {
+            $dirs = [Collections.Generic.Stack[string]]::new()
+            $dirs.Push($target)
+            while ($dirs.Count) {
+                $dir = $dirs.Pop()
+                if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) { throw "Linked demo directory $dir" }
+                foreach ($child in [IO.Directory]::EnumerateDirectories($dir)) { $dirs.Push($child) }
+            }
+            Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop
+        } catch [IO.IOException] {
+            if ($retry -ge 90) { throw }
+            Start-Sleep -Milliseconds 500
+        }
     }
-    Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop
 }
