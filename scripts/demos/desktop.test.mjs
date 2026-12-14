@@ -1,0 +1,186 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { webcrypto } from "node:crypto";
+
+const source = path => readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+
+// Run the real injected lifecycle with deterministic transports and no desktop.
+class Element extends EventTarget {
+  children = [];
+  dataset = {};
+  style = { setProperty(k, v) { this[k] = v; } };
+  classList = { toggle() {} };
+  value = "";
+  scrollLeft = 0; scrollTop = 0;
+  offsetTop = 30; offsetLeft = 16;
+  clientWidth = 400; clientHeight = 200;
+  selectionStart = 0; selectionEnd = 0;
+  setAttribute(key, value) { this[key] = value; }
+  getAttribute(key) { return this[key]; }
+  setSelectionRange(start, end, direction) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+    this.selectionDirection = direction;
+  }
+  append(...els) { for (const el of els) this.appendChild(el); }
+  prepend(el) { el.remove(); this.children.unshift(el); el.parent = this; }
+  appendChild(el) { el.remove(); this.children.push(el); el.parent = this; return el; }
+  replaceChildren(...els) { this.children.length = 0; this.append(...els); }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter(e => e !== this);
+    this.parent = null;
+  }
+  get firstChild() { return this.children[0]; }
+}
+
+async function mount(id, customize = () => {}) {
+  const document = Object.assign(new EventTarget(), {
+    head: new Element(), body: new Element(),
+    getElementById: name => document.body.children.find(el => el.id === name),
+    createElement: () => new Element(), createElementNS: () => new Element()
+  });
+  const window = new EventTarget();
+  window.top = window;
+  const tasks = new Set();
+  const schedule = fn => { tasks.add(fn); return fn; };
+  const clear = fn => tasks.delete(fn);
+  const context = {
+    document, window, AbortController, performance, crypto: webcrypto, TextEncoder, btoa,
+    location: { protocol: "vscode-file:", hostname: "vscode-app", pathname: "/workbench.html" },
+    setInterval: schedule, clearInterval: clear, setTimeout: schedule, clearTimeout: clear,
+    requestAnimationFrame: schedule, cancelAnimationFrame: clear
+  };
+  const handlers = new Map();
+  const room = {
+    self: { id: "self" }, ready: Promise.resolve(), outbox: [], closed: false,
+    peers: () => [], close() { this.closed = true; },
+    on(event, callback) { handlers.set(event, callback); },
+    send(data, options) {
+      if (this.closed) return false;
+      this.outbox.push({ data: structuredClone(data), ...options });
+      return true;
+    },
+    emit(event, data, msg = { from: "vr_bridge" }) { return handlers.get(event)?.(data, msg); }
+  };
+  const payload = runInNewContext(source("internal/cdp/payload.js"), context);
+  const script = runInNewContext("(async voodoo => {\n" + source("mods/" + id + "/mod.js") + "\n})", context);
+  const result = await payload("rev", "mod.js", api => {
+    api.room = () => room;
+    customize({ api, context, room });
+    return script(api);
+  }, { mod: id, owner: "fixture", app: "code" });
+  assert.equal(result.ok, true, result.error);
+  return { room, tasks, context, document, panel: document.body.firstChild, undo() {
+    window.__voodoo.teardown();
+    assert.deepEqual(document.body.children, []);
+    assert.deepEqual(document.head.children, []);
+    assert.equal(tasks.size, 0);
+    assert.equal(window.__voodoo, undefined);
+  } };
+}
+
+async function pair(t) {
+  const peers = await Promise.all([mount("vscode-live-coop"), mount("vscode-live-coop")]);
+  for (const p of peers) {
+    p.status = p.panel.children[0].children[1];
+    [p.input, , p.caret] = p.panel.children[1].children;
+    p.edit = (pos, remove, text) => {
+      p.input.value = p.input.value.slice(0, pos) + text + p.input.value.slice(pos + remove);
+      p.input.setSelectionRange(pos + text.length, pos + text.length);
+      p.input.dispatchEvent(new Event("input"));
+    };
+    t.after(() => {
+      p.undo();
+      assert.equal(p.room.closed, true);
+      p.room.outbox.length = 0;
+      p.edit(0, 0, "stale");
+      assert.equal(p.room.outbox.length, 0);
+    });
+  }
+  function flush() {
+    let steps = 0;
+    while (peers.some(p => p.room.outbox.length)) {
+      assert.ok(++steps < 64, "echo loop");
+      peers.forEach(({ room }, index) => {
+        for (const frame of room.outbox.splice(0)) {
+          assert.ok(Buffer.byteLength(JSON.stringify(frame)) < 64000);
+          peers[1 - index].room.emit(frame.event, frame.data);
+        }
+      });
+    }
+  }
+  flush();
+  for (const p of peers) {
+    assert.equal(p.input.readOnly, false);
+    assert.equal(p.status.textContent, "Live");
+    assert.equal(p.caret.hidden, false);
+  }
+  return [...peers, flush];
+}
+
+test("VS Code peers converge on simultaneous Unicode edits and retain local carets", async t => {
+  const [a, b, flush] = await pair(t);
+  const start = a.input.value;
+  a.edit(0, 0, "🌲\n");
+  b.edit(start.length, 0, "\n你好");
+  flush();
+  assert.equal(a.input.value, "🌲\n" + start + "\n你好");
+  assert.equal(a.input.value, b.input.value);
+  assert.equal(a.input.selectionStart, 3);
+  assert.equal(b.input.selectionStart, b.input.value.length);
+  a.edit(0, 2, "🌞"); // replacement with a common high surrogate
+  b.edit(0, 0, "β");
+  flush();
+  assert.equal(a.input.value, b.input.value);
+  assert.ok(a.input.value.isWellFormed());
+  assert.ok(a.input.value.includes("🌞") && a.input.value.includes("β"));
+  for (let i = 0; i < 120; i++) {
+    a.edit(0, 0, "A");
+    b.edit(0, 0, "B");
+    flush();
+    assert.equal(a.input.value, b.input.value);
+    assert.ok(/^(AB|BA)/.test(a.input.value));
+  }
+  a.edit(0, 240, "done");
+  b.edit(0, 240, "ok");
+  flush();
+  assert.equal(a.input.value, b.input.value);
+  assert.match(a.input.value, /^(doneok|okdone)/);
+});
+
+test("VS Code defers remote changes through IME composition and bounds frames", async t => {
+  const [a, b, flush] = await pair(t);
+  const old = a.input.value;
+  a.input.dispatchEvent(new Event("compositionstart"));
+  a.edit(0, 0, "ä");
+  b.edit(old.length, 0, "Ü");
+  flush();
+  assert.equal(a.input.value, "ä" + old);
+  a.input.dispatchEvent(new Event("compositionend"));
+  flush();
+  assert.equal(a.input.value, "ä" + old + "Ü");
+  assert.equal(a.input.value, b.input.value);
+  a.edit(0, a.input.value.length, "x".repeat(4096));
+  flush();
+  b.edit(0, 4096, "<".repeat(4096));
+  flush();
+  assert.equal(a.input.value, b.input.value);
+  assert.equal(a.input.value.length, 4096);
+});
+
+test("VS Code rejects invalid anchors without applying foreign text", async t => {
+  const [a, b] = await pair(t);
+  const before = a.input.value;
+  b.edit(0, 0, "unknown");
+  const change = b.room.outbox.find(m => m.data.type === "edit").data;
+  a.room.emit("pad", change, { from: "another-local-app" });
+  assert.equal(a.input.value, before);
+  a.room.emit("pad", { ...change, left: 1000000 });
+  assert.equal(a.input.value, before);
+  assert.equal(a.input.readOnly, true);
+  assert.equal(a.room.closed, true);
+  a.room.emit("pad", change);
+  assert.equal(a.input.value, before);
+});

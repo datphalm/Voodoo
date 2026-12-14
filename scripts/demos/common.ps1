@@ -290,3 +290,21 @@ function Start-VoodooDocument {
     } until ([datetime]::UtcNow -gt $until)
     throw "Could not identify the Notepad editor for $name."
 }
+
+function Remove-VoodooDemoDirectory {
+    param([Parameter(Mandatory)][string] $Path)
+    $temp = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path.TrimEnd('\','/')
+    $target = (Resolve-Path -LiteralPath $Path).Path
+    if ((Split-Path -Parent $target) -ne $temp -or (Split-Path -Leaf $target) -cnotmatch '^voodoo-(code|wish-data|studio-wish)-[a-f0-9]{32}$') {
+        throw "Unexpected demo directory $target"
+    }
+    # Windows PowerShell 5 can follow directory junctions while recursing.
+    $dirs = [Collections.Generic.Stack[string]]::new()
+    $dirs.Push($target)
+    while ($dirs.Count) {
+        $dir = $dirs.Pop()
+        if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) { throw "Linked demo directory $dir" }
+        foreach ($child in [IO.Directory]::EnumerateDirectories($dir)) { $dirs.Push($child) }
+    }
+    Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop
+}
