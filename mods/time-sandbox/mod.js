@@ -39,7 +39,9 @@ slider.setAttribute("aria-label", "Clock offset in minutes");
 const foot = put("footer", "");
 const offset = put("span", "Local time", foot);
 const api = put("button", "Check API", foot);
-api.hidden = location.hostname !== "127.0.0.1" || location.protocol !== "http:";
+const localAPI = location.hostname === "127.0.0.1" && location.protocol === "http:";
+api.hidden = !localAPI;
+let generation = 0;
 let minutes = 0;
 let touched = false;
 function now() { return NativeDate.now() + minutes * 60000; }
@@ -49,6 +51,8 @@ voodoo.patch(window, "Date", Original => new Proxy(Original, {
   get(target, key, receiver) { return key === "now" ? now : Reflect.get(target, key, receiver); }
 }));
 function render() {
+  if (voodoo.signal.aborted) return;
+  if (!panel.isConnected) document.body?.append(panel);
   const date = new NativeDate(now());
   clock.dateTime = date.toISOString();
   clock.textContent = date.toTimeString().slice(0, 8);
@@ -56,6 +60,7 @@ function render() {
   offset.textContent = minutes ? (minutes > 0 ? "+" : "−") + Math.abs(minutes / 60) + " h" : "Local time";
 }
 function change() {
+  generation++;
   touched = true;
   minutes = Number(slider.value);
   api.textContent = "Check API";
@@ -69,19 +74,27 @@ voodoo.listen(reset, "click", () => {
   voodoo.state.delete(slot).catch(() => {});
 });
 voodoo.listen(api, "click", async () => {
-  const current = minutes;
+  if (!localAPI) return;
+  const request = ++generation;
+  let text = "Unavailable";
   try {
-    const reply = await fetch("/api/time?offset=" + current * 60, { signal: voodoo.signal });
-    const json = await reply.json();
-    if (minutes === current) api.textContent = "API " + new NativeDate(json.utc).toTimeString().slice(0, 8);
-  } catch { api.textContent = "Unavailable"; }
+    const url = location.origin + "/api/time?offset=" + minutes * 60;
+    const reply = await fetch(url, { signal: voodoo.signal, redirect: "error" });
+    if (reply.ok) {
+      const date = new NativeDate((await reply.json()).utc);
+      if (Number.isFinite(date.getTime())) text = "API " + date.toTimeString().slice(0, 8);
+    }
+  } catch { /* A denied request leaves the local clock usable. */ }
+  if (request === generation && !voodoo.signal.aborted) api.textContent = text;
 });
 voodoo.state.load(slot).then(value => {
-  if (Number.isInteger(value) && !touched && !voodoo.signal.aborted) {
+  if (Number.isInteger(value) && Math.abs(value) <= 1440 && !touched && !voodoo.signal.aborted) {
+    generation++;
     slider.value = String(value);
     minutes = Number(slider.value);
     render();
   }
 }).catch(() => {});
+voodoo.listen(document, "visibilitychange", render);
 voodoo.interval(render, 500);
 render();
