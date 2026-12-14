@@ -25,7 +25,9 @@ func TestEditorRelay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	// This covers three UIA sessions plus edit, conflict and rollback round
+	// trips. Allow cold Windows COM initialization under concurrent race suites.
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	token := rand.Text() + rand.Text()
 	room, err := relay.Listen(relay.Config{Token: token})
@@ -94,6 +96,9 @@ func TestEditorRelay(t *testing.T) {
 	send("note.cursor", pointer{"Mira", .88, .47, true})
 	send("note.state", map[string]string{"hash": initial.Hash})
 	send("note.edit", map[string]string{"base": initial.Hash})
+	send("note.edit", map[string]any{"base": initial.Hash, "text": nil})
+	send("note.edit", map[string]string{"base": initial.Hash, "text": "X\x00Y"})
+	send("note.edit", map[string]string{"base": initial.Hash, "text": strings.Repeat("é", 4097)})
 	send("note.edit", map[string]string{"base": digest("stale"), "text": "no"})
 	receive("note.conflict")
 	if !s.Status().Conflict || s.Status().Peers != 1 {
