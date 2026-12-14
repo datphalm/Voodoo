@@ -45,7 +45,7 @@
     if (!kind) return;
     c = {
       id:id("c"), kind, gl, draws:0, programs:new Map(), current:null,
-      pass:"", clearRgba:[0,0,0,0], fbo:null, xrayActive:false, glState:null
+      pass:"", clearRgba:null, fbo:null, glState:null
     };
     contexts.set(gl, c);
     remember(canvases,c);
@@ -232,32 +232,29 @@
   }
 
   function enterXray(c) {
-    if (c.xrayActive) return;
     const gl = c.gl, nat = nativeGL.get(c.kind);
     if (!nat || !nat.blendColor || !nat.disable || !nat.enable) return;
     if (!c.glState) {
       c.glState = snapshotGLState(gl);
       if (!c.glState) return;
     }
-    nat.disable.call(gl, gl.DEPTH_TEST);
-    if (nat.depthMask) nat.depthMask.call(gl, false);
-    nat.disable.call(gl, gl.CULL_FACE);
-    nat.enable.call(gl, gl.BLEND);
+    const s = c.glState;
+    if (s.depthTest) nat.disable.call(gl, gl.DEPTH_TEST);
+    if (s.depthMask && nat.depthMask) nat.depthMask.call(gl, false);
+    if (s.cull) nat.disable.call(gl, gl.CULL_FACE);
+    if (!s.blend) nat.enable.call(gl, gl.BLEND);
     nat.blendColor.call(gl, 0.08, 0.08, 0.08, 0.08);
     if (nat.blendFunc) nat.blendFunc.call(gl, gl.CONSTANT_ALPHA, gl.ONE);
     if (nat.blendEquation) nat.blendEquation.call(gl, gl.FUNC_ADD);
-    c.xrayActive = true;
   }
 
   function leaveXray(c) {
-    if (!c || !c.xrayActive) return;
     const gl = c.gl, nat = nativeGL.get(c.kind), s = c.glState;
-    c.xrayActive = false;
     if (!nat || !s) return;
-    if (s.depthTest) nat.enable.call(gl, gl.DEPTH_TEST); else nat.disable.call(gl, gl.DEPTH_TEST);
-    if (nat.depthMask) nat.depthMask.call(gl, !!s.depthMask);
-    if (s.cull) nat.enable.call(gl, gl.CULL_FACE); else nat.disable.call(gl, gl.CULL_FACE);
-    if (s.blend) nat.enable.call(gl, gl.BLEND); else nat.disable.call(gl, gl.BLEND);
+    if (s.depthTest) nat.enable.call(gl, gl.DEPTH_TEST);
+    if (s.depthMask && nat.depthMask) nat.depthMask.call(gl, true);
+    if (s.cull) nat.enable.call(gl, gl.CULL_FACE);
+    if (!s.blend) nat.disable.call(gl, gl.BLEND);
     if (nat.blendFuncSeparate && s.srcRGB !== undefined && s.dstRGB !== undefined) {
       nat.blendFuncSeparate.call(gl, s.srcRGB, s.dstRGB, s.srcA ?? s.srcRGB, s.dstA ?? s.dstRGB);
     }
@@ -272,40 +269,40 @@
   function draw(orig) {
     return function() {
       const c = context(this);
-      let callArgs = arguments;
-      if (c) {
-        c.draws++;
-        if (c.kind !== "2d" && c.fbo === null) {
-          if (c.pass === "xray") {
-            if (!c.xrayActive) enterXray(c);
-          } else if (c.pass === "wireframe" && arguments.length > 0) {
-            const mode = arguments[0];
-            if (mode === this.TRIANGLES) {
-              callArgs = Array.prototype.slice.call(arguments);
-              callArgs[0] = this.LINES;
-            } else if (mode === this.TRIANGLE_STRIP || mode === this.TRIANGLE_FAN) {
-              callArgs = Array.prototype.slice.call(arguments);
-              callArgs[0] = this.LINE_STRIP;
-            }
-          }
+      if (!c) return orig.apply(this, arguments);
+      c.draws++;
+      if (c.kind === "2d") return orig.apply(this, arguments);
+      const pass = c.fbo === null && c.pass;
+      let args = arguments;
+      if (pass === "wireframe" && !feedback(this)) {
+        const mode = args[0];
+        if (mode === this.TRIANGLES || mode === this.TRIANGLE_STRIP || mode === this.TRIANGLE_FAN) {
+          args = Array.prototype.slice.call(args);
+          args[0] = mode === this.TRIANGLES ? this.LINES : this.LINE_STRIP;
         }
       }
-      const p = c?.current;
-      if (!p || (!p.override && !p.edits.size) || this.getParameter(this.CURRENT_PROGRAM) !== p.handle) {
-        return orig.apply(this, callArgs);
-      }
-      for (const [u,values] of p.edits) assign(this, u, values);
-      const alt = p.override;
-      if (!alt || feedback(this)) return orig.apply(this, callArgs);
-      const use = nativeUse.get(c.kind);
-      use.call(this, alt.handle);
+      // State belongs to the host between draws, including clears, readbacks
+      // and exceptions. Native calls below leave the host state cache intact.
+      const xray = pass === "xray" && !this.isContextLost?.();
       try {
-        for (const {from,to,t} of alt.copies) write(this,t,to,this.getUniform(p.handle,from));
-        for (const {from,to} of alt.blocks) {
-          this.uniformBlockBinding(alt.handle,to,this.getActiveUniformBlockParameter(p.handle,from,this.UNIFORM_BLOCK_BINDING));
+        if (xray) enterXray(c);
+        const p = c.current;
+        if (!p || (!p.override && !p.edits.size) || this.getParameter(this.CURRENT_PROGRAM) !== p.handle) {
+          return orig.apply(this, args);
         }
-        return orig.apply(this, callArgs);
-      } finally { use.call(this,p.handle); }
+        for (const [u,values] of p.edits) assign(this, u, values);
+        const alt = p.override;
+        if (!alt || feedback(this)) return orig.apply(this, args);
+        const use = nativeUse.get(c.kind);
+        use.call(this, alt.handle);
+        try {
+          for (const {from,to,t} of alt.copies) write(this,t,to,this.getUniform(p.handle,from));
+          for (const {from,to} of alt.blocks) {
+            this.uniformBlockBinding(alt.handle,to,this.getActiveUniformBlockParameter(p.handle,from,this.UNIFORM_BLOCK_BINDING));
+          }
+          return orig.apply(this, args);
+        } finally { use.call(this,p.handle); }
+      } finally { if (xray) leaveXray(c); }
     };
   }
 
@@ -354,8 +351,10 @@
 
   function clearCrtOverlay(c) {
     if (c.crtSync) {
-      if (typeof window !== "undefined") window.removeEventListener("resize", c.crtSync);
-      c.crtSync = null;
+      window.removeEventListener("resize", c.crtSync);
+      window.removeEventListener("scroll", c.crtSync, true);
+      c.crtObserver?.disconnect();
+      c.crtObserver = c.crtSync = null;
     }
     if (c.crtEl) {
       c.crtEl.remove();
@@ -368,19 +367,28 @@
     const el = document.createElement("div");
     el.setAttribute("aria-hidden", "true");
     el.dataset.voodooCrt = c.id;
+    let geometry;
     const sync = () => {
+      if (c.crtEl !== el) return;
+      if (!el.isConnected && c.gl.canvas.isConnected) (document.body || document.documentElement).append(el);
       const r = c.gl.canvas.getBoundingClientRect();
-      el.style.cssText = "position:fixed;pointer-events:none;z-index:2147483645;" +
-        "left:" + Math.round(r.left) + "px;top:" + Math.round(r.top) + "px;" +
-        "width:" + Math.round(r.width) + "px;height:" + Math.round(r.height) + "px;" +
+      // Both the DOMRect and the fixed overlay are in CSS pixels.
+      const next = "left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px;";
+      if (next === geometry) return;
+      geometry = next;
+      el.style.cssText = "position:fixed;pointer-events:none;z-index:2147483645;" + next +
         "background:repeating-linear-gradient(0deg,transparent 0 2px,rgba(0,0,0,.30) 2px 4px);" +
         "box-shadow:inset 0 0 72px rgba(0,18,12,.45);";
     };
-    sync();
-    (document.body || document.documentElement).append(el);
-    if (typeof window !== "undefined") window.addEventListener("resize", sync);
     c.crtEl = el;
     c.crtSync = sync;
+    sync();
+    window.addEventListener("resize", sync);
+    window.addEventListener("scroll", sync, true);
+    if (typeof ResizeObserver === "function") {
+      c.crtObserver = new ResizeObserver(sync);
+      c.crtObserver.observe(c.gl.canvas);
+    }
   }
 
   // SVG filters operate on the compositor output, including tainted 2D
@@ -397,7 +405,11 @@
     c.svg?.remove();
     c.svg = null;
     clearCrtOverlay(c);
-    leaveXray(c);
+    if (c.reset) {
+      canvas.removeEventListener("webglcontextrestored", c.reset);
+      c.reset = null;
+    }
+    c.glState = null;
     c.pass = "";
     for (const attr of base.attrs) {
       if (!attr.owned) continue;
@@ -427,6 +439,21 @@
       filters.push(effect(defs, pass, isWebGL));
       if (pass==="crt") crt = true;
     }
+    if (isWebGL && (c.pass === "xray" || c.pass === "wireframe")) {
+      // Discovery can happen well after context creation. A restored context
+      // likewise invalidates every saved binding and cached state value.
+      const gl = c.gl;
+      const reset = () => {
+        c.glState = null;
+        c.fbo = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING ?? gl.FRAMEBUFFER_BINDING) ?? null;
+        c.clearRgba = gl.getParameter(gl.COLOR_CLEAR_VALUE);
+      };
+      reset();
+      if (canvas.addEventListener) {
+        c.reset = reset;
+        canvas.addEventListener("webglcontextrestored", reset);
+      }
+    }
     function own(attr,value) {
       style.setProperty(attr.name,value,"important");
       attr.owned = style.getPropertyValue(attr.name);
@@ -447,8 +474,10 @@
     else entries.set(mod,value);
     let last;
     for (const v of entries.values()) last = v;
-    if (slot.gl) paint(slot,entries);
-    else if (slot.handle) slot.override = last;
+    if (slot.gl) {
+      try { paint(slot,entries); }
+      catch (err) { paint(slot,prev); throw err; }
+    } else if (slot.handle) slot.override = last;
     else {
       const p = slot.p, gl = p.c.gl;
       if (gl.isProgram(p.handle)) {
@@ -503,7 +532,7 @@
     return true;
   }
 
-  function inspect() {
+  function inspect(summary = false) {
     const result = [];
     let bytes = 0;
     const reserve = n => {
@@ -512,7 +541,12 @@
     };
     for (const c of alive(canvases)) {
       const {gl, id, kind, draws} = c, {width,height} = gl.canvas;
+      // The in-page HUD only needs connected canvases, even on scenes
+      // with megabytes of shaders. Keep full Studio inspection unchanged.
+      if (summary && gl.canvas.isConnected === false) continue;
       reserve(128);
+      c.crtSync?.();
+      if (summary) { result.push({id,kind,width,height,draws}); continue; }
       const list = [];
       for (const p of alive(c.programs)) {
         if (!gl.isProgram(p.handle)) { forget(p); continue; }
@@ -532,6 +566,7 @@
   }
 
   function close() {
+    if (!live) return true;
     undo();
     live = false;
     while (hooks.length) hooks.pop()();
@@ -566,110 +601,44 @@
         blendColor: proto.blendColor,
         clearColor: proto.clearColor
       });
-      if (typeof proto.bindFramebuffer === "function") {
-        wrap(proto, "bindFramebuffer", orig => function(target, fb) {
-          const c = context(this);
-          if (c && (target === this.FRAMEBUFFER || target === this.DRAW_FRAMEBUFFER)) {
-            c.fbo = fb || null;
-            if (c.xrayActive && c.fbo !== null) leaveXray(c);
-          }
-          return orig.apply(this, arguments);
+      wrap(proto, "bindFramebuffer", orig => function(target, fb) {
+        const result = orig.apply(this, arguments);
+        const c = contexts.get(this);
+        if (c && (target === this.FRAMEBUFFER || target === this.DRAW_FRAMEBUFFER)) c.fbo = fb || null;
+        return result;
+      });
+      wrap(proto, "deleteFramebuffer", orig => function(fb) {
+        const result = orig.apply(this, arguments);
+        const c = contexts.get(this);
+        if (c && c.fbo === fb) c.fbo = null;
+        return result;
+      });
+      for (const name of ["enable","disable","depthMask","blendFunc","blendFuncSeparate","blendEquation","blendEquationSeparate","blendColor"]) {
+        wrap(proto, name, orig => function(cap) {
+          const result = orig.apply(this, arguments);
+          const c = contexts.get(this), s = c?.glState;
+          if (!s) return result;
+          if (name === "enable" || name === "disable") {
+            if (cap === this.DEPTH_TEST) s.depthTest = name === "enable";
+            if (cap === this.CULL_FACE) s.cull = name === "enable";
+            if (cap === this.BLEND) s.blend = name === "enable";
+          } else if (name === "depthMask") s.depthMask = !!cap;
+          // Invalid enums and clamping can change the effective blend state.
+          // Refresh lazily after a host write, never once per draw.
+          else c.glState = null;
+          return result;
         });
       }
-      if (typeof proto.enable === "function") {
-        wrap(proto, "enable", orig => function(cap) {
-          const c = context(this);
-          if (c && c.glState) {
-            if (cap === this.DEPTH_TEST) { c.glState.depthTest = true; if (c.xrayActive) return; }
-            else if (cap === this.CULL_FACE) { c.glState.cull = true; if (c.xrayActive) return; }
-            else if (cap === this.BLEND) { c.glState.blend = true; if (c.xrayActive) return; }
-          }
-          return orig.apply(this, arguments);
-        });
-      }
-      if (typeof proto.disable === "function") {
-        wrap(proto, "disable", orig => function(cap) {
-          const c = context(this);
-          if (c && c.glState) {
-            if (cap === this.DEPTH_TEST) { c.glState.depthTest = false; if (c.xrayActive) return; }
-            else if (cap === this.CULL_FACE) { c.glState.cull = false; if (c.xrayActive) return; }
-            else if (cap === this.BLEND) { c.glState.blend = false; if (c.xrayActive) return; }
-          }
-          return orig.apply(this, arguments);
-        });
-      }
-      if (typeof proto.depthMask === "function") {
-        wrap(proto, "depthMask", orig => function(flag) {
-          const c = context(this);
-          if (c && c.glState) {
-            c.glState.depthMask = !!flag;
-            if (c.xrayActive) return;
-          }
-          return orig.apply(this, arguments);
-        });
-      }
-      if (typeof proto.blendFunc === "function") {
-        wrap(proto, "blendFunc", orig => function(s, d) {
-          const c = context(this);
-          if (c && c.glState) {
-            c.glState.srcRGB = c.glState.srcA = s;
-            c.glState.dstRGB = c.glState.dstA = d;
-            if (c.xrayActive) return;
-          }
-          return orig.apply(this, arguments);
-        });
-      }
-      if (typeof proto.blendFuncSeparate === "function") {
-        wrap(proto, "blendFuncSeparate", orig => function(sr, dr, sa, da) {
-          const c = context(this);
-          if (c && c.glState) {
-            c.glState.srcRGB = sr; c.glState.dstRGB = dr; c.glState.srcA = sa; c.glState.dstA = da;
-            if (c.xrayActive) return;
-          }
-          return orig.apply(this, arguments);
-        });
-      }
-      if (typeof proto.blendEquation === "function") {
-        wrap(proto, "blendEquation", orig => function(m) {
-          const c = context(this);
-          if (c && c.glState) {
-            c.glState.eqRGB = c.glState.eqA = m;
-            if (c.xrayActive) return;
-          }
-          return orig.apply(this, arguments);
-        });
-      }
-      if (typeof proto.blendEquationSeparate === "function") {
-        wrap(proto, "blendEquationSeparate", orig => function(mr, ma) {
-          const c = context(this);
-          if (c && c.glState) {
-            c.glState.eqRGB = mr; c.glState.eqA = ma;
-            if (c.xrayActive) return;
-          }
-          return orig.apply(this, arguments);
-        });
-      }
-      if (typeof proto.blendColor === "function") {
-        wrap(proto, "blendColor", orig => function(r, g, b, a) {
-          const c = context(this);
-          if (c && c.glState) {
-            c.glState.color = [r, g, b, a];
-            if (c.xrayActive) return;
-          }
-          return orig.apply(this, arguments);
-        });
-      }
-      if (typeof proto.clearColor === "function") {
-        wrap(proto, "clearColor", orig => function(r, g, b, a) {
-          const c = context(this);
-          if (c) c.clearRgba = [r, g, b, a];
-          return orig.apply(this, arguments);
-        });
-      }
+      wrap(proto, "clearColor", orig => function(r, g, b, a) {
+        const result = orig.apply(this, arguments);
+        const c = contexts.get(this);
+        if (c?.pass === "xray" || c?.pass === "wireframe") c.clearRgba = [r, g, b, a];
+        return result;
+      });
       if (typeof proto.clear === "function") {
         wrap(proto, "clear", orig => function(mask) {
           const c = context(this);
-          if (c && (c.pass === "xray" || c.pass === "wireframe") && c.fbo === null) {
+          if (c?.clearRgba && (mask & this.COLOR_BUFFER_BIT) && (c.pass === "xray" || c.pass === "wireframe") && c.fbo === null) {
             const setClear = nativeGL.get(c.kind)?.clearColor;
             if (setClear) {
               if (c.pass === "xray") setClear.call(this, 0.02, 0.05, 0.11, 1.0);

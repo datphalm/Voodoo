@@ -265,8 +265,10 @@ func TestPayloadRollback(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, node, "testdata/rollback.js").CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
+	for _, script := range []string{"testdata/rollback.js", "testdata/passes.js"} {
+		if out, err := exec.CommandContext(ctx, node, script).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", script, err, out)
+		}
 	}
 }
 

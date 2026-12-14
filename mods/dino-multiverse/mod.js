@@ -62,11 +62,9 @@ function chromeGame(r) {
     return horizon.obstacles.length > count;
   }
   // Keep chrome://dino/ running when focusing another window (e.g. Notepad); restored on cleanup.
-  const keepAwake = e => { if (r.playing && !r.crashed) e.stopImmediatePropagation?.(); };
-  if (typeof window.addEventListener === "function") {
-    window.addEventListener("blur", keepAwake, true);
-    voodoo.onCleanup(() => window.removeEventListener("blur", keepAwake, true));
-  }
+  voodoo.listen(window, "blur", e => {
+    if (e.target === window && r.playing && !r.crashed) e.stopImmediatePropagation();
+  }, true);
   return {snapshot, restore, hold, command};
 }
 const game = fixture || chromeGame(native), baseline = game.snapshot();
@@ -102,6 +100,15 @@ voodoo.style(`
 const capacity = 256, frames = new Array(capacity);
 let head = 0, size = 0, raf, replay, resume = 0, stamp = 0, lastFrame = performance.now(), noticeUntil = 0;
 let current = window.__voodooRun = baseline;
+voodoo.onCleanup(() => {
+  cancelAnimationFrame(raf);
+  try { game.hold(true); game.restore(baseline); }
+  finally {
+    delete window.__voodooRun;
+    if (native && window.__voodooDinoHost === native) delete window.__voodooDinoHost;
+    game.hold(false,baseline);
+  }
+});
 function notice(message) { toast.textContent = message; noticeUntil = performance.now() + 1650; }
 function capture(s, stamp) {
   head = (head + 1) % capacity;
@@ -136,12 +143,13 @@ function command(text) {
   hud.dataset.command = cmd;
 }
 function frame(now) {
+  if (voodoo.signal?.aborted) return;
+  if (hud.isConnected === false) (fixture ? document.querySelector(".stage") : document.body)?.append(hud);
   const dt = Math.max(0, Math.min(125, now - lastFrame)); lastFrame = now;
-  // CLI checkout/rewind replaces the watched data descriptor atomically.
   if (window.__voodooRun !== current && window.__voodooRun) {
     game.hold(true); replay = null;
-    restore(window.__voodooRun); resume = now + 220;
-    stamp = size = 0; notice("Branch restored");
+    notice("Branch restored"); restore(window.__voodooRun);
+    resume = now + 220; stamp = size = 0;
   }
   if (now < resume) { raf = requestAnimationFrame(frame); return; }
   if (resume) { resume = 0; game.hold(false,current); }
@@ -182,15 +190,11 @@ function frame(now) {
 }
 voodoo.listen(rewind,"click",() => command("rewind"));
 voodoo.listen(window,"keydown",e => {
-  if (e.code === "KeyR" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) { e.preventDefault(); command("rewind"); }
+  if (e.code !== "KeyR" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing || e.defaultPrevented) return;
+  const target = e.composedPath?.()[0] ?? e.target;
+  if (target?.isContentEditable || target?.closest?.("input,textarea,select,[role=textbox]")) return;
+  e.preventDefault(); command("rewind");
 });
-voodoo.onCleanup(voodoo.bus.on("runner.command",command));
-voodoo.onCleanup(() => {
-  cancelAnimationFrame(raf); game.hold(true);
-  try { game.restore(baseline); game.hold(false,baseline); }
-  finally {
-    delete window.__voodooRun;
-    if (native && window.__voodooDinoHost === native) delete window.__voodooDinoHost;
-  }
-});
+try { voodoo.onCleanup(voodoo.bus.on("runner.command",command)); }
+catch { notice("Local controls only"); }
 raf = requestAnimationFrame(frame);

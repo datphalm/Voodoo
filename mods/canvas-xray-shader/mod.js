@@ -85,7 +85,7 @@ voodoo.style(`
   }
 `);
 
-let current, inventory = [];
+let current, pinned = false;
 const number = new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:1});
 function showMode(name) {
   bar.dataset.mode = name;
@@ -93,7 +93,7 @@ function showMode(name) {
 }
 function setPass(name) {
   const api = probe();
-  if (!api || !current) return;
+  if (!api || (!current && name !== "original")) return;
   if (name===bar.dataset.mode) name="original";
   try {
     if (name==="original") api.undo(owner);
@@ -105,34 +105,48 @@ function setPass(name) {
   }
 }
 function refresh(next=false) {
+  if (voodoo.signal.aborted) return;
   const api = probe();
   try {
-    inventory = api?.inspect() ?? [];
+    if (!bar.isConnected) document.body?.append(bar);
+    const inventory = api?.inspect(true) ?? [];
     let index=inventory.findIndex(c=>c.id===current);
-    if (index<0) {
-      // Prefer the largest active WebGL2/WebGL canvas over auxiliary 2D widgets (e.g. FPS graphs).
-      let bestArea = -1;
+    if (index<0) pinned=false;
+    if (next && index>=0) {
+      index=(index+1)%inventory.length;
+      pinned=true;
+    } else if (index<0 || (!pinned && bar.dataset.mode==="original")) {
+      // Prefer WebGL scenes, then the largest 2D canvas over auxiliary widgets.
+      let bestArea = -1, hasGL = false;
       for (let i = 0; i < inventory.length; i++) {
         const c = inventory[i];
         const area = (c.width || 0) * (c.height || 0);
-        if (c.kind !== "2d" && area > bestArea) { bestArea = area; index = i; }
+        const gl = c.kind !== "2d" && area > 0;
+        if ((gl && !hasGL) || (gl === hasGL && area > bestArea)) {
+          hasGL = gl;
+          bestArea = area;
+          index = i;
+        }
       }
       if (index < 0) index = 0;
-    } else if (next) index=(index+1)%inventory.length;
+    }
     const chosen=inventory[index];
     if (chosen?.id!==current) {
       if (current) api?.undo(owner);
       current=chosen?.id;
       showMode("original");
     }
-    for (const b of buttons) b.disabled=!chosen;
-    source.disabled=inventory.length<2;
-    source.textContent=chosen ? chosen.kind+(source.disabled ? "" : " · "+(index+1)+"/"+inventory.length) : "Waiting";
+    const waiting=!chosen, single=inventory.length<2;
+    for (const b of buttons) if (b.disabled!==waiting) b.disabled=waiting;
+    if (source.disabled!==single) source.disabled=single;
+    const caption=chosen ? chosen.kind+(single ? "" : " · "+(index+1)+"/"+inventory.length) : "Waiting";
+    if (source.textContent!==caption) source.textContent=caption;
     const draws=chosen?.draws ?? 0;
-    bar.dataset.draws=draws;
+    if (bar.dataset.draws!==String(draws)) bar.dataset.draws=String(draws);
     const text=number.format(draws)+" draws";
     if (counter.textContent!==text) counter.textContent=text;
-    bar.title=chosen ? chosen.width+" × "+chosen.height+" · "+draws.toLocaleString("en-US")+" draw calls" : "Waiting for shader instrumentation";
+    const title=chosen ? chosen.width+" × "+chosen.height+" · "+draws.toLocaleString("en-US")+" draw calls" : "Waiting for shader instrumentation";
+    if (bar.title!==title) bar.title=title;
   } catch (err) {
     counter.textContent="Unavailable";
     bar.title=err.message;
@@ -141,7 +155,8 @@ function refresh(next=false) {
 voodoo.listen(source,"click",()=>refresh(true));
 voodoo.listen(window,"keydown",e=>{
   if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !/^[0-3]$/.test(e.key)) return;
-  if (e.target?.isContentEditable || e.target?.closest?.("input,textarea,select,[role=textbox]")) return;
+  const target=e.composedPath?.()[0] ?? e.target;
+  if (target?.isContentEditable || target?.closest?.("input,textarea,select,[role=textbox]")) return;
   setPass(names[Number(e.key)]);
 });
 voodoo.onCleanup(()=>probe()?.undo(owner));
