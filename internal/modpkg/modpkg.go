@@ -265,9 +265,17 @@ func Load(ctx context.Context, source string, client *http.Client) (*LoadedMod, 
 	if err != nil {
 		return nil, err
 	}
+	manifestInfo, err := os.Lstat(absManifest)
+	if err != nil || !manifestInfo.Mode().IsRegular() {
+		return nil, errors.New("mod manifest must be a regular file")
+	}
 	f, err := os.Open(absManifest)
 	if err != nil {
 		return nil, err
+	}
+	if actual, err := f.Stat(); err != nil || !os.SameFile(manifestInfo, actual) {
+		f.Close()
+		return nil, errors.New("mod manifest changed while opening")
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
 	f.Close()
@@ -329,7 +337,7 @@ func Load(ctx context.Context, source string, client *http.Client) (*LoadedMod, 
 	if err != nil {
 		return nil, fmt.Errorf("missing mod entry %s: %w", entryPath, err)
 	}
-	if info.IsDir() || info.Size() == 0 {
+	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, fmt.Errorf("mod entry %s must be a non-empty file", entryPath)
 	}
 	if info.Size() > maxEntryBytes {
@@ -527,8 +535,8 @@ func resolveLocalManifestPath(src string) (string, error) {
 
 func loadRemote(ctx context.Context, rawURL string, baseClient *http.Client) (*LoadedMod, error) {
 	u, err := url.Parse(rawURL)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
-		return nil, fmt.Errorf("invalid https:// mod URL %q", rawURL)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil {
+		return nil, errors.New("invalid https:// mod URL or embedded credentials")
 	}
 	if !strings.HasSuffix(strings.ToLower(u.Path), ".toml") {
 		u.Path = strings.TrimRight(u.Path, "/") + "/mod.toml"
@@ -545,9 +553,10 @@ func loadRemote(ctx context.Context, rawURL string, baseClient *http.Client) (*L
 			if len(via) >= 5 {
 				return errors.New("remote mod fetch exceeded max redirects (5)")
 			}
-			if !strings.EqualFold(req.URL.Scheme, "https") || req.URL.Host == "" {
-				return fmt.Errorf("refusing non-https redirect to %q", req.URL.String())
+			if !strings.EqualFold(req.URL.Scheme, "https") || req.URL.Hostname() == "" || req.URL.User != nil {
+				return errors.New("refusing unsafe mod redirect")
 			}
+			req.Header.Del("Referer")
 			return nil
 		},
 	}
@@ -573,6 +582,17 @@ func loadRemote(ctx context.Context, rawURL string, baseClient *http.Client) (*L
 	if err != nil {
 		return nil, err
 	}
+	// The entry must remain in the reviewed manifest directory across redirects.
+	check := hc.CheckRedirect
+	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := check(req, via); err != nil {
+			return err
+		}
+		if !withinManifest(finalManifestURL, req.URL) {
+			return errors.New("entry redirect escaped manifest directory")
+		}
+		return nil
+	}
 	entryBytes, _, err := fetchBoundedHTTPS(ctx, hc, entryURL, maxEntryBytes)
 	if err != nil {
 		return nil, fmt.Errorf("fetch mod entry %q: %w", m.Mod.Entry, err)
@@ -581,25 +601,39 @@ func loadRemote(ctx context.Context, rawURL string, baseClient *http.Client) (*L
 		return nil, fmt.Errorf("remote mod entry %q is empty", m.Mod.Entry)
 	}
 
-	cacheDir := filepath.Join(target.DataDir(), "cache", "mods", m.Mod.ID)
+	cache := filepath.Join("cache", "mods", m.Mod.ID)
+	cacheDir := filepath.Join(target.DataDir(), cache)
 	dstManifest := filepath.Join(cacheDir, "mod.toml")
 	dstEntry, err := resolveContainedFile(cacheDir, m.Mod.Entry)
 	if err != nil {
 		return nil, err
 	}
-	if err := target.AtomicWriteFile(dstManifest, manifestBytes, 0o600); err != nil {
+	dir, err := target.OpenPrivateDir(target.DataDir(), cache, true)
+	if err != nil {
 		return nil, err
 	}
-	if err := target.AtomicWriteFile(dstEntry, entryBytes, 0o600); err != nil {
+	defer dir.Close()
+	entryDir, err := target.OpenPrivateDir(target.DataDir(), filepath.Join(cache, filepath.Dir(filepath.FromSlash(m.Mod.Entry))), true)
+	if err != nil {
 		return nil, err
 	}
+	defer entryDir.Close()
+	if err := target.WritePrivate(entryDir, filepath.Base(dstEntry), entryBytes); err != nil {
+		return nil, err
+	}
+	if err := target.WritePrivate(dir, "mod.toml", manifestBytes); err != nil {
+		return nil, err
+	}
+	// Applied records persist Source. Discard signed download URLs.
+	source := *finalManifestURL
+	source.RawQuery, source.Fragment, source.ForceQuery = "", "", false
 
 	return &LoadedMod{
 		Manifest:     m,
 		Dir:          cacheDir,
 		ManifestPath: dstManifest,
 		EntryPath:    dstEntry,
-		Source:       finalManifestURL.String(),
+		Source:       source.String(),
 		Cached:       true,
 	}, nil
 }
@@ -613,7 +647,10 @@ func fetchBoundedHTTPS(ctx context.Context, hc *http.Client, rawURL string, capB
 
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, nil, err
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		return nil, nil, errors.New("HTTPS download failed, check the server, certificate and redirect destination")
 	}
 	defer resp.Body.Close()
 
@@ -639,18 +676,16 @@ func resolveRemoteEntryURL(manifestURL *url.URL, entry string) (string, error) {
 		return "", fmt.Errorf("invalid remote entry %q", entry)
 	}
 	resolved := manifestURL.ResolveReference(rel)
-	if !strings.EqualFold(resolved.Scheme, "https") || !strings.EqualFold(resolved.Host, manifestURL.Host) {
-		return "", fmt.Errorf("remote entry %q escaped manifest origin", entry)
-	}
-	baseDir := path.Dir(manifestURL.Path)
-	if !strings.HasSuffix(baseDir, "/") {
-		baseDir += "/"
-	}
-	cleanResolved := path.Clean(resolved.Path)
-	if !strings.HasPrefix(cleanResolved, baseDir) {
+	if !withinManifest(manifestURL, resolved) || strings.Contains(entry, "%") {
 		return "", fmt.Errorf("remote entry %q escaped manifest directory", entry)
 	}
 	return resolved.String(), nil
+}
+
+func withinManifest(manifest, entry *url.URL) bool {
+	base := strings.TrimSuffix(path.Dir(manifest.Path), "/") + "/"
+	return entry.Scheme == "https" && entry.User == nil && strings.EqualFold(entry.Host, manifest.Host) &&
+		!strings.ContainsAny(entry.Path, "\\\x00") && strings.HasPrefix(path.Clean(entry.Path), base)
 }
 
 func validateEntryPath(entry string) (string, error) {
