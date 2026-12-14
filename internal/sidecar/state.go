@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -73,6 +74,28 @@ func (st *stateStore) indexPath(app, slot string) string {
 	return filepath.Join(st.root, app, slot+indexSuffix)
 }
 
+func (st *stateStore) open(app, subdir string, create bool) (*os.Root, error) {
+	return target.OpenPrivateDir(filepath.Dir(st.root), filepath.Join(filepath.Base(st.root), app, subdir), create)
+}
+
+func (st *stateStore) entries(app string) ([]os.DirEntry, error) {
+	dir, err := st.open(app, "", false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return fs.ReadDir(dir.FS(), ".")
+}
+
+func (st *stateStore) readBlob(app, digest string) ([]byte, error) {
+	dir, err := st.open(app, blobDirName, false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return target.ReadPrivate(dir, digest+blobSuffix, maxStateBytes+64<<10)
+}
+
 func (st *stateStore) handleListApp(w http.ResponseWriter, r *http.Request) {
 	app := r.PathValue("app")
 	if !isValidIdent(app) {
@@ -83,13 +106,13 @@ func (st *stateStore) handleListApp(w http.ResponseWriter, r *http.Request) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	entries, err := os.ReadDir(filepath.Join(st.root, app))
+	entries, err := st.entries(app)
 	if err != nil {
 		if os.IsNotExist(err) {
 			writeJSON(w, http.StatusOK, map[string]any{"app": app, "slots": []SlotIndex{}})
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 		return
 	}
 
@@ -121,7 +144,7 @@ func (st *stateStore) handleGet(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "slot not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 		return
 	}
 	if hist == "1" || hist == "true" {
@@ -137,14 +160,14 @@ func (st *stateStore) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := idx.Revisions[pos]
-	gzBytes, err := os.ReadFile(filepath.Join(st.root, app, blobDirName, rec.SHA256+blobSuffix))
+	gzBytes, err := st.readBlob(app, rec.SHA256)
 	st.mu.Unlock()
 	if err != nil {
 		if os.IsNotExist(err) {
 			writeError(w, http.StatusNotFound, "snapshot blob missing")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 		return
 	}
 
@@ -184,7 +207,7 @@ func (st *stateStore) handleSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sha := sha256Hex(raw)
-	blobPath := filepath.Join(st.root, app, blobDirName, sha+blobSuffix)
+	blobPath := sha + blobSuffix
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -192,7 +215,7 @@ func (st *stateStore) handleSave(w http.ResponseWriter, r *http.Request) {
 	idx, err := st.readIndexLocked(app, slot)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 			return
 		}
 		if st.countSlotsLocked(app) >= maxSlotsPerApp {
@@ -202,8 +225,14 @@ func (st *stateStore) handleSave(w http.ResponseWriter, r *http.Request) {
 		idx = SlotIndex{App: app, Slot: slot}
 	}
 
+	dir, err := st.open(app, blobDirName, true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot open snapshot storage")
+		return
+	}
+	defer dir.Close()
 	var gzLen int
-	if info, statErr := os.Stat(blobPath); statErr == nil && info.Size() > 0 {
+	if info, statErr := dir.Lstat(blobPath); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= maxStateBytes+64<<10 {
 		gzLen = int(info.Size())
 	} else {
 		gzBytes, gErr := gzipData(raw)
@@ -211,8 +240,8 @@ func (st *stateStore) handleSave(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, gErr.Error())
 			return
 		}
-		if err := target.AtomicWriteFile(blobPath, gzBytes, 0o600); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := target.WritePrivate(dir, blobPath, gzBytes); err != nil {
+			writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 			return
 		}
 		gzLen = len(gzBytes)
@@ -235,7 +264,7 @@ func (st *stateStore) handleSave(w http.ResponseWriter, r *http.Request) {
 	idx.HeadRev, idx.UpdatedAt = rec.Rev, now
 
 	if err := st.writeIndexLocked(idx); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 		return
 	}
 	if trimmed {
@@ -269,8 +298,8 @@ func (st *stateStore) handleBranch(w http.ResponseWriter, r *http.Request) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	if _, err := os.Stat(st.indexPath(app, req.Name)); err == nil {
-		writeError(w, http.StatusConflict, "target branch slot already exists")
+	if _, err := st.readIndexLocked(app, req.Name); !errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusConflict, "target branch slot already exists or is inaccessible")
 		return
 	}
 	if st.countSlotsLocked(app) >= maxSlotsPerApp {
@@ -283,7 +312,7 @@ func (st *stateStore) handleBranch(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "source slot not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 		return
 	}
 	pos := findRevisionIndex(srcIdx, strings.TrimSpace(req.Rev))
@@ -299,7 +328,7 @@ func (st *stateStore) handleBranch(w http.ResponseWriter, r *http.Request) {
 		ParentRev: head, UpdatedAt: time.Now().UTC(), Revisions: revs,
 	}
 	if err := st.writeIndexLocked(branched); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 		return
 	}
 	writeJSON(w, http.StatusCreated, branched)
@@ -313,12 +342,24 @@ func (st *stateStore) handleDelete(w http.ResponseWriter, r *http.Request) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	if err := os.Remove(st.indexPath(app, slot)); err != nil {
+	dir, err := st.open(app, "", false)
+	if err == nil {
+		defer dir.Close()
+		var info os.FileInfo
+		if info, err = dir.Lstat(slot + indexSuffix); err == nil {
+			if !info.Mode().IsRegular() {
+				writeError(w, http.StatusInternalServerError, "invalid snapshot index")
+				return
+			}
+			err = dir.Remove(slot + indexSuffix)
+		}
+	}
+	if err != nil {
 		if os.IsNotExist(err) {
 			writeError(w, http.StatusNotFound, "slot not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, "snapshot storage unavailable or corrupt")
 		return
 	}
 	st.gcBlobsLocked(app)
@@ -326,7 +367,12 @@ func (st *stateStore) handleDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (st *stateStore) readIndexLocked(app, slot string) (SlotIndex, error) {
-	raw, err := os.ReadFile(st.indexPath(app, slot))
+	dir, err := st.open(app, "", false)
+	if err != nil {
+		return SlotIndex{}, err
+	}
+	defer dir.Close()
+	raw, err := target.ReadPrivate(dir, slot+indexSuffix, maxStateBytes)
 	if err != nil {
 		return SlotIndex{}, err
 	}
@@ -350,11 +396,16 @@ func (st *stateStore) writeIndexLocked(idx SlotIndex) error {
 	if err != nil {
 		return err
 	}
-	return target.AtomicWriteFile(st.indexPath(idx.App, idx.Slot), raw, 0o600)
+	dir, err := st.open(idx.App, "", true)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return target.WritePrivate(dir, idx.Slot+indexSuffix, raw)
 }
 
 func (st *stateStore) countSlotsLocked(app string) int {
-	entries, err := os.ReadDir(filepath.Join(st.root, app))
+	entries, err := st.entries(app)
 	if err != nil {
 		return 0
 	}
@@ -368,8 +419,7 @@ func (st *stateStore) countSlotsLocked(app string) int {
 }
 
 func (st *stateStore) gcBlobsLocked(app string) {
-	appDir := filepath.Join(st.root, app)
-	entries, err := os.ReadDir(appDir)
+	entries, err := st.entries(app)
 	if err != nil {
 		return
 	}
@@ -386,17 +436,22 @@ func (st *stateStore) gcBlobsLocked(app string) {
 			referenced[rec.SHA256] = struct{}{}
 		}
 	}
-	blobDir := filepath.Join(appDir, blobDirName)
-	blobs, err := os.ReadDir(blobDir)
+	dir, err := st.open(app, blobDirName, false)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	blobs, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return
 	}
 	for _, b := range blobs {
-		if b.IsDir() || !strings.HasSuffix(b.Name(), blobSuffix) {
+		digest, ok := strings.CutSuffix(b.Name(), blobSuffix)
+		if !ok || !b.Type().IsRegular() || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" {
 			continue
 		}
-		if _, keep := referenced[strings.TrimSuffix(b.Name(), blobSuffix)]; !keep {
-			_ = os.Remove(filepath.Join(blobDir, b.Name()))
+		if _, keep := referenced[digest]; !keep {
+			_ = dir.Remove(b.Name())
 		}
 	}
 }

@@ -294,11 +294,28 @@ func Ensure(ctx context.Context, port int) (*Info, *Status, error) {
 // Hold the startup lock for the whole recovery. A failed status probe
 // alone cannot distinguish a crashed Sidecar from a busy one.
 func LockStopped() (*os.File, error) {
-	f, err := claim(filepath.Join(target.DataDir(), ".sidecar.lock"))
+	f, err := claimSidecar(target.DataDir())
 	if err != nil {
 		return nil, fmt.Errorf("Sidecar lifecycle is busy: %w", err)
 	}
 	return f, nil
+}
+
+func claimSidecar(dataDir string) (*os.File, error) {
+	root, err := target.OpenPrivateDir(dataDir, ".", false)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	const name = ".sidecar.lock"
+	if info, err := root.Lstat(name); err == nil {
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("expected a regular Sidecar lock")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return claim(filepath.Join(dataDir, name))
 }
 
 func ServeForeground(ctx context.Context, port int, control func(*Server) Control) (exitErr error) {
@@ -314,10 +331,12 @@ func ServeForeground(ctx context.Context, port int, control func(*Server) Contro
 		bindPort = DefaultPort
 	}
 	dataDir := target.DataDir()
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
+	root, err := target.OpenPrivateDir(dataDir, ".", true)
+	if err != nil {
 		return err
 	}
-	lock, err := claim(filepath.Join(dataDir, ".sidecar.lock"))
+	defer root.Close()
+	lock, err := claimSidecar(dataDir)
 	if err != nil {
 		return fmt.Errorf("sidecar already starting or stopping: %w", err)
 	}
@@ -342,7 +361,7 @@ func ServeForeground(ctx context.Context, port int, control func(*Server) Contro
 	info := srv.Info()
 	raw, err := json.MarshalIndent(info, "", "  ")
 	if err == nil {
-		err = target.AtomicWriteFile(filepath.Join(dataDir, infoFile), raw, 0o600)
+		err = target.WritePrivate(root, infoFile, raw)
 	}
 	if err != nil {
 		_ = srv.Close()
@@ -392,7 +411,7 @@ func Stop(ctx context.Context) (*Status, error) {
 	for {
 		// Polling with ReadFile denies FILE_SHARE_DELETE and can block the
 		// owner's unlink. Only touch metadata again under the startup lock.
-		if lock, lockErr := claim(filepath.Join(dataDir, ".sidecar.lock")); lockErr == nil {
+		if lock, lockErr := claimSidecar(dataDir); lockErr == nil {
 			err := removeInfoIfMatches(dataDir, info.PID, info.Token)
 			lock.Close()
 			if err != nil {
@@ -436,14 +455,19 @@ func probeStatus(ctx context.Context, info Info) (*Status, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&st); err != nil {
 		return nil, err
 	}
-	if !st.Running {
-		return nil, errors.New("sidecar reported not running")
+	if !st.Running || st.PID != info.PID || st.Addr != info.Addr || st.Port != info.Port || st.URL != info.URL || st.WSURL != info.WSURL {
+		return nil, errors.New("sidecar status does not match session")
 	}
 	return &st, nil
 }
 
 func loadInfo(dataDir string) (Info, bool) {
-	raw, err := os.ReadFile(filepath.Join(dataDir, infoFile))
+	root, err := target.OpenPrivateDir(dataDir, ".", false)
+	if err != nil {
+		return Info{}, false
+	}
+	defer root.Close()
+	raw, err := target.ReadPrivate(root, infoFile, 16<<10)
 	if err != nil || len(raw) == 0 {
 		return Info{}, false
 	}
