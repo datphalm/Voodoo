@@ -40,6 +40,7 @@ type Client struct {
 	mu       sync.Mutex
 	calls    map[uint64]chan response
 	subs     map[string]*clientSub
+	mutated  bool
 	done     chan struct{}
 	waitErr  error
 	once     sync.Once
@@ -185,9 +186,15 @@ func (c *Client) listen(cmd *child) {
 	}
 	c.calls = nil
 	c.subs = nil
+	grace := 2 * time.Second
+	if c.mutated {
+		// EOF can arrive during a provider call. Give an in-flight mutation
+		// and the subsequent reverse rollback their own deadline budgets.
+		grace += 2 * timeout
+	}
 	c.mu.Unlock()
 	if cmd != nil {
-		timer := time.AfterFunc(2*time.Second, func() { _ = cmd.Process.Kill() })
+		timer := time.AfterFunc(grace, func() { _ = cmd.Process.Kill() })
 		c.waitErr = cmd.Wait()
 		timer.Stop()
 		if cmd.wal != nil {
@@ -220,6 +227,9 @@ func (c *Client) call(ctx context.Context, method string, args, dst any) error {
 		return errors.New("vdp: too many pending calls")
 	}
 	c.calls[id] = ch
+	if method == MethodWrite || method == MethodInvoke {
+		c.mutated = true
+	}
 	c.mu.Unlock()
 	if err = c.conn.send(ctx, f); err == nil {
 		select {

@@ -25,6 +25,29 @@ func TestExternalDriver(t *testing.T) {
 	if b, err := exec.CommandContext(t.Context(), "go", "build", "-o", exe, "./testdata/driver").CombinedOutput(); err != nil {
 		t.Fatalf("build driver: %v: %s", err, b)
 	}
+	t.Run("disconnect-grace", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		c, err := Start(ctx, exe, "--rollback-delay", "2200ms")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if _, err := c.Invoke(ctx, Invoke{Node: "workspace/counter", Name: "increment"}); err != nil {
+			t.Fatal(err)
+		}
+		c.conn.close()
+		select {
+		case <-c.Done():
+			// The test driver exits with an error unless the outstanding
+			// receipt has actually been restored before provider.Close.
+			if err := c.Close(); err != nil {
+				t.Fatal("child did not finish rollback", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("child was not reaped")
+		}
+	})
 	t.Run("owned", func(t *testing.T) {
 		wal := journal.WALStore{Dir: t.TempDir()}
 		ctx := t.Context()
