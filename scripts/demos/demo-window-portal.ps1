@@ -30,6 +30,7 @@ $showViews = {
         $view.Title = $Title
         $view.Background = [Windows.Media.Brushes]::WhiteSmoke
         $view.WindowStartupLocation = 'Manual'
+        if ($state.Verify) { $view.ShowActivated = $false }
         $view.Left = $X
         $view.Top = $Y
         $view.Width = $Width
@@ -73,7 +74,7 @@ $showViews = {
     }
 }
 
-$state = [hashtable]::Synchronized(@{Stop=$false; Move=$false; Source=0; Target=0})
+$state = [hashtable]::Synchronized(@{Stop=$false; Move=$false; Source=0; Target=0; Verify=[bool]$Verify})
 $views = $runspace = $sidecar = $job = $status = $null
 $applied = $tracing = $owned = $false
 try {
@@ -120,9 +121,10 @@ try {
             Start-Sleep -Milliseconds 45
             $bounds = (Get-PortalWindow $Target).BoundingRectangle
             $overlay = (Get-PortalWindow $live.hwnd).BoundingRectangle
+            # UIA and the per-monitor-aware overlay both report physical pixels.
             $tracked = $overlay.Left -ne $initial.Left -and $overlay.Top -ne $initial.Top -and
-                [Math]::Abs($bounds.Right - $overlay.Right - 20) -le 2 -and
-                [Math]::Abs($bounds.Bottom - $overlay.Bottom - 20) -le 2
+                [Math]::Abs([Math]::Max($bounds.Left,$bounds.Right-$overlay.Width-20) - $overlay.Left) -le 2 -and
+                [Math]::Abs([Math]::Max($bounds.Top,$bounds.Bottom-$overlay.Height-20) - $overlay.Top) -le 2
         } until ($tracked -or $clock.Elapsed.TotalSeconds -ge 5)
         if (!$tracked) { throw "Portal lost its dock. Target $bounds, overlay $overlay." }
         $trace = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('trace','stop')
@@ -137,7 +139,10 @@ try {
             $state.Move = $true
             $demonstrate = $false
         }
-        try { $null = Get-PortalWindow $live.hwnd } catch { break }
+        try {
+            $null = Get-PortalWindow $live.hwnd
+            $null = Get-PortalWindow $Source
+        } catch { break }
     }
 } finally {
     try {

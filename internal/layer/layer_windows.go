@@ -340,7 +340,7 @@ func (b *binding) layout(opts Options) error {
 	mini, _, _ := minimized.Call(b.target)
 	// Keep a portal off screen while a source is hidden, minimized, closed or
 	// has an empty client area. An ordinary text layer needs no source.
-	if vis != 0 && mini == 0 && (opts.Frame != "portal" || b.sourceReady) {
+	if vis != 0 && mini == 0 && (opts.Frame != "portal" || (b.sourceReady && r.right > r.left && r.bottom > r.top)) {
 		flags |= showWindow
 	} else {
 		flags |= hideWindow
