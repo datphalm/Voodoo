@@ -18,6 +18,6 @@ func identity(dir string) (string, error) {
 	return fmt.Sprintf("%x:%x", s.Dev, s.Ino), nil
 }
 
-func moveForUndo(_ context.Context, from, to string, _ Receipt) error {
+func movePackage(_ context.Context, from, to string, _ Receipt) error {
 	return os.Rename(from, to)
 }

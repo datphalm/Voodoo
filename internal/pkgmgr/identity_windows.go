@@ -34,7 +34,7 @@ var setFileInfo = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileInformation
 
 // Readers without FILE_SHARE_DELETE can block either opening the directory
 // for DELETE or moving it while a child is open. Retry only those failures.
-func moveForUndo(ctx context.Context, from, to string, r Receipt) error {
+func movePackage(ctx context.Context, from, to string, r Receipt) error {
 	const sharingViolation = syscall.Errno(32)
 	for delay := 10 * time.Millisecond; ; delay *= 2 {
 		err := renameDirectory(ctx, from, to, r.Identity)
@@ -52,15 +52,7 @@ func moveForUndo(ctx context.Context, from, to string, r Receipt) error {
 		if _, err := os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
 			return errors.Join(ErrChanged, err)
 		}
-		st, err := os.Lstat(from)
-		if err != nil || !st.IsDir() {
-			return errors.Join(ErrChanged, err)
-		}
-		id, err := identity(from)
-		if err != nil || id != r.Identity {
-			return errors.Join(ErrChanged, err)
-		}
-		if err := verifyForUndo(ctx, from, r); err != nil {
+		if err := verifyPackage(ctx, from, r); err != nil {
 			return err
 		}
 	}
@@ -71,7 +63,7 @@ func moveForUndo(ctx context.Context, from, to string, r Receipt) error {
 func renameDirectory(ctx context.Context, from, to, expected string) error {
 	const deleteAccess = 0x10000
 	const fileReadAttributes = 0x80
-	// Undo has already validated both names as clean absolute local paths.
+	// The caller has already validated both names as clean absolute local paths.
 	// Use the extended path prefix for installations beyond MAX_PATH.
 	path, err := syscall.UTF16PtrFromString("\\\\?\\" + from)
 	if err != nil {
