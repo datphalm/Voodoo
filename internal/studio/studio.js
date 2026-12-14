@@ -37,7 +37,7 @@ function titleLine(name, detail) {
 }
 
 let token = "", target = "", panel = "activity", targets = [], loading = 0;
-let socket, retry, reconnectDelay = 500, sequence = 0, refreshGraph;
+let socket, retry, reconnectDelay = 500, sequence = 0, refreshGraph, connected = false;
 const frames = [], logs = {};
 const scope = get("scope");
 const navigation = document.querySelectorAll("nav button");
@@ -91,6 +91,9 @@ get("login").onsubmit = async e => {
   get("token").value = "";
   try {
     setTargets(await api("targets") || []);
+    // A fresh installation can have zero providers. In that case setTargets
+    // has no selection change to trigger the initial render.
+    if (!target) await loadPanel();
     get("gate").hidden = true;
     get("studio").hidden = false;
     get("address").textContent = location.host;
@@ -135,6 +138,13 @@ function setTargets(list) {
   if (previous !== target) resetScope();
 }
 function resetScope() {
+  clearTimeout(refreshGraph);
+  refreshGraph = null;
+  if (get("confirm").open) get("confirm").close("cancel");
+  // A frame and an inspector result belong to the target that supplied them.
+  // Preserve pasted input and local files, clear captured bytes on a switch.
+  if (captured) resetBytes();
+  notice();
   selectedNode = "";
   visibleLimit = 300;
   get("node-filter").value = "";
@@ -143,7 +153,7 @@ function resetScope() {
   loadPanel();
 }
 function selectTarget(id) {
-  if (target === id) return;
+  if (target === id || !targets.some(t => t.id === id)) return;
   target = id;
   setTargets(targets);
   resetScope();
@@ -171,10 +181,21 @@ async function refresh(force) {
   }
 }
 get("reload").onclick = () => refresh(true);
+function revealPanel() {
+  const current = document.querySelector("nav [aria-current=page]");
+  const nav = current.parentElement;
+  if (nav.scrollWidth <= nav.clientWidth) return;
+  const button = current.getBoundingClientRect(), bounds = nav.getBoundingClientRect();
+  if (button.left < bounds.left || button.right > bounds.right) {
+    nav.scrollLeft += button.left - bounds.left + (button.width - bounds.width) / 2;
+  }
+}
+window.addEventListener("resize", revealPanel);
 for (const item of navigation) {
   item.onclick = () => {
     for (const other of navigation) other.removeAttribute("aria-current");
     item.setAttribute("aria-current", "page");
+    revealPanel();
     get("panel-" + panel).hidden = true;
     panel = item.dataset.panel;
     get("heading").textContent = item.textContent;
@@ -226,6 +247,7 @@ function connection(text, live) {
 function reconnect() {
   if (!token) return;
   connection("Reconnecting", false);
+  clearTimeout(retry);
   retry = setTimeout(connect, reconnectDelay);
   reconnectDelay = Math.min(15000, reconnectDelay * 2);
 }
@@ -237,11 +259,16 @@ async function connect() {
     socket.onopen = () => {
       connection("Live", true);
       reconnectDelay = 500;
+      if (connected) refresh(true);
+      connected = true;
     };
     socket.onclose = reconnect;
     socket.onmessage = ({data}) => {
       const event = JSON.parse(data);
       if (event.sequence <= sequence) return;
+      if (sequence && event.sequence > sequence + 1) {
+        notice("Some events expired while disconnected. The latest available history is shown.", true);
+      }
       sequence = event.sequence;
       if (event.kind === "studio") {
         if (event.target === target) labs.changed(event.name);
@@ -257,7 +284,7 @@ async function connect() {
       if (!log) return;
       if (event.kind === "bus") {
         countEvent(event.at);
-        if (panel === "graph" && event.name === "graph.changed" && !refreshGraph) {
+        if (panel === "graph" && event.name === "graph.changed" && (!event.target || event.target === target) && !refreshGraph) {
           refreshGraph = setTimeout(() => {
             refreshGraph = null;
             if (!document.hidden && panel === "graph" && !get("panel-graph").inert) loadPanel();
@@ -521,10 +548,11 @@ function jsonTree(value) {
 }
 
 const hex = get("hex"), format = get("format"), maxBytes = 10 << 20;
-let binary, inspection = 0;
+let binary, inspection = 0, captured = false;
 function resetBytes() {
   inspection++;
   binary = null;
+  captured = false;
   get("decoded").replaceChildren(empty("No decoded data", "Select a format, add bytes and choose Inspect."));
   get("dump").textContent = "";
   get("size").textContent = "";
@@ -582,12 +610,13 @@ function framesMenu() {
 framesMenu();
 get("frames").onblur = framesMenu;
 get("frames").onchange = e => {
-  const frame = frames.find(f => f.sequence === Number(e.target.value));
+  const frame = frames.find(f => f.sequence === Number(e.target.value) && (!f.target || f.target === target));
   if (!frame) return;
   try {
     const {base64, format} = frame.data;
     if (!["wasm", "protobuf", "msgpack"].includes(format)) throw new Error();
     useBytes(Uint8Array.from(atob(base64), ch => ch.charCodeAt(0)), frame.name, format);
+    captured = true;
   } catch { notice("The frame has no decodable payload.", true); }
 };
 function preview(bytes) {

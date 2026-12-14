@@ -173,21 +173,33 @@ func (c TopController) Run(ctx context.Context, in *os.File, out io.Writer, once
 }
 
 const (
-	enter = "\x1b[?1049h\x1b[?25l\x1b[?2004h"
-	leave = "\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1049l"
+	enter         = "\x1b[?1049h\x1b[?25l\x1b[?2004h"
+	restoreScreen = "\x1b[?2004l\x1b[?25h\x1b[?1049l"
+	leave         = "\x1b[0m" + restoreScreen
 )
 
+func terminalSequence(out io.Writer, seq string) error {
+	n, err := io.WriteString(out, seq)
+	if err == nil && n != len(seq) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 func (c TopController) live(ctx context.Context, out io.Writer, term *terminal) (err error) {
+	p := painter{noColor: os.Getenv("NO_COLOR") != ""}
+	exit := leave
+	if p.noColor {
+		exit = restoreScreen
+	}
 	defer func() {
-		_, reset := io.WriteString(out, leave)
-		err = errors.Join(err, reset, term.restore())
+		err = errors.Join(err, terminalSequence(out, exit), term.restore())
 	}()
-	if _, err := io.WriteString(out, enter); err != nil {
+	if err := terminalSequence(out, enter); err != nil {
 		return err
 	}
 
 	var d dashboard
-	var p painter
 	var next time.Time
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()

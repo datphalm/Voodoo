@@ -132,6 +132,8 @@ func TestAccessAndAssets(t *testing.T) {
 		t.Fatal("secret in server metadata")
 	}
 	noAuth := func(r *http.Request) { r.Header.Del("Authorization") }
+	request(t, s, "GET", "/favicon.ico", "", http.StatusNoContent, noAuth)
+	request(t, s, "GET", "/favicon.ico?target=self", "", http.StatusUnauthorized, noAuth)
 	for _, path := range []string{"/api/targets", "/api/targets?token=" + s.Token, "/api/graph?target=self", "/api/branches?target=self", "/api/mods?target=self", "/ws/events"} {
 		h, _ := request(t, s, "GET", path, "", 401, noAuth)
 		if !strings.HasPrefix(h.Get("WWW-Authenticate"), "Bearer ") {

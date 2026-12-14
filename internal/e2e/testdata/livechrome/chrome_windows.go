@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -64,6 +65,14 @@ func Start(t testing.TB, ctx context.Context, flags ...string) *Browser {
 			t.Error("cannot verify test browser ownership")
 			return
 		}
+		// The process can lose its command line and listener while Windows
+		// still has files open in the profile owned by t.TempDir.
+		process, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(res.PID))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer syscall.CloseHandle(process)
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		c, err := cdp.DialCDP(cleanup, res.BrowserWSURL)
@@ -73,6 +82,11 @@ func Start(t testing.TB, ctx context.Context, flags ...string) *Browser {
 		}
 		_ = c.Call(cleanup, "", "Browser.close", nil, nil)
 		_ = c.Close()
+		const waitMS = uint32(90 * time.Second / time.Millisecond)
+		if status, err := syscall.WaitForSingleObject(process, waitMS); err != nil || status != syscall.WAIT_OBJECT_0 {
+			t.Errorf("waiting for owned Chrome: status %d, %v", status, err)
+			return
+		}
 		for cdp.CommandLine(res.PID) != "" || cdp.ListenerPID(res.Port) == res.PID {
 			select {
 			case <-cleanup.Done():
