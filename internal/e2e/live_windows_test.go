@@ -11,15 +11,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"voodoo/internal/cdp"
 	"voodoo/internal/graph"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
+	"voodoo/internal/testdata/winfixture"
 )
 
 type live struct {
@@ -30,16 +34,72 @@ type live struct {
 	driver        *exec.Cmd
 }
 
+type e2eRes struct {
+	gdi, user  uint32
+	handles    uint32
+	goroutines int
+}
+
+func sampleE2ERes(t *testing.T) e2eRes {
+	t.Helper()
+	http.DefaultClient.CloseIdleConnections()
+	runtime.GC()
+	time.Sleep(50 * time.Millisecond)
+	h, err := syscall.GetCurrentProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var handles uint32
+	if ok, _, err := syscall.NewLazyDLL("kernel32.dll").NewProc("GetProcessHandleCount").Call(uintptr(h), uintptr(unsafe.Pointer(&handles))); ok == 0 {
+		t.Fatal(err)
+	}
+	gui := syscall.NewLazyDLL("user32.dll").NewProc("GetGuiResources")
+	gdi, _, _ := gui.Call(uintptr(h), 0)
+	user, _, _ := gui.Call(uintptr(h), 1)
+	return e2eRes{gdi: uint32(gdi), user: uint32(user), handles: handles, goroutines: runtime.NumGoroutine()}
+}
+
 func TestLiveRuntime(t *testing.T) {
 	if os.Getenv("VOODOO_LIVE_TEST") != "1" {
 		t.Skip("set VOODOO_LIVE_TEST=1 to use installed Chrome and Notepad")
 	}
+	resCold := sampleE2ERes(t)
 	bin := t.TempDir()
 	for exe, pkg := range map[string]string{"voodoo.exe": "../../cmd/voodoo", "driver.exe": "../vdp/testdata/driver"} {
 		if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(bin, exe), pkg).CombinedOutput(); err != nil {
 			t.Fatalf("build: %v %s", err, out)
 		}
 	}
+	if !t.Run("Warmup", func(t *testing.T) {
+		wdir := t.TempDir()
+		t.Setenv("LOCALAPPDATA", wdir)
+		t.Setenv("APPDATA", wdir)
+		host, _, writer := winfixture.Editor(t)
+		nodes, err := writer.Query(t.Context(), graph.Selector{CSS: "edit"})
+		if err != nil || len(nodes) != 1 {
+			t.Fatalf("warmup query: %d %v", len(nodes), err)
+		}
+		if _, err := writer.Invoke(t.Context(), graph.Action{Node: nodes[0].ID, Name: "set-value", Args: json.RawMessage(`"warm"`)}); err != nil {
+			t.Fatalf("warmup invoke: %v", err)
+		}
+		if out, err := exec.CommandContext(t.Context(), filepath.Join(bin, "voodoo.exe"), "uia", "tree", "--json", "--pid", strconv.Itoa(os.Getpid()), "--hwnd", strconv.FormatUint(uint64(host), 10), "--values").CombinedOutput(); err != nil {
+			t.Fatalf("warmup uia: %v %s", err, out)
+		}
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(stopCtx, filepath.Join(bin, "voodoo.exe"), "sidecar", "stop", "--json").CombinedOutput(); err != nil {
+			t.Fatalf("warmup sidecar stop: %v %s", err, out)
+		}
+		srv := httptest.NewServer(http.NotFoundHandler())
+		defer srv.Close()
+		if r, err := http.Get(srv.URL); err == nil {
+			r.Body.Close()
+		}
+	}) {
+		return
+	}
+	resWarm := sampleE2ERes(t)
+	var resBase e2eRes
 	for _, test := range []struct {
 		name string
 		run  func(*live)
@@ -48,6 +108,18 @@ func TestLiveRuntime(t *testing.T) {
 		{"Graft", (*live).graft},
 		{"Showcases", (*live).showcases},
 		{"Chrome", (*live).chrome},
+		{"Core", (*live).core},
+		{"Ecosystem", (*live).ecosystem},
+		{"StudioLabs", (*live).studioLabs},
+		{"Runner", (*live).runner},
+		{"RunnerNotepad", (*live).runnerNotepad},
+		{"ChromeDino", (*live).nativeRunner},
+		{"ShaderHero", (*live).shaderHero},
+		{"Canvas2D", (*live).canvasHero},
+		{"Portal", (*live).portal},
+		{"Coop", (*live).coop},
+		{"ToolsAndTop", (*live).toolsAndTop},
+		{"Site", (*live).site},
 	} {
 		if !t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -61,7 +133,40 @@ func TestLiveRuntime(t *testing.T) {
 		}) {
 			return
 		}
+		cur := sampleE2ERes(t)
+		if test.name == "Notepad" {
+			resBase = cur
+		}
+		t.Logf("res after %s: %+v", test.name, cur)
 	}
+	resAfter := sampleE2ERes(t)
+	t.Logf("LIVE E2E RESOURCE HYGIENE: cold %+v -> warm %+v -> base %+v -> after %+v", resCold, resWarm, resBase, resAfter)
+	if resAfter.gdi > resBase.gdi || resAfter.user > resBase.user+6 || resAfter.goroutines > resBase.goroutines+2 || resAfter.handles > resBase.handles+48 {
+		t.Errorf("live E2E resource leak: cold %+v -> warm %+v -> base %+v -> after %+v", resCold, resWarm, resBase, resAfter)
+	}
+}
+
+func (h *live) toolsAndTop() {
+	h.cli("sidecar", "start")
+	h.cli("top", "--once")
+	out, err := exec.CommandContext(h.ctx, h.exe, "top", "--once").CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte("VOODOO   /   TOP")) || !bytes.Contains(out, []byte("TARGETS / VDP")) {
+		h.t.Fatalf("top --once: %v %s", err, out)
+	}
+	pkgDir := filepath.Join(h.dir, "e2e-pkg")
+	archive := filepath.Join(h.dir, "e2e-pkg.tar.gz")
+	pulled := filepath.Join(h.dir, "e2e-pulled")
+	h.cli("init", pkgDir, "--id", "e2e-pkg")
+	h.cli("verify", pkgDir)
+	h.cli("pack", pkgDir, "--out", archive)
+	h.cli("verify", archive)
+	h.cli("pull", archive, pulled)
+	h.cli("verify", pulled)
+	h.cli("undo", "--recover")
+	if _, err := os.Stat(pulled); !os.IsNotExist(err) {
+		h.t.Fatalf("pulled package survived undo --recover: %v", err)
+	}
+	h.t.Log("voodoo top --once and init -> verify -> pack -> verify -> pull -> undo --recover verified")
 }
 
 func (h *live) cli(args ...string) []byte {
@@ -80,7 +185,7 @@ func (h *live) app(args ...string) []byte {
 
 func (h *live) script(path string, args ...string) {
 	h.t.Helper()
-	cmd := exec.CommandContext(h.ctx, "pwsh", append([]string{"-NoProfile", "-NonInteractive", "-File", "../../mods/" + path + ".ps1", "-Voodoo", h.exe}, args...)...)
+	cmd := exec.CommandContext(h.ctx, powershellBin(), append([]string{"-NoProfile", "-NonInteractive", "-File", "../../mods/" + path + ".ps1", "-Voodoo", h.exe}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		h.t.Fatalf("%s: %v %s", path, err, out)
@@ -154,7 +259,7 @@ func (h *live) notepad() {
 	}
 	ps := func(code string) string {
 		h.t.Helper()
-		out, err := exec.CommandContext(h.ctx, "pwsh", "-NoProfile", "-NonInteractive", "-Command", code).CombinedOutput()
+		out, err := exec.CommandContext(h.ctx, powershellBin(), "-NoProfile", "-NonInteractive", "-Command", code).CombinedOutput()
 		if err != nil {
 			h.t.Fatalf("Notepad lifecycle: %v %s", err, out)
 		}
@@ -190,6 +295,44 @@ func (h *live) notepad() {
 		}
 	}
 	h.t.Logf("Notepad returned %d scoped nodes", len(nodes))
+	read := func(want string) graph.NodeID {
+		h.t.Helper()
+		raw := h.cli("uia", "tree", "--pid", pid, "--depth", "12", "--limit", "512", "--values")
+		var nodes []graph.Node
+		if err := json.Unmarshal(raw, &nodes); err != nil {
+			h.t.Fatal(err)
+		}
+		for _, n := range nodes {
+			for _, c := range n.Cells {
+				if c.Name == "value" {
+					var text string
+					if json.Unmarshal(c.Value, &text) == nil && strings.TrimSpace(text) == want {
+						return n.ID
+					}
+				}
+			}
+		}
+		for _, n := range nodes {
+			if n.Role == "document" || n.Role == "edit" {
+				h.t.Logf("control %s %s with %d cells", n.ID, n.Role, len(n.Cells))
+			}
+		}
+		h.t.Fatalf("Notepad document value %q not found among %d nodes", want, len(nodes))
+		return ""
+	}
+	node := read("UI Automation check")
+	h.authorizedUIA(pid, node)
+	read("UI Automation check")
+	h.cli("uia", "set-value", string(node), "--pid", pid, "--value", "Restorable text Ω")
+	read("Restorable text Ω")
+	h.cli("undo")
+	read("UI Automation check")
+	h.cli("uia", "set-value", string(node), "--pid", pid, "--value", "Crash recovery check")
+	read("Crash recovery check")
+	h.crash()
+	h.cli("undo", "--recover")
+	read("UI Automation check")
+	h.t.Log("scoped value write, normal rollback, abrupt Sidecar exit and WAL restore verified")
 }
 
 func (h *live) graft() {

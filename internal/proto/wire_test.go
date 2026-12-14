@@ -219,7 +219,7 @@ func TestCompressedFrames(t *testing.T) {
 }
 
 func TestRejectCorruptionAndLimits(t *testing.T) {
-	for _, s := range []string{"00", "01", "08", "09ff", "0a02ff", "0a80808080808080808002", "0b", "0c", "0d01", "0e", "808080801001"} {
+	for _, s := range []string{"00", "0001", "0200", "01", "08", "09ff", "0a02ff", "0a80808080808080808002", "0b", "0c", "0d01", "0e", "808080801001"} {
 		if _, err := Decode("proto", "", mustHex(t, s)); err == nil {
 			t.Fatalf("bad proto %s", s)
 		}

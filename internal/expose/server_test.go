@@ -351,3 +351,47 @@ func TestWishLiveDocument(t *testing.T) {
 		d.check(t, `"draft"`)
 	}
 }
+
+func TestGatewayRequestBoundaries(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := expose.Start(ctx, expose.Config{}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := expose.Start(t.Context(), expose.Config{}); err == nil {
+		t.Fatal("no provider")
+	}
+	d := newDocument(t)
+	for _, filter := range [][]string{make([]string, 65), {"title\r\n"}, {" title"}, {strings.Repeat("a", 1025)}} {
+		if srv, err := expose.Start(t.Context(), expose.Config{Graph: d, Spec: runtime.ExposeSpec{Selectors: filter}}); err == nil {
+			srv.Close()
+			t.Fatal("unsafe filter")
+		}
+	}
+	s, err := expose.Start(t.Context(), expose.Config{Graph: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{{"GET", "/unknown", 404}, {"POST", "/graph", 405}, {"OPTIONS", "/state/write", 403}, {"GET", "/events", 426}} {
+		req, err := http.NewRequestWithContext(t.Context(), tc.method, s.URL()+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+s.Token())
+		req.Header.Set("Origin", s.URL())
+		req.Header.Set("Access-Control-Request-Method", "POST")
+		req.Header.Set("Access-Control-Request-Headers", "Authorization,X-Other")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != tc.status || tc.status == 405 && res.Header.Get("Allow") != "GET" {
+			t.Fatalf("%s status=%d", tc.path, res.StatusCode)
+		}
+	}
+}

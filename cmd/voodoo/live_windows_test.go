@@ -89,7 +89,11 @@ func TestLiveIsolated(t *testing.T) {
 				t.Errorf("isolated %s did not exit", s.AppID)
 			}
 			if s.AppID == "discord" {
-				out, err := exec.CommandContext(cleanup, "pwsh", "-NoProfile", "-NonInteractive", "-Command", closeDiscordHandoff).CombinedOutput()
+				ps, err := exec.LookPath("pwsh")
+				if err != nil {
+					ps = "powershell.exe"
+				}
+				out, err := exec.CommandContext(cleanup, ps, "-NoProfile", "-NonInteractive", "-Command", closeDiscordHandoff).CombinedOutput()
 				if err != nil {
 					t.Errorf("Discord handoff cleanup: %v %s", err, out)
 				} else if len(out) != 0 {
@@ -244,7 +248,7 @@ body="mocked"
 	}
 	cli("undo", "chrome", "--isolated")
 	closeTargets()
-	if os.Getenv("VOODOO_LIVE_ELECTRON") == "1" {
+	if appFilter := os.Getenv("VOODOO_LIVE_ELECTRON"); appFilter == "1" || appFilter == "obsidian" || appFilter == "discord" {
 		vault := filepath.Join(root, "vault")
 		write(filepath.Join(vault, "Shared.md"), "Seed")
 		write(filepath.Join(vault, "Private.md"), "Private")
@@ -253,6 +257,9 @@ body="mocked"
 			write(filepath.Join(cdp.ProfileDir("obsidian"), dir, "obsidian.json"), cfg)
 		}
 		for _, app := range []string{"obsidian", "discord"} {
+			if appFilter != "1" && appFilter != app {
+				continue
+			}
 			port := freePort()
 			cli("attach", app, "--isolated", "--port", port)
 			check := func(body string) {

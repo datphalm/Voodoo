@@ -323,3 +323,28 @@ func TestLoadRejectsBadTapes(t *testing.T) {
 		t.Fatal("empty override lost")
 	}
 }
+
+func TestRejectInvalidTapeBeforeBinding(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Start(ctx, Tape{}, nil, 0); err != context.Canceled {
+		t.Fatal(err)
+	}
+	for _, ex := range []Exchange{{Path: "/", Method: "CONNECT"}, {Path: "/%zz"}, {Path: "/", QueryHash: "a"}, {Path: "/", BodyHash: strings.Repeat("z", 64)}, {Path: "/", ContentEncoding: "chunked"}, {Path: "/", Method: "WS"}, {Path: "/", Frames: make([]Frame, maxFrames+1)}} {
+		if s, err := Start(t.Context(), Tape{Exchanges: []Exchange{ex}}, nil, 0); err == nil {
+			s.Close()
+			t.Fatalf("invalid exchange %s %q", ex.Method, ex.Path)
+		}
+	}
+	for _, req := range []Request{{URL: strings.Repeat("x", 8193)}, {URL: "ws://127.0.0.1:1/"}, {URL: "http://127.0.0.1:1/", Frames: []Frame{{Opcode: 1}}}} {
+		if _, err := Record(t.Context(), req); err == nil {
+			t.Fatal("accepted malformed recording")
+		}
+	}
+	dir := t.TempDir()
+	for _, path := range []string{dir, filepath.Join(dir, "missing")} {
+		if _, err := Load(path); err == nil {
+			t.Fatal(path)
+		}
+	}
+}

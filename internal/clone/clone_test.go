@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ type stubCloneDriver struct {
 	evalRes    *target.EvalResult
 }
 
-func (s *stubCloneDriver) Name() string                         { return "stub" }
+func (s *stubCloneDriver) Name() string                               { return "stub" }
 func (s *stubCloneDriver) Scan(context.Context) ([]target.App, error) { return nil, nil }
 func (s *stubCloneDriver) Attach(context.Context, target.App, target.AttachOptions) (*target.AttachResult, error) {
 	return nil, nil
@@ -128,5 +129,42 @@ func TestCloneSanitizationAndNoTokenLeak(t *testing.T) {
 	}
 	if bp.Runtime != nil && bp.Runtime.Voodoo != nil {
 		t.Fatalf("expected runtime.voodoo stripped from blueprint")
+	}
+}
+
+func TestProjectionLimitsAndFragments(t *testing.T) {
+	var p cloneProbeData
+	normalizeProbe(&p)
+	if p.Viewport != [2]int{1280, 720} || p.Palette.Accent == "" {
+		t.Fatal(p)
+	}
+	const u = "https://example.test/items?show&pa%73s=password#access_token=secret"
+	net := &target.NetSummary{Requests: []target.HTTPExchange{{URL: "file:///a"}, {URL: u}, {URL: u, Method: "get"}}, WebSockets: []string{"", "<pre-existing-ws>", "ws://127.0.0.1:9222", "wss://example.test", "wss://example.test"}}
+	urls := []string{"", u, "data:text/plain,hello"}
+	for i := range 65 {
+		urls = append(urls, "https://example.test/"+strconv.Itoa(i))
+	}
+	got := mergeEndpoints(net, urls)
+	if len(got) != 60 || got[0].Method != "GET" || got[0].URL != "https://example.test/items?show&pa%73s=<redacted>#access_token=<redacted>" || got[1].URL != urls[3] {
+		t.Fatal(got)
+	}
+	for _, raw := range urls {
+		net.Requests = append(net.Requests, target.HTTPExchange{URL: raw})
+	}
+	if len(mergeEndpoints(net, nil)) != 60 {
+		t.Fatal("uncapped captures")
+	}
+	if ws := sanitizeWSList(net); len(ws) != 1 || ws[0] != "wss://example.test" || sanitizeWSList(nil) != nil {
+		t.Fatal(ws)
+	}
+	if sanitizeRuntime(nil) != nil || stripDOMNode(nil) != nil {
+		t.Fatal("empty projections")
+	}
+	node := stripDOMNode(&target.DOMNode{Attrs: map[string]string{"role": "button", "value": "private"}, Children: []*target.DOMNode{{Attrs: map[string]string{"value": "hidden"}}}})
+	if len(node.Attrs) != 1 || node.Attrs["role"] != "button" || node.Children[0].Attrs != nil {
+		t.Fatal(node)
+	}
+	if s := redactPairs("%zz=ok&show"); s != "%zz=ok&show" {
+		t.Fatal(s)
 	}
 }
