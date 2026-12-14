@@ -35,6 +35,14 @@ type pageSession struct {
 	otherPages []target.CDPTarget
 }
 
+// Redact only the diagnostic copy, after filtering and attaching by ID.
+func diagnosticPage(page target.CDPTarget) target.CDPTarget {
+	page.URL = redactURL(page.URL)
+	page.WebSocketDebuggerURL = ""
+	page.Title = sandbox.Redact(page.Title)
+	return page
+}
+
 func (ps *pageSession) close() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -210,7 +218,9 @@ func (d *Runtime) openPageSession(ctx context.Context, app target.App, attachOpt
 	chosen := matches[0]
 	var others []target.CDPTarget
 	if len(matches) > 1 {
-		others = matches[1:]
+		for _, page := range matches[1:] {
+			others = append(others, diagnosticPage(page))
+		}
 	}
 
 	sid, err := client.attach(ctx, chosen.ID)
@@ -224,7 +234,7 @@ func (d *Runtime) openPageSession(ctx context.Context, app target.App, attachOpt
 		attach:     attachRes,
 		client:     client,
 		sessionID:  sid,
-		page:       chosen,
+		page:       diagnosticPage(chosen),
 		otherPages: others,
 	}, nil
 }
