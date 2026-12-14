@@ -53,8 +53,8 @@ sheets.forEach(sheet => {
 const setup = [
   {text: byID("snippet").textContent, note: byID("setup-note").textContent, shell: "PowerShell"},
   {
-    text: JSON.stringify({mcpServers: {voodoo: {command: "C:\\dev\\voodoo\\voodoo.exe", args: ["mcp"]}}}, null, 2),
-    note: "After building Voodoo, set the absolute binary path in your client’s MCP configuration. Restart the client and try doctor_report.",
+    text: JSON.stringify({mcpServers: {voodoo: {command: "voodoo", args: ["mcp"]}}}, null, 2),
+    note: "Install voodoo on your client’s PATH or replace the command with the absolute path to your build. Restart the client and try doctor_report.",
     shell: "mcp.json"
   }
 ];

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"image/png"
 	"io"
 	"net/url"
 	"os"
@@ -176,5 +177,39 @@ func TestPublishedPreview(t *testing.T) {
 		if err := stack.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestBrandArtwork(t *testing.T) {
+	for _, name := range []string{"voodoo-logo-dark", "voodoo-logo-light", "social-preview"} {
+		svg := readSite(t, "assets/"+name+".svg")
+		dec := xml.NewDecoder(strings.NewReader(svg))
+		for {
+			token, err := dec.Token()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if tag, ok := token.(xml.StartElement); ok {
+				switch tag.Name.Local {
+				case "script", "foreignObject", "image", "animate", "animateTransform":
+					t.Fatalf("%s: unexpected %s", name, tag.Name.Local)
+				}
+				for _, attr := range tag.Attr {
+					if strings.HasPrefix(attr.Name.Local, "on") || attr.Name.Local == "href" && !strings.HasPrefix(attr.Value, "#") {
+						t.Fatalf("%s: unsafe attribute %s", name, attr.Name.Local)
+					}
+				}
+			}
+		}
+		if strings.HasPrefix(name, "voodoo-logo") && !strings.Contains(svg, "@media (prefers-reduced-motion: no-preference)") {
+			t.Errorf("%s must respect motion preferences", name)
+		}
+	}
+	cfg, err := png.DecodeConfig(strings.NewReader(readSite(t, "assets/social-preview.png")))
+	if err != nil || cfg.Width != 1280 || cfg.Height != 640 {
+		t.Fatalf("social preview %dx%d: %v", cfg.Width, cfg.Height, err)
 	}
 }
