@@ -2,6 +2,7 @@ const home = voodoo.mount(document.createElement("button"));
 const canvas = document.createElement("canvas");
 const bubble = document.createElement("span");
 const ctx = canvas.getContext("2d");
+if (!ctx) throw Error("Canvas Companion requires a 2D canvas context.");
 home.type = "button";
 home.dataset.voodooMod = "canvas-companion";
 home.setAttribute("aria-label", "Toggle Pip’s speech bubble");
@@ -29,16 +30,21 @@ shell.addColorStop(0, "#dcfff2");
 shell.addColorStop(.45, mint);
 shell.addColorStop(1, "#52beb5");
 const sides = [-1, 1];
-const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 const slot = "canvas-companion";
 let gazeX = 0, gazeY = 0, aimX = 0, aimY = 0, bounce = 0, energy = 0;
-let lastKey = 0, lastFrame = 0, pulse = 0, raf = 0, changed = false, room;
+let lastKey = 0, lastFrame = 0, pulse = 0, raf = null, changed = false, room;
+function stop() {
+  if (raf !== null) cancelAnimationFrame(raf);
+  raf = null;
+}
 function resize() {
+  stop();
+  if (document.hidden || voodoo.signal.aborted) return;
   const scale = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
   canvas.width = canvas.height = Math.round(scale * 112);
   ctx.setTransform(canvas.width / 112, 0, 0, canvas.height / 112, 0, 0);
   ctx.lineCap = ctx.lineJoin = "round";
-  if (raf) cancelAnimationFrame(raf);
   frame(performance.now(), true);
 }
 function paint(fill, stroke, width = 2.4) {
@@ -61,8 +67,10 @@ function star(x, y, size) {
 }
 
 function frame(now, force = false) {
-  raf = 0;
-  const still = motion.matches;
+  raf = null;
+  if (document.hidden || voodoo.signal.aborted) return;
+  if (!home.isConnected) document.body?.append(home);
+  const still = motion?.matches;
   if (!force && !still && now - lastFrame < 30) return request();
   const dt = Math.min(64, now - lastFrame);
   lastFrame = now;
@@ -116,7 +124,7 @@ function frame(now, force = false) {
   if (!still) request();
 }
 function request() {
-  if (!raf && !voodoo.signal.aborted) raf = requestAnimationFrame(frame);
+  if (raf === null && !document.hidden && !voodoo.signal.aborted) raf = requestAnimationFrame(frame);
 }
 function react(message) {
   bubble.textContent = message;
@@ -150,8 +158,10 @@ voodoo.listen(home, "click", () => {
   voodoo.state.save(slot, { open: !bubble.hidden }).catch(() => {});
 });
 voodoo.listen(window, "resize", resize);
-voodoo.listen(motion, "change", request);
-voodoo.onCleanup(() => cancelAnimationFrame(raf));
+voodoo.listen(document, "visibilitychange", resize);
+voodoo.listen(window, "popstate", request);
+if (motion) voodoo.listen(motion, "change", request);
+voodoo.onCleanup(stop);
 resize();
 
 voodoo.state.load(slot).then(state => {
@@ -159,8 +169,8 @@ voodoo.state.load(slot).then(state => {
 }).catch(() => {});
 try {
   room = voodoo.room(slot);
-  room.on("join", () => react("A friend arrived!"));
-  room.on("message", () => react("Someone waved!"));
+  voodoo.onCleanup(room.on("join", () => react("A friend arrived!")));
+  voodoo.onCleanup(room.on("message", () => react("Someone waved!")));
   voodoo.onCleanup(voodoo.bus.on("companion.*", () => react("A little ping!")));
   voodoo.onCleanup(voodoo.bus.on("fusion.ping", () => react("A little ping!")));
 } catch { /* Browser scopes may omit shared rooms and bus topics. */ }
