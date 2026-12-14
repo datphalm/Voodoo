@@ -20,16 +20,18 @@ import (
 	"voodoo/internal/runtime"
 	"voodoo/internal/session"
 	"voodoo/internal/target"
+	"voodoo/internal/trace"
 	"voodoo/internal/vdp"
 	"voodoo/internal/wasm"
 	"voodoo/internal/wish"
 )
 
 var operations = map[string]string{
+	"trace": "start snapshot stop", "shader": "install inspect patch undo",
 	"graph": "query read write invoke watch", "vdp": "connect list disconnect",
 	"branch": "list fork checkout checkpoint rewind diff merge", "diff": "capture compare drop",
 	"expose": "start status stop", "studio": "start status stop", "layer": "attach list detach", "graft": "attach list detach",
-	"ghost": "click key text", "uia": "tree query", "relay": "serve join leave status", "replay": "record serve stop",
+	"ghost": "click key text", "uia": "tree query invoke set-value toggle select remove-from-selection", "relay": "serve join leave status", "replay": "record serve stop",
 	"wish": "compile verify", "wasm": "inspect export-memory set-global count restore", "proto": "inspect edit",
 }
 
@@ -78,7 +80,9 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	}
 	var r session.Request
 	var app, config, scope, value, attrs, kind, pipe, command, out, format, encoding, path, addr, cert, key, code, room, url, method, text string
-	var pid, hwnd, source uint64
+	var pid, hwnd, source, event uint64
+	var fromTrace, modID, commands string
+	var values, reload bool
 	var index int
 	var x, y, depth int
 	var duration time.Duration
@@ -90,10 +94,21 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		fs.BoolVar(&isolated, "isolated", false, "select isolated target")
 	}
 	switch cmd {
-	case "doctor", "wasm", "proto", "wish", "replay":
+	case "doctor", "wasm", "proto", "wish", "replay", "trace":
 		fs.StringVar(&out, "out", "", "write result to this path")
 	}
 	switch cmd {
+	case "trace":
+		fs.StringVar(&format, "format", "json", "json or mermaid")
+		fs.StringVar(&config, "config", "", "trace filter JSON or @file")
+	case "shader":
+		fs.StringVar(&config, "config", "", "shader patch JSON or @file")
+		fs.StringVar(&r.Name, "mod", "", "remove patches belonging to this mod")
+		fs.BoolVar(&reload, "reload", false, "reload after installing early hooks")
+	case "wish":
+		fs.StringVar(&fromTrace, "from-trace", "", "compile a recorded JSON trace file")
+		fs.Uint64Var(&event, "event", 0, "trace event ID (default latest replayable action)")
+		fs.StringVar(&modID, "id", "", "compiled trace mod ID")
 	case "wasm", "proto":
 		fs.StringVar(&value, "value", "", "global literal or JSON wire value")
 		if cmd == "wasm" {
@@ -118,6 +133,10 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 			fs.Func("expected", "expected cell revision", func(s string) error { n, err := strconv.ParseUint(s, 10, 64); r.Expected = &n; return err })
 		} else {
 			fs.IntVar(&depth, "depth", 0, "UIA tree depth")
+			fs.StringVar(&commands, "commands", "", "forward recognized runner commands from one authorized UIA node")
+			fs.StringVar(&modID, "allow-mod", "", "authorize one named mod to use reversible actions on this UIA scope")
+			fs.BoolVar(&values, "values", false, "include unprotected values for the authorized HWND or PID")
+			fs.StringVar(&text, "value", "", "literal text for set-value")
 		}
 	case "vdp":
 		fs.StringVar(&pipe, "pipe", "", "local VDP pipe, with VOODOO_VDP_SESSION and VOODOO_VDP_TOKEN")
@@ -160,7 +179,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		fs.StringVar(&config, "config", "", "JSON options or @file")
 	}
 	mainArgs, extra := splitPassthrough(args)
-	if err := fs.Parse(reorderFlags(mainArgs, map[string]bool{"json": true, "isolated": true, "credentials": true, "all": true, "help": true, "h": true})); err != nil {
+	if err := fs.Parse(reorderFlags(mainArgs, map[string]bool{"values": true, "reload": true, "json": true, "isolated": true, "credentials": true, "all": true, "help": true, "h": true})); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -205,6 +224,33 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	r.Target = session.TargetKey(app, isolated)
 	r.PID, r.HWND, r.Source = uint32(pid), uintptr(hwnd), uintptr(source)
 	var err error
+	if cmd == "trace" && (format != "json" && format != "mermaid" || sub == "start" && (out != "" || format != "json")) {
+		return errors.New("use json or mermaid with trace snapshot or stop")
+	}
+	if reload {
+		if op != "shader.install" {
+			return errors.New("--reload requires shader install")
+		}
+		r.Action = "reload"
+	}
+	if fromTrace != "" {
+		if op != "wish.compile" || fs.NArg() != 1 || out == "" {
+			return errors.New("usage: wish compile --from-trace FILE --out DIR")
+		}
+		data, err := readBounded(fromTrace, 32<<20)
+		if err != nil {
+			return err
+		}
+		var recording trace.TraceSession
+		if err = json.Unmarshal(data, &recording); err != nil {
+			return err
+		}
+		bundle, err := trace.Compile(ctx, recording, modID, app, event)
+		if err != nil {
+			return err
+		}
+		return writeWish(out, bundle)
+	}
 	if config != "" {
 		if r.Config, err = inputJSON(config); err != nil {
 			return err
@@ -246,6 +292,23 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 			return fmt.Errorf("%s %s requires one argument", cmd, sub)
 		}
 		r.Name = fs.Arg(1)
+	case "uia.invoke", "uia.set-value", "uia.toggle", "uia.select", "uia.remove-from-selection":
+		if pid == 0 && hwnd == 0 || fs.NArg() > 2 || (fs.NArg() == 2) == (r.Selector != "") {
+			return errors.New("UIA action requires --pid or --hwnd and a node ID or --selector")
+		}
+		r.Node = graph.NodeID(fs.Arg(1))
+		if op == "uia.set-value" {
+			supplied := false
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "value" {
+					supplied = true
+				}
+			})
+			if !supplied {
+				return errors.New("set-value requires --value")
+			}
+			r.Value = marshal(text)
+		}
 	case "graph.query", "uia.query":
 		if fs.NArg() > 2 || fs.NArg() == 2 && r.Selector != "" {
 			return errors.New("supply a single selector")
@@ -266,6 +329,17 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	case "branch.diff", "diff.compare":
 		r.From, r.To = fs.Arg(1), fs.Arg(2)
 	case "uia.query", "uia.tree":
+		if commands != "" {
+			if !values || r.PID == 0 || r.Selector != "" || modID != "" || app == "" || r.Tab == "" {
+				return errors.New("--commands needs --values, explicit --pid, --app and --tab")
+			}
+			op = "uia.commands"
+			r.Node = graph.NodeID(commands)
+		}
+		r.Name = modID
+		if values {
+			r.Action = "values"
+		}
 		r.Config = marshal(map[string]any{"Depth": depth})
 	case "vdp.connect":
 		d := session.DriverRequest{Pipe: pipe, Command: command, Args: extra}
@@ -369,21 +443,39 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if op == "trace.snapshot" || op == "trace.stop" {
+		if format == "mermaid" {
+			var recording trace.TraceSession
+			if err := json.Unmarshal(data, &recording); err != nil {
+				return err
+			}
+			graph := recording.Mermaid()
+			if out != "" {
+				return target.AtomicWriteFile(out, []byte(graph), 0600)
+			}
+			_, err := fmt.Println(graph)
+			return err
+		}
+		return writeReport(out, data)
+	}
 	if op == "wish.compile" {
 		var result struct{ Manifest string }
 		if err := json.Unmarshal(data, &result); err != nil {
 			return err
 		}
-		bundle := wish.Bundle{Manifest: []byte(result.Manifest)}
-		if err := bundle.Write(out); err != nil {
-			return err
-		}
-		if err := runtime.WriteLock(out); err != nil {
-			return err
-		}
-		return writeJSON(map[string]string{"manifest": filepath.Join(out, "mod.toml"), "lock": filepath.Join(out, "voodoo.lock")})
+		return writeWish(out, &wish.Bundle{Manifest: []byte(result.Manifest)})
 	}
 	return writeJSON(data)
+}
+
+func writeWish(out string, bundle *wish.Bundle) error {
+	if err := bundle.Write(out); err != nil {
+		return err
+	}
+	if err := runtime.WriteLock(out); err != nil {
+		return err
+	}
+	return writeJSON(map[string]string{"manifest": filepath.Join(out, "mod.toml"), "lock": filepath.Join(out, "voodoo.lock")})
 }
 
 func binaryFile(op, file, out, format, encoding, path, value, name string, index int, all bool) error {

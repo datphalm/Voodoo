@@ -130,7 +130,7 @@ func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve Ap
 		return map[string]any{
 			"protocolVersion": proto,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "voodoo", "version": "0.3.0"},
+			"serverInfo":      map[string]any{"name": "voodoo", "version": target.Version},
 		}, nil
 
 	case "ping":

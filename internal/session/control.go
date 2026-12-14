@@ -13,7 +13,9 @@ import (
 	"voodoo/internal/cdp"
 	"voodoo/internal/diff"
 	"voodoo/internal/graph"
+	"voodoo/internal/journal"
 	"voodoo/internal/modpkg"
+	"voodoo/internal/runtime"
 	"voodoo/internal/studio"
 	"voodoo/internal/target"
 	"voodoo/internal/uia"
@@ -68,13 +70,17 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.closed || h.clearing {
 		return nil, errors.New("session host closed")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	switch op {
+	case "watch.start", "watch.status", "watch.remove", "watch.stop":
+		return h.watchCommand(ctx, op, r)
+	case "top":
+		return h.dashboard(), nil
 	case "studio.start", "studio.stop", "studio.status":
 		return h.studioCommand(op, r.Port)
 	case "apply":
@@ -82,13 +88,18 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 		if err := json.Unmarshal(b, &req); err != nil {
 			return nil, err
 		}
-		w, err := h.workspace(target.SessionKey(req.Record.AppID, req.Record.Isolated))
+		key := target.SessionKey(req.Record.AppID, req.Record.Isolated)
+		if h.watching(key, req.Record.ModID) {
+			return nil, errors.New("remove the watched mod before replacing it")
+		}
+		w, err := h.workspace(key)
 		if err != nil {
 			return nil, err
 		}
 		result, err := w.apply(ctx, req)
-		if err != nil && w.mods.Len() == 0 && w.managed != nil {
-			w.managed.Close()
+		if err != nil && len(w.packages) == 0 && w.managed != nil {
+			_, closeErr := w.managed.Close()
+			err = errors.Join(err, closeErr)
 			w.managed = nil
 			err = errors.Join(err, w.unpinPage())
 		}
@@ -97,6 +108,9 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 		count, err := h.clear()
 		return map[string]int{"pages": count}, err
 	case "undo.target":
+		if err := h.stopWatch(r.Target); err != nil {
+			return nil, err
+		}
 		w := h.work[r.Target]
 		if w == nil {
 			return target.UndoResult{}, nil
@@ -124,7 +138,7 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 		return nil, err
 	}
 	history := strings.HasPrefix(op, "branch.") || op == "diff.capture"
-	if strings.HasPrefix(op, "graph.") || history || strings.HasPrefix(op, "wish.") || op == "expose.start" || op == "ghost.cdp" {
+	if op == "trace.start" || strings.HasPrefix(op, "shader.") || strings.HasPrefix(op, "graph.") || history || strings.HasPrefix(op, "wish.") || op == "expose.start" || op == "ghost.cdp" {
 		if err := w.attachPage(ctx, r.Tab); err != nil {
 			return nil, err
 		}
@@ -134,6 +148,22 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 		}
 	}
 	switch op {
+	case "trace.start", "trace.snapshot", "trace.stop":
+		return w.traceCommand(ctx, op, r)
+	case "shader.inspect", "shader.install", "shader.patch", "shader.undo":
+		if op == "shader.undo" && r.Name == "" && w.shaderRules != 0 {
+			return nil, errors.New("undo active shader mods before detaching")
+		}
+		if (op == "shader.patch" || op == "shader.undo") && strings.HasPrefix(r.Name, "@rule/") {
+			return nil, errors.New("reserved shader owner")
+		}
+		out, err := w.shaderCommand(ctx, op, r)
+		if err == nil && (op != "shader.undo" || r.Name == "") {
+			w.shaderPinned = op != "shader.undo"
+		}
+		return out, err
+	case "uia.invoke", "uia.set-value", "uia.toggle", "uia.select", "uia.remove-from-selection":
+		return w.control(ctx, op, r)
 	case "heal.deep":
 		var req modpkg.DeepRequest
 		if err := json.Unmarshal(b, &req); err != nil {
@@ -171,9 +201,16 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 		// Page and VDP unwind their own journals on close, including any
 		// interleaved writes made by branch checkout or rewind.
 		e.UndoID = ""
+		if err == nil {
+			w.recordMutation(ctx, op, r)
+		}
 		return e, err
 	case "vdp.connect", "vdp.list", "vdp.disconnect":
 		return w.driverCommand(ctx, op, r)
+	case "native.apply":
+		return w.applyNative(ctx, r)
+	case "uia.commands":
+		return w.startCommands(ctx, r)
 	case "uia.tree", "uia.query":
 		opts := uia.Options{PID: r.PID, HWND: r.HWND, Limit: r.Limit}
 		if len(r.Config) > 0 {
@@ -181,14 +218,30 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 				return nil, err
 			}
 		}
+		if opts.PID != r.PID || opts.HWND != r.HWND {
+			return nil, errors.New("UIA configuration cannot change the selected PID or HWND")
+		}
 		if opts.PID == 0 && opts.HWND == 0 && w.session.PID != 0 {
 			opts.PID = uint32(w.session.PID)
+		}
+		if r.Action == "values" {
+			if r.PID == 0 && r.HWND == 0 {
+				return nil, errors.New("reading UIA values requires an explicit PID or HWND")
+			}
+			opts.ReadValues = true
+		}
+		if r.Name != "" && (!graph.ValidProviderID(r.Name) || r.PID == 0 && r.HWND == 0) {
+			return nil, errors.New("UIA mod authorization requires a named mod and explicit PID or HWND")
 		}
 		if err := w.ui(ctx, opts); err != nil {
 			return nil, err
 		}
 		r.Kind = graph.UIA
-		return w.graph.Query(ctx, r.filter())
+		nodes, err := w.graph.Query(ctx, r.filter())
+		if err == nil && r.Name != "" {
+			w.uiGrant = r.Name
+		}
+		return nodes, err
 	case "wish.compile":
 		var spec wish.Spec
 		if err := json.Unmarshal(r.Config, &spec); err != nil {
@@ -287,6 +340,7 @@ func (w *workspace) ui(ctx context.Context, opts uia.Options) error {
 		return err
 	}
 	w.uiOpts = opts
+	w.uiGrant = ""
 	return nil
 }
 
@@ -318,7 +372,7 @@ func (w *workspace) driverCommand(ctx context.Context, op string, r Request) (an
 		case d.Pipe != "" && d.Command == "":
 			c, err = vdp.DialPipe(ctx, d.Pipe, d.Hello)
 		case d.Command != "" && d.Pipe == "":
-			c, err = vdp.Start(ctx, d.Command, d.Args...)
+			c, err = vdp.StartOwned(ctx, journal.Default(), d.Command, d.Args...)
 		default:
 			return nil, errors.New("select one stdio command or named pipe")
 		}
@@ -333,7 +387,14 @@ func (w *workspace) driverCommand(ctx context.Context, op string, r Request) (an
 			c.Close()
 			return nil, errors.New("driver identity belongs to active branch history, undo the session first")
 		}
+		if d.Pipe != "" {
+			if err := w.track(ctx, "pipe/"+c.ID()); err != nil {
+				c.Close()
+				return nil, err
+			}
+		}
 		if err := w.graph.Register(c); err != nil {
+			_ = w.discharge("pipe/" + c.ID())
 			c.Close()
 			return nil, err
 		}
@@ -369,7 +430,7 @@ func (w *workspace) driverCommand(ctx context.Context, op string, r Request) (an
 
 func (w *workspace) disconnect(id string) error {
 	delete(w.vdp, id)
-	return w.graph.Unregister(id)
+	return errors.Join(w.graph.Unregister(id), w.discharge("pipe/"+id))
 }
 
 func (h *host) undoMod(ctx context.Context, key, id string) (any, error) {
@@ -377,12 +438,28 @@ func (h *host) undoMod(ctx context.Context, key, id string) (any, error) {
 		return nil, errors.New("missing mod ID")
 	}
 	var restored []string
-	for _, name := range slices.Sorted(maps.Keys(h.work)) {
-		w := h.work[name]
-		if key != "" && key != name || w.packages[id] == nil {
+	for _, name := range slices.Sorted(maps.Keys(h.watches)) {
+		if key != "" && key != name || !h.watching(name, id) {
 			continue
 		}
-		if err := w.remove(ctx, id); err != nil {
+		if err := h.removeWatched(ctx, name, id); err != nil {
+			return nil, err
+		}
+		restored = append(restored, name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(h.work)) {
+		w := h.work[name]
+		if key != "" && key != name {
+			continue
+		}
+		if w.packages[id] == nil {
+			if !slices.ContainsFunc(w.mods.Mods(), func(m runtime.ModMeta) bool { return m.ID == id }) {
+				continue
+			}
+			if err := w.mods.UndoMod(id); err != nil {
+				return nil, err
+			}
+		} else if err := w.remove(ctx, id); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		restored = append(restored, name)

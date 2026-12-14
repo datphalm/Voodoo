@@ -14,6 +14,7 @@ import (
 
 	"voodoo/internal/branch"
 	"voodoo/internal/cdp"
+	"voodoo/internal/coop"
 	"voodoo/internal/diff"
 	"voodoo/internal/expose"
 	"voodoo/internal/graft"
@@ -23,27 +24,43 @@ import (
 	"voodoo/internal/relay"
 	"voodoo/internal/replay"
 	"voodoo/internal/runtime"
+	"voodoo/internal/shader"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/studio"
 	"voodoo/internal/target"
+	"voodoo/internal/trace"
 	"voodoo/internal/uia"
 	"voodoo/internal/vdp"
+	"voodoo/internal/watch"
 )
 
 type host struct {
-	sc     *sidecar.Server
-	mu     sync.Mutex
-	closed bool
-	work   map[string]*workspace
-	ctx    context.Context
-	cancel context.CancelFunc
-	events chan busMessage
-	wg     sync.WaitGroup
-	studio atomic.Pointer[studio.Server]
+	sc       *sidecar.Server
+	mu       sync.Mutex
+	closed   bool
+	work     map[string]*workspace
+	watches  map[string]*watch.Watch
+	clearing bool
+	ctx      context.Context
+	cancel   context.CancelFunc
+	events   chan busMessage
+	wg       sync.WaitGroup
+	studio   atomic.Pointer[studio.Server]
 }
 
 type workspace struct {
 	uiOpts        uia.Options
+	uiGrant       string
+	native        *Request
+	commands      *commandFeed
+	collaboration *coop.Session
+	lastTrace     *trace.TraceSession
+	shaderRules   int
+	shaderPinned  bool
+	writers       map[[2]uintptr]*uia.Provider
+	recorder      atomic.Pointer[trace.Recorder]
+	shader        *shader.ShaderInstrumentor
+	claims        map[string]string
 	host          *host
 	id            string
 	ctx           context.Context
@@ -82,10 +99,15 @@ type busMessage struct {
 }
 type busDepth struct{}
 
-func New(sc *sidecar.Server) sidecar.Control {
+func newHost(sc *sidecar.Server) *host {
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &host{sc: sc, ctx: ctx, cancel: cancel, work: make(map[string]*workspace), events: make(chan busMessage, 128)}
+	h := &host{sc: sc, ctx: ctx, cancel: cancel, work: make(map[string]*workspace), watches: make(map[string]*watch.Watch), events: make(chan busMessage, 128)}
 	h.wg.Go(h.bus)
+	return h
+}
+
+func New(sc *sidecar.Server) sidecar.Control {
+	h := newHost(sc)
 	return sidecar.Control{Run: h.run, Close: h.close, Event: func(topic, app string, data json.RawMessage) {
 		if app == "" {
 			app = "local"
@@ -146,6 +168,9 @@ func (w *workspace) report(err error) {
 func raw(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 
 func (w *workspace) record(e graph.Event) uint64 {
+	if rec := w.recorder.Load(); rec != nil {
+		rec.Observe(e)
+	}
 	w.eventMu.Lock()
 	defer w.eventMu.Unlock()
 	// Provider and Sidecar counters are independent. A snapshot needs one
@@ -232,7 +257,7 @@ func (h *host) workspace(key string) (*workspace, error) {
 		}
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
-	w := &workspace{host: h, id: key, ctx: ctx, cancel: cancel, session: sess, packages: make(map[string]*installedPackage), references: make(map[[2]string]*modpkg.Reference), owners: make(map[string]string), vdp: make(map[string]*vdp.Client), snapshots: make(map[string]diff.Snapshot), listeners: make(map[chan graph.Event][]string)}
+	w := &workspace{host: h, writers: make(map[[2]uintptr]*uia.Provider), claims: make(map[string]string), id: key, ctx: ctx, cancel: cancel, session: sess, packages: make(map[string]*installedPackage), references: make(map[[2]string]*modpkg.Reference), owners: make(map[string]string), vdp: make(map[string]*vdp.Client), snapshots: make(map[string]diff.Snapshot), listeners: make(map[chan graph.Event][]string)}
 	w.graph = graph.NewRegistry(func(e graph.Event) {
 		if w.ctx.Err() != nil {
 			return
@@ -262,6 +287,10 @@ func (w *workspace) attachPage(ctx context.Context, tab string) error {
 	}
 	p, err := cdp.OpenPage(ctx, w.session, tab)
 	if err != nil {
+		return err
+	}
+	if err = p.Track(ctx, w.session); err != nil {
+		p.Close()
 		return err
 	}
 	if err = w.graph.Register(p); err != nil {
@@ -303,7 +332,17 @@ func (h *host) release(w *workspace) (int, error) {
 		add(w.gateway.Close())
 		w.gateway = nil
 	}
+	add(w.stopTrace())
+	add(w.stopCommands())
 	add(w.mods.Close())
+	if w.shader != nil {
+		_, err := w.shaderCommand(ctx, "shader.undo", Request{})
+		add(err)
+	}
+	for key, p := range w.writers {
+		add(p.Close())
+		delete(w.writers, key)
+	}
 	if w.history != nil && w.historyScope.browser() {
 		b := w.historyScope.Browser
 		b.Eval = w.page.Eval
@@ -320,16 +359,20 @@ func (h *host) release(w *workspace) (int, error) {
 	}
 	if w.mirror != nil {
 		add(w.mirror.Close())
+		add(w.discharge("graft"))
 	}
 	if w.overlay != nil {
 		add(w.overlay.Close())
+		add(w.discharge("layer"))
 	}
 	if w.tape != nil {
 		add(w.tape.Close())
 	}
 	pages := 0
 	if w.managed != nil {
-		pages = w.managed.Close()
+		var err error
+		pages, err = w.managed.Close()
+		add(err)
 		w.managed = nil
 		add(target.DeleteAppliedMod(w.session.AppID, w.session.Isolated))
 	} else if w.page != nil {
@@ -343,12 +386,22 @@ func (h *host) release(w *workspace) (int, error) {
 	}
 	w.eventMu.Unlock()
 	add(w.graph.Close())
+	for id := range w.vdp {
+		add(w.discharge("pipe/" + id))
+	}
 	delete(h.work, w.id)
 	return pages, errors.Join(errs...)
 }
 
 func (h *host) clear() (int, error) {
+	h.clearing = true
+	defer func() { h.clearing = false }()
 	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(h.watches)) {
+		if err := h.stopWatch(key); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	count := 0
 	for _, key := range slices.Sorted(maps.Keys(h.work)) {
 		n, err := h.release(h.work[key])

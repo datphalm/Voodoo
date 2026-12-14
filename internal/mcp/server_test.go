@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"voodoo/internal/modpkg"
+	"voodoo/internal/session"
 	"voodoo/internal/target"
 )
 
@@ -114,7 +118,7 @@ func TestServePipeRoundTrip(t *testing.T) {
 		t.Fatalf("numeric ID did not round-trip: %#v", initResp["id"])
 	}
 	initRes := initResp["result"].(map[string]any)
-	if info := initRes["serverInfo"].(map[string]any); info["version"] != "0.3.0" {
+	if info := initRes["serverInfo"].(map[string]any); info["version"] != "1.0.0" {
 		t.Fatalf("unexpected server version: %v", info)
 	}
 	if initRes["protocolVersion"] != "2025-03-26" {
@@ -130,11 +134,15 @@ func TestServePipeRoundTrip(t *testing.T) {
 		t.Fatalf("string ID did not round-trip: %#v", listResp["id"])
 	}
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 18 {
-		t.Fatalf("expected 18 tools, got %d", len(tools))
+	if len(tools) != 24 {
+		t.Fatalf("expected 24 tools, got %d", len(tools))
 	}
 
-	for i, want := range []string{"scan_apps", "attach_app", "inspect_runtime", "eval_in_app", "apply_mod", "heal_mod", "rollback_mod", "manage_intercepts", "query_graph", "inspect_vdp", "diff_state", "manage_branches", "inspect_wire", "inspect_wasm", "manage_expose", "compile_wish", "studio_status", "doctor_report"} {
+	frozen, err := json.Marshal(tools[:18])
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(frozen)) != "ac58056dba6bff90e2e87f453ce5ea55fb16354ee02b0996725d111393566edb" {
+		t.Fatal("v0.3 MCP schema, description or tool ordering changed")
+	}
+	for i, want := range []string{"scan_apps", "attach_app", "inspect_runtime", "eval_in_app", "apply_mod", "heal_mod", "rollback_mod", "manage_intercepts", "query_graph", "inspect_vdp", "diff_state", "manage_branches", "inspect_wire", "inspect_wasm", "manage_expose", "compile_wish", "studio_status", "doctor_report", "capture_trace", "inspect_shaders", "uia_action", "manage_watch", "manage_packages", "compile_blueprint"} {
 		if got := tools[i].(map[string]any)["name"]; got != want {
 			t.Fatalf("tool %d = %v, want %s", i+1, got, want)
 		}
@@ -233,5 +241,109 @@ func TestServePipeRoundTrip(t *testing.T) {
 	_ = inW.Close()
 	if err := <-errCh; err != nil {
 		t.Fatalf("Serve returned error: %v", err)
+	}
+}
+
+func TestProtocolErrorsAndBoundaries(t *testing.T) {
+	for _, key := range []string{"HOME", "LOCALAPPDATA", "XDG_CONFIG_HOME"} {
+		t.Setenv(key, t.TempDir())
+	}
+	ctx := t.Context()
+	drv := &stubDriver{}
+	resolve := func(context.Context, string) (target.App, error) { return target.App{ID: "test"}, nil }
+	if err := Serve(ctx, nil, nil, nil, nil); err == nil {
+		t.Fatal("accepted missing driver")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := Serve(canceled, strings.NewReader("{}"), io.Discard, drv, resolve); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	input := strings.NewReader("\n{\n" + `{"jsonrpc":"2.0","id":2,"method":"ping"}` + "\n" + `{"id":3,"method":"bad"}` + "\n" + `{"id":4,"method":"tools/call","params":{}}`)
+	var out bytes.Buffer
+	if err := Serve(ctx, input, &out, drv, resolve); err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(&out)
+	for _, code := range []int{-32700, 0, -32601, -32602} {
+		var res rpcResponse
+		if err := dec.Decode(&res); err != nil || (code == 0) != (res.Error == nil) || res.Error != nil && res.Error.Code != code {
+			t.Fatal(code, res.Error, err)
+		}
+	}
+	for _, raw := range []string{"{", `{"id":2,"method":"ping"}`} {
+		r, w := io.Pipe()
+		r.Close()
+		if err := Serve(ctx, strings.NewReader(raw), w, drv, resolve); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+		w.Close()
+	}
+	for _, tc := range [][2]string{
+		{"scan_apps", "[]"}, {"attach_app", ""}, {"inspect_runtime", "{}"}, {"inspect_runtime", `{"app":"test","probes":["invalid"]}`},
+		{"eval_in_app", "{}"}, {"apply_mod", "[]"}, {"apply_mod", `{"lock":true}`}, {"apply_mod", "{}"}, {"apply_mod", `{"app":"a"}`},
+		{"heal_mod", "{}"}, {"rollback_mod", "{}"}, {"not_a_tool", "{}"}, {"inspect_wire", "null"}, {"query_graph", `{"private":1}`},
+		{"manage_watch", `{"action":"kill"}`}, {"diff_state", "{}"}, {"uia_action", `{"pid":42,"action":"set-value"}`},
+		{"manage_packages", `{"action":"pull","source":""}`}, {"manage_branches", `{"action":null}`},
+	} {
+		if _, e := handleToolCall(ctx, tc[0], []byte(tc[1]), drv, resolve); e == nil || e.Code != -32602 {
+			t.Errorf("%v: %v", tc, e)
+		}
+	}
+	if _, e := handleToolCall(ctx, "inspect_runtime", []byte(`{"app":"test","duration_ms":999999,"probes":["dom","globals","modules","net","console"]}`), drv, resolve); e != nil {
+		t.Fatal(e)
+	}
+	for name, want := range map[string]string{"": "app-isolated.mcp.js", "...": "app-isolated.mcp.js", "../X Y.js": "X-Y.js"} {
+		file, err := stageModFile("app", true, name, "const a=1")
+		if err != nil || file != filepath.Join(target.DataDir(), "mods", want) {
+			t.Fatal(file, err)
+		}
+	}
+}
+
+func TestRuntimeToolsWithoutSidecar(t *testing.T) {
+	for _, key := range []string{"HOME", "LOCALAPPDATA", "XDG_CONFIG_HOME"} {
+		t.Setenv(key, t.TempDir())
+	}
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name, args string
+		failed     bool
+	}{
+		{"inspect_wire", `{"format":"protobuf","base64":"CAI="}`, false},
+		{"inspect_wasm", `{"base64":"AGFzbQEAAAA="}`, false},
+		{"doctor_report", "{}", false}, {"studio_status", "{}", false}, {"manage_expose", `{"action":"status"}`, false},
+		{"inspect_vdp", "{}", false}, {"manage_watch", `{"action":"status"}`, false},
+		{"manage_branches", `{"action":"list","app":"unattached"}`, true},
+		{"compile_wish", `{"spec":{},"app":"unattached"}`, true},
+		{"query_graph", `{"app":"unattached"}`, true},
+		{"diff_state", `{"action":"compare"}`, true}, {"capture_trace", `{"action":"stop"}`, true},
+		{"inspect_shaders", `{"app":"unattached"}`, true},
+		{"uia_action", `{"node":"uia/edit","pid":41,"action":"toggle","app":"unattached"}`, true},
+		{"compile_blueprint", `{"spec":{"id":"signal","target":"chrome","nodes":[{"id":"a","kind":"trigger","op":"bus","value":"begin"},{"id":"b","kind":"action","op":"bus.publish","args":{"topic":"done"}}],"edges":[{"from":"a","to":"b"}]}}`, false},
+	} {
+		out, err, invalid := runtimeTool(ctx, tc.name, []byte(tc.args))
+		if invalid != "" || (err != nil) != tc.failed {
+			t.Errorf("%s: %s %v", tc.name, invalid, err)
+		}
+		if tc.name == "compile_blueprint" && err == nil {
+			if _, err := modpkg.ParseManifest([]byte(out.(map[string]string)["manifest"])); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	root := t.TempDir()
+	pkg, archive, install := filepath.Join(root, "source"), filepath.Join(root, "pkg.tar.gz"), filepath.Join(root, "installed")
+	for _, tc := range [][3]string{{"init", pkg, ""}, {"pack", pkg, archive}, {"verify", archive, ""}, {"pull", archive, install}, {"verify", install, ""}} {
+		args, _ := json.Marshal(map[string]string{"action": tc[0], "source": tc[1], "dest": tc[2], "name": "note"})
+		if _, err, invalid := runtimeTool(ctx, "manage_packages", args); err != nil || invalid != "" {
+			t.Fatal(tc[0], err, invalid)
+		}
+	}
+	if report, err := session.Recover(ctx); err != nil || len(report.Recovered) != 1 {
+		t.Fatal(report, err)
+	}
+	if _, err := os.Stat(install); !os.IsNotExist(err) {
+		t.Fatal("pulled package survived recovery")
 	}
 }

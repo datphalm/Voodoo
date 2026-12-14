@@ -1,3 +1,5 @@
+import {createLabs} from "./labs.js";
+
 const get = id => document.getElementById(id);
 const make = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -183,6 +185,7 @@ for (const item of navigation) {
 }
 async function loadPanel() {
   const version = ++loading;
+  if (labs.activate(panel)) return;
   if (panel === "activity" || panel === "mcp") {
     drawLog(panel === "activity" ? "bus" : "mcp");
     drawTraffic();
@@ -240,6 +243,10 @@ async function connect() {
       const event = JSON.parse(data);
       if (event.sequence <= sequence) return;
       sequence = event.sequence;
+      if (event.kind === "studio") {
+        if (event.target === target) labs.changed(event.name);
+        return;
+      }
       if (event.kind === "wire") {
         frames.unshift(event);
         if (frames.length > 24) frames.pop();
@@ -692,14 +699,22 @@ function showMods(list) {
 }
 let changing = false;
 function confirmChange(action, name) {
+  const undo = action === "undo";
+  confirmDialog(undo ? "Undo this mod?" : "Check out this branch?", undo
+    ? "Remove “" + name + "” from " + target + ". Other mods will stay active."
+    : "Restore “" + name + "” on " + target + ". This changes the live state of the target.",
+    undo ? "Undo mod" : "Check out", async active => {
+      await api(action, {target: active, name});
+      notice(undo ? "Mod removed" : "Branch checked out");
+      await loadPanel();
+    });
+}
+function confirmDialog(title, description, label, run) {
   if (changing || !target) return;
-  const active = target;
-  const dialog = get("confirm"), undo = action === "undo";
-  get("confirm-title").textContent = undo ? "Undo this mod?" : "Check out this branch?";
-  get("confirm-text").textContent = undo
-    ? "Remove “" + name + "” from " + active + ". Other mods will stay active."
-    : "Restore “" + name + "” on " + active + ". This changes the live state of the target.";
-  get("accept").textContent = undo ? "Undo mod" : "Check out";
+  const active = target, dialog = get("confirm");
+  get("confirm-title").textContent = title;
+  get("confirm-text").textContent = description;
+  get("accept").textContent = label;
   dialog.returnValue = "";
   dialog.onclose = async () => {
     if (dialog.returnValue !== "ok") return;
@@ -707,9 +722,7 @@ function confirmChange(action, name) {
     changing = true;
     notice("Applying change…");
     try {
-      await api(action, {target: active, name});
-      notice(undo ? "Mod removed" : "Branch checked out");
-      await loadPanel();
+      await run(active);
     } catch (err) {
       report(err);
     } finally {
@@ -718,3 +731,5 @@ function confirmChange(action, name) {
   };
   dialog.showModal();
 }
+
+const labs = createLabs({get, make, svg, button, empty, api, notice, report, jsonTree, confirmDialog, showNodes, scope});

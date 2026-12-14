@@ -22,7 +22,7 @@ import (
 	"voodoo/internal/graph"
 )
 
-//go:embed index.html studio.css studio.js
+//go:embed index.html studio.css studio.js labs.js
 var assets embed.FS
 
 type Target struct {
@@ -56,6 +56,7 @@ type Backend struct {
 	Undo     func(ctx context.Context, target, id string) error
 	Inspect  func(ctx context.Context, format string, data []byte) (any, error)
 	Events   func(context.Context) (<-chan Event, error)
+	Command  func(ctx context.Context, op, target string, payload json.RawMessage) (any, error)
 }
 
 type Server struct {
@@ -183,7 +184,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	defer s.handlers.Done()
 	if r.Method == http.MethodGet && r.URL.RawQuery == "" {
 		switch r.URL.Path {
-		case "/", "/studio.css", "/studio.js":
+		case "/", "/studio.css", "/studio.js", "/labs.js":
 			name := strings.TrimPrefix(r.URL.Path, "/")
 			switch name {
 			case "":
@@ -191,7 +192,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 				h.Set("Content-Type", "text/html; charset=utf-8")
 			case "studio.css":
 				h.Set("Content-Type", "text/css; charset=utf-8")
-			case "studio.js":
+			case "studio.js", "labs.js":
 				h.Set("Content-Type", "text/javascript; charset=utf-8")
 			}
 			f, err := assets.Open(name)
@@ -301,6 +302,51 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			http.Error(w, "could not decode input as "+format, 422)
 			return
+		}
+	case "POST /api/blueprint/compile", "POST /api/blueprint/apply",
+		"POST /api/trace/start", "POST /api/trace/snapshot", "POST /api/trace/stop", "POST /api/trace/wish",
+		"POST /api/shader/install", "POST /api/shader/inspect", "POST /api/shader/patch", "POST /api/shader/undo",
+		"POST /api/watch/status", "POST /api/uia/query", "POST /api/package/verify":
+		if len(q["target"]) != 1 || !graph.ValidProviderID(strings.TrimSuffix(target, ":isolated")) || r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, "expected a target and JSON payload", 400)
+			return
+		}
+		data, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+		if readErr != nil {
+			http.Error(w, "cannot read payload (256 KiB limit)", http.StatusRequestEntityTooLarge)
+			return
+		}
+		data = bytes.TrimSpace(data)
+		if len(data) == 0 || data[0] != '{' || !utf8.Valid(data) || !json.Valid(data) {
+			http.Error(w, "expected one JSON object", 400)
+			return
+		}
+		op := strings.Replace(strings.TrimPrefix(r.URL.Path, "/api/"), "/", ".", 1)
+		if strings.HasPrefix(op, "blueprint.") {
+			manifest, compileErr := compileBlueprint(data, target)
+			if compileErr != nil {
+				msg := compileErr.Error()
+				if len(msg) > 256 || strings.Contains(msg, s.Token) {
+					msg = "invalid blueprint"
+				}
+				http.Error(w, msg, http.StatusUnprocessableEntity)
+				return
+			}
+			if op == "blueprint.compile" {
+				out = map[string]string{"manifest": string(manifest)}
+				break
+			}
+		}
+		if s.backend.Command == nil {
+			http.Error(w, "Studio command unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		out, err = s.backend.Command(ctx, op, target, data)
+		if err == nil {
+			switch op {
+			case "blueprint.apply", "trace.start", "trace.stop", "shader.install", "shader.patch", "shader.undo":
+				s.Publish(Event{Kind: "studio", Target: target, Name: op})
+			}
 		}
 	case "POST /api/ticket":
 		s.ticket(w)

@@ -14,6 +14,7 @@ import (
 
 	"voodoo/internal/cdp"
 	"voodoo/internal/graph"
+	"voodoo/internal/journal"
 	"voodoo/internal/modpkg"
 	"voodoo/internal/runtime"
 	"voodoo/internal/studio"
@@ -24,7 +25,7 @@ import (
 
 func (w *workspace) driver(ctx context.Context, d runtime.DriverSpec) (graph.GraphProvider, error) {
 	if d.Transport == "stdio" {
-		return vdp.Start(ctx, d.Command, d.Args...)
+		return vdp.StartOwned(ctx, journal.Default(), d.Command, d.Args...)
 	}
 	hello, err := vdp.SessionFromEnv()
 	if err != nil {
@@ -57,7 +58,10 @@ func (w *workspace) apply(ctx context.Context, req cdp.InstallRequest) (*target.
 	}
 	m := loaded.Manifest
 	id := m.Mod.ID
-	if len(w.packages) >= 64 && w.packages[id] == nil {
+	if w.packages[id] == nil && slices.ContainsFunc(w.mods.Mods(), func(m runtime.ModMeta) bool { return m.ID == id }) {
+		return nil, errors.New("undo the active blueprint before installing this package")
+	}
+	if w.mods.Len() >= 64 && w.packages[id] == nil {
 		return nil, errors.New("target mod limit reached")
 	}
 	var script []byte
@@ -98,7 +102,7 @@ func (w *workspace) apply(ctx context.Context, req cdp.InstallRequest) (*target.
 		if !m.Layer.ClickThrough || m.Layer.Target != "" && m.Layer.Target != "self" && m.Layer.Target != rec.AppID {
 			return nil, errors.New("layer must be click-through on the selected target")
 		}
-		hooks = append(hooks, w.resourceHook(id, "layer", "layer", Request{PID: uint32(w.session.PID), Config: raw(map[string]any{"Width": m.Layer.Width, "Height": m.Layer.Height, "Opacity": m.Layer.Opacity, "Text": m.Mod.Name})}))
+		hooks = append(hooks, w.resourceHook(id, "layer", "layer", Request{PID: uint32(w.session.PID), Config: layerSettings(m)}))
 	}
 	if m.Expose != nil {
 		hooks = append(hooks, w.resourceHook(id, "expose", "graph", Request{Config: raw(m.Expose)}))
@@ -117,8 +121,9 @@ func (w *workspace) apply(ctx context.Context, req cdp.InstallRequest) (*target.
 	if err != nil && old != nil && w.packages[id] == nil {
 		repair, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if w.managed != nil && w.mods.Len() == 0 {
-			w.managed.Close()
+		if w.managed != nil && len(w.packages) == 0 {
+			_, closeErr := w.managed.Close()
+			err = errors.Join(err, closeErr)
 			w.managed = nil
 		}
 		if _, restoreErr := w.install(repair, old); restoreErr != nil {
@@ -156,7 +161,7 @@ func (w *workspace) install(ctx context.Context, pkg *installedPackage) (*target
 		defer cancel()
 		return errors.Join(cause, w.managed.Remove(repair, id))
 	}
-	if m.Mod.Schema == 3 && (slices.Contains(m.Mod.Capabilities, "graph") || slices.Contains(m.Mod.Capabilities, "state")) {
+	if m.Mod.Schema == 3 && (slices.Contains(m.Mod.Capabilities, "graph") || slices.Contains(m.Mod.Capabilities, "state") || slices.Contains(m.Mod.Capabilities, "shader") || slices.Contains(m.Mod.Capabilities, "ghost") || slices.ContainsFunc(m.Rules, func(r runtime.Rule) bool { return r.Action == "bus.deliver" })) {
 		tab := req.Tab
 		if tab == "" && len(pages) > 0 {
 			tab = pages[0].TargetID
@@ -167,7 +172,7 @@ func (w *workspace) install(ctx context.Context, pkg *installedPackage) (*target
 	}
 	w.installSource = req.Source
 	defer func() { w.installSource = 0 }()
-	if err := w.mods.Install(ctx, m, pkg.hooks...); err != nil {
+	if err := w.installRules(ctx, m, pkg.hooks...); err != nil {
 		return nil, rollback(err)
 	}
 	if err := target.SaveAppliedMod(rec); err != nil {
@@ -198,6 +203,16 @@ func (w *workspace) install(ctx context.Context, pkg *installedPackage) (*target
 	return &target.InjectResult{AppID: rec.AppID, PID: w.session.PID, Port: w.session.Port, Isolated: rec.Isolated, Mode: rec.Mode, ScriptPath: rec.EntryPath, SidecarURL: info.URL, Pages: pages, Managed: true, Endpoints: endpoints}, nil
 }
 
+func (w *workspace) installRules(ctx context.Context, m runtime.Manifest, hooks ...runtime.Hook) error {
+	if err := w.mods.Install(ctx, m, hooks...); err != nil {
+		return err
+	}
+	if w.uiGrant == m.Mod.ID {
+		w.uiGrant = ""
+	}
+	return nil
+}
+
 func (w *workspace) unpinPage() error {
 	if w.page == nil || w.pagePinned {
 		return nil
@@ -207,6 +222,11 @@ func (w *workspace) unpinPage() error {
 }
 
 func (w *workspace) remove(ctx context.Context, id string) error {
+	if w.commands != nil && w.commands.owner == id {
+		if err := w.stopCommands(); err != nil {
+			return err
+		}
+	}
 	if _, ok := w.packages[id]; !ok {
 		return errors.New("unknown package")
 	}
@@ -216,10 +236,10 @@ func (w *workspace) remove(ctx context.Context, id string) error {
 		}
 	}
 	if w.managed != nil {
-		if w.mods.Len() == 0 {
-			w.managed.Close()
+		if len(w.packages) == 1 {
+			_, closeErr := w.managed.Close()
 			w.managed = nil
-			if err := w.unpinPage(); err != nil {
+			if err := errors.Join(closeErr, w.unpinPage()); err != nil {
 				return err
 			}
 		} else if err := w.managed.Remove(ctx, id); err != nil {
@@ -271,11 +291,35 @@ func (w *workspace) installResource(ctx context.Context, id, kind string, r Requ
 
 func (w *workspace) actions() map[string]runtime.Handler {
 	return map[string]runtime.Handler{
+		"room.sync":   {Run: w.syncRoom},
+		"bus.deliver": {Bind: w.bindAction},
+		"shader.install": {Run: func(ctx context.Context, id string, r runtime.Rule, e graph.Event) (runtime.Undo, error) {
+			if r.Args != "" && r.Args != "{}" {
+				return nil, errors.New("shader.install takes no arguments")
+			}
+			if _, err := w.shaderCommand(ctx, "shader.install", Request{}); err != nil {
+				return nil, err
+			}
+			w.shaderRules++
+			return func(ctx context.Context) error { return w.releaseShader(ctx, id) }, nil
+		}},
+		"uia.action": {Bind: w.bindAction},
+		"layer":      {Bind: w.bindAction},
+		"shader":     {Bind: w.bindAction},
+		"ghost":      {Bind: w.bindAction},
 		"uia.attach": {Run: func(ctx context.Context, id string, r runtime.Rule, e graph.Event) (runtime.Undo, error) {
 			if slices.Contains(w.graph.Providers(), "uia") {
 				return nil, errors.New("UIA already attached")
 			}
-			if err := w.ui(ctx, uia.Options{PID: uint32(w.session.PID)}); err != nil {
+			opts := uia.Options{PID: uint32(w.session.PID)}
+			if w.native != nil {
+				opts.PID = w.native.PID
+				opts.HWND = w.native.HWND
+			}
+			if opts.PID == 0 && opts.HWND == 0 {
+				return nil, errors.New("UIA needs an explicit window or process")
+			}
+			if err := w.ui(ctx, opts); err != nil {
 				return nil, err
 			}
 			w.owners["uia"] = id

@@ -17,6 +17,9 @@
     <symbol id="branches" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 7.5v9c0-7 12-2 12-9"/></symbol>
     <symbol id="mods" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
     <symbol id="mcp" viewBox="0 0 24 24"><path d="M4 5h16v14H4ZM8 9l3 3-3 3m6 0h3"/></symbol>
+    <symbol id="blueprint" viewBox="0 0 24 24"><rect x="2" y="4" width="7" height="6" rx="1"/><rect x="15" y="14" width="7" height="6" rx="1"/><path d="M9 7h1q2 0 2 2v6q0 2 2 2h1"/></symbol>
+    <symbol id="trace" viewBox="0 0 24 24"><circle cx="5" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="19" r="2"/><path d="M5 7v3q0 2 2 2h3m2 2v3q0 2 2 2h3M10 5h10"/></symbol>
+    <symbol id="shader" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7Zm0 20V12L3 7m9 5 9-5"/><path d="m7 5 9 5v9"/></symbol>
     <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
     <symbol id="target" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-1.6 6M20 4v7h-7"/></symbol>
@@ -49,6 +52,9 @@
         <button data-panel="branches"><svg><use href="#branches"/></svg>Branches</button>
         <button data-panel="mods"><svg><use href="#mods"/></svg>Mod stack</button>
         <button data-panel="mcp"><svg><use href="#mcp"/></svg>MCP activity</button>
+        <button data-panel="blueprint"><svg><use href="#blueprint"/></svg>Blueprint</button>
+        <button data-panel="trace"><svg><use href="#trace"/></svg>Causal X-Ray</button>
+        <button data-panel="shader"><svg><use href="#shader"/></svg>Shader Lab</button>
       </nav>
       <div class="sidebar-end">
         <span class="mono" id="address"></span>
@@ -64,6 +70,84 @@
       </header>
       <div class="content">
         <div class="heading"><h1 id="heading">Activity</h1><span id="feedback" role="status"></span></div>
+        <section id="panel-blueprint" aria-label="Blueprint editor" hidden>
+          <article>
+            <div class="bar">
+              <input id="bp-id" value="studio-signal" aria-label="Mod ID" maxlength="64">
+              <label class="muted">Priority <input id="bp-priority" type="number" min="-2147483648" max="2147483647" value="0"></label>
+              <select id="bp-add" aria-label="Block type"></select><button id="bp-new">+ Block</button>
+              <button id="bp-reset">Reset</button>
+            </div>
+            <div class="scroll grid-paper"><svg xmlns="http://www.w3.org/2000/svg" class="diagram" id="bp-board" role="group" aria-label="Wiring canvas"></svg></div>
+            <p class="footnote" id="bp-hint">Drag cards to arrange them. Connect an output dot to an input dot or use the input menu below.</p>
+          </article>
+          <div class="split lab-grid">
+            <article>
+              <div class="bar"><h2>Block settings</h2><span class="tag" id="bp-kind"></span><button id="bp-delete" class="danger">Delete</button></div>
+              <div id="bp-editor" class="fields">
+                <label>Operation<select id="bp-op"></select></label>
+                <label>Input<select id="bp-source"></select></label>
+                <label><span id="bp-label"></span><input id="bp-value" maxlength="1024" spellcheck="false"></label>
+                <label>Graph selector<input id="bp-selector" maxlength="2048" spellcheck="false" placeholder="Optional with a node ID"></label>
+                <label>Arguments · JSON<textarea id="bp-args" rows="4" maxlength="65536" spellcheck="false"></textarea></label>
+                <p class="muted" id="bp-help"></p>
+              </div>
+            </article>
+            <article>
+              <div class="bar"><h2>mod.toml</h2><span class="tag" id="bp-validation" role="status"></span>
+                <button id="bp-download" disabled>Export</button><button class="primary" id="bp-apply" disabled>Apply</button>
+              </div>
+              <pre class="source scroll" id="bp-manifest"></pre>
+            </article>
+          </div>
+        </section>
+        <section id="panel-trace" aria-label="Causal X-Ray" hidden>
+          <article>
+            <div class="bar">
+              <span class="tag" id="trace-state">Idle</span>
+              <label class="muted">Window <select id="trace-window" aria-label="Correlation window"><option value="100">100 ms</option><option value="750" selected>750 ms</option><option value="3000">3 s</option></select></label>
+              <button id="trace-start" class="primary"><svg><use href="#play"/></svg>Record</button>
+              <button id="trace-stop" disabled>Stop</button>
+              <button id="trace-save" disabled>Export JSON</button>
+            </div>
+            <p id="trace-stats" class="footnote"></p>
+          </article>
+          <div class="split trace-grid">
+            <article>
+              <div class="bar"><h2>Correlated events</h2><label class="filter"><svg><use href="#search"/></svg><input id="trace-filter" type="search" placeholder="Filter timeline" aria-label="Filter timeline"></label></div>
+              <div id="trace-events" class="scroll"></div>
+            </article>
+            <article>
+              <div class="bar"><h2>Event detail</h2><button id="trace-wish" class="primary" disabled>Compile Wish</button></div>
+              <div id="trace-detail" class="scroll"></div>
+              <div class="bar"><h2>mod.toml</h2><button id="trace-download" disabled>Export</button></div>
+              <pre class="source scroll" id="trace-manifest"></pre>
+            </article>
+          </div>
+        </section>
+        <section id="panel-shader" aria-label="Shader Lab" hidden>
+          <article>
+            <div class="bar">
+              <button id="shader-inspect" class="primary">Inspect canvases</button>
+              <button id="shader-reload">Capture on reload</button>
+              <button id="shader-undo"><svg><use href="#undo"/></svg>Undo Lab edits</button>
+              <span id="shader-count" class="mono"></span>
+            </div>
+            <div class="bar"><select id="shader-canvas" aria-label="Canvas"></select><select id="shader-program" aria-label="Program"></select><span class="mono" id="shader-draws"></span></div>
+            <div class="bar" id="shader-passes"><h2>Canvas passes</h2></div>
+          </article>
+          <div class="split lab-grid">
+            <article>
+              <div class="bar"><h2>Live uniforms</h2><span class="count" id="shader-total"></span></div>
+              <div id="shader-uniforms" class="scroll"></div>
+            </article>
+            <article>
+              <div class="bar"><h2>GLSL</h2><select id="shader-stage" aria-label="Shader stage"><option value="fragment">Fragment</option><option value="vertex">Vertex</option></select></div>
+              <pre class="source scroll" id="shader-source"></pre>
+            </article>
+          </div>
+          <p class="muted">Capture on reload installs the hooks before page scripts run. Undo Lab edits restores the original values and passes for this session.</p>
+        </section>
         <section id="panel-activity" aria-label="Activity">
           <div class="split overview">
             <article>
@@ -76,9 +160,11 @@
               <svg viewBox="0 0 360 58" preserveAspectRatio="none" id="chart" role="img" aria-label="Events per second over one minute"></svg>
             </article>
           </div>
+          <article><div class="bar"><h2>Auto-reattach</h2><span class="mono" id="watch-state">Select a target</span><button id="watch-status">Check watch</button></div></article>
           <article id="bus-log"></article>
         </section>
         <section id="panel-graph" aria-label="Semantic graph" hidden>
+          <article><div class="bar"><h2>Native controls</h2><input id="uia-pid" type="number" min="1" max="4294967295" placeholder="Process ID" aria-label="Process ID"><input id="uia-selector" placeholder="Optional selector" aria-label="UIA selector" maxlength="2048"><button id="uia-query">Inspect UIA</button></div></article>
           <div class="split graph-grid">
             <article>
               <div class="bar">
@@ -114,6 +200,10 @@
           <article><div class="bar"><h2>Branches</h2><span class="count" id="branch-count"></span></div><div id="branch-list"></div></article>
         </section>
         <section id="panel-mods" aria-label="Mod stack" hidden>
+          <article>
+            <div class="bar"><h2>Package verification</h2><input class="grow" id="package-path" aria-label="Local package path" maxlength="4096" placeholder="Local package path"><button id="package-verify">Verify</button></div>
+            <div class="scroll" id="package-result" hidden></div>
+          </article>
           <article><div class="bar"><h2>Active mods</h2><span class="count" id="mod-count"></span><span class="muted">In execution order</span></div><div id="mod-list"></div></article>
         </section>
         <section id="panel-mcp" aria-label="MCP tool activity" hidden>

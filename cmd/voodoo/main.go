@@ -35,7 +35,9 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
-	case "vdp", "graph", "diff", "branch", "replay", "expose", "wish", "layer", "graft", "ghost", "uia", "relay", "studio", "doctor", "wasm", "proto":
+	case "top", "init", "pack", "verify", "pull", "bench", "version":
+		err = runTool(ctx, os.Args[1], os.Args[2:])
+	case "trace", "shader", "vdp", "graph", "diff", "branch", "replay", "expose", "wish", "layer", "graft", "ghost", "uia", "relay", "studio", "doctor", "wasm", "proto":
 		err = runV3(ctx, os.Args[1], os.Args[2:])
 	case "scan":
 		err = runScan(ctx, drv, os.Args[2:])
@@ -46,7 +48,11 @@ func main() {
 	case "apply":
 		err = runApply(ctx, drv, os.Args[2:])
 	case "watch":
-		err = runWatch(ctx, drv, os.Args[2:])
+		if supervisorArgs(os.Args[2:]) {
+			err = runSupervisor(ctx, os.Args[2:])
+		} else {
+			err = runWatch(ctx, drv, os.Args[2:])
+		}
 	case "undo":
 		err = runUndo(ctx, drv, os.Args[2:])
 	case "inspect":
@@ -58,6 +64,10 @@ func main() {
 	case "sidecar":
 		err = runSidecar(ctx, os.Args[2:])
 	case "mcp":
+		if len(os.Args) == 3 && (os.Args[2] == "--help" || os.Args[2] == "-h") {
+			fmt.Println("Usage: voodoo mcp (JSON-RPC over stdio)")
+			return
+		}
 		err = runMCP(ctx, drv)
 	case "_keep":
 		err = cdp.RunKeeper()
@@ -69,14 +79,14 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err != nil {
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintf(os.Stderr, "voodoo: %v\n", err)
 		os.Exit(1)
 	}
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `voodoo — universal live software-modding engine
+	fmt.Fprintln(os.Stderr, `voodoo — The runtime is yours.
 
 Usage:
   voodoo scan [--json]
@@ -84,7 +94,9 @@ Usage:
   voodoo inject <app-or-path> <script.js> [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
   voodoo apply <dir-or-toml-or-url> [app] [--lock] [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated] [--timeout 20s] [--json] [-- args...]
   voodoo watch <app-or-path> <script.js> [--sidecar] [--port N] [--relaunch] [--isolated] [--timeout 20s]
-  voodoo undo [app-or-path|mod-id] [--mod id] [--app app] [--isolated] [--relaunch] [--json]
+  voodoo watch start <app> <package>... [--tab SUBSTR] [--lock] [--isolated]
+  voodoo watch status [app] | remove <app> <mod-id> | stop <app>
+  voodoo undo [--recover] [app-or-path|mod-id] [--mod id] [--app app] [--isolated] [--relaunch] [--json]
   voodoo inspect <app-or-path> [--dom] [--selector CSS] [--depth N] [--globals] [--modules] [--net] [--console] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
   voodoo heal <mod-path-or-id> [app] [--deep] [--prompt] [--duration 500ms] [--target SUBSTR] [--port N] [--isolated] [--timeout 15s] [--json]
   voodoo clone <app-or-path> [--out dir] [--duration 5s] [--target SUBSTR] [--port N] [--relaunch] [--isolated] [--timeout 15s] [--json]
@@ -98,9 +110,15 @@ Runtime commands:
   voodoo diff capture|compare|drop               voodoo branch list|fork|checkout|rewind|diff|merge|checkpoint
   voodoo expose start|status|stop           voodoo wish compile|verify
   voodoo layer attach|list|detach           voodoo graft attach|list|detach
-  voodoo ghost click|key|text               voodoo uia tree|query
+  voodoo ghost click|key|text               voodoo uia tree|query|invoke|set-value|toggle|select|remove-from-selection
   voodoo relay serve|join|leave|status             voodoo studio start|status|stop
-  voodoo doctor [--out report.json]
+  voodoo trace start|snapshot|stop [--app APP] [--out PATH] [--format json|mermaid]
+  voodoo wish compile --from-trace FILE [--event N] --out DIR
+  voodoo shader install|inspect|patch|undo --app APP [--config JSON] [--reload]
+  voodoo init DIR [--id ID]               voodoo pack DIR [--out FILE] [--refresh-lock]
+  voodoo verify SOURCE [--sha256 HASH]     voodoo pull SOURCE DEST [--sha256 HASH]
+  voodoo top [--once]                     voodoo bench [--n N] [--out FILE]
+  voodoo doctor [--out report.json]        voodoo version
   voodoo <command> --help
 
 Chrome, Edge, Brave, Discord and Obsidian use dedicated profiles for live sessions.
@@ -326,6 +344,9 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 	fs := flag.NewFlagSet("apply", flag.ContinueOnError)
 	af := bindAttachFlags(fs, 20*time.Second)
 	source := fs.Uint64("source", 0, "explicit graft source HWND, decimal or 0x...")
+	pid := fs.Uint64("pid", 0, "authorized local target process")
+	hwnd := fs.Uint64("hwnd", 0, "authorized local target window")
+	room := fs.String("room", "", "path to explicitly trusted room credentials for room.sync")
 	lock := fs.Bool("lock", false, "verify voodoo.lock before any target mutation")
 	watch := fs.Bool("watch", false, "watch mod entry and hot-reload on save")
 	useSidecar := fs.Bool("sidecar", false, "force local sidecar superpower server")
@@ -350,6 +371,41 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 	}
 	if *source > 1<<32-1 {
 		return errors.New("invalid source HWND")
+	}
+	if fs.Arg(1) == "local" {
+		if *watch || *asar || *af.isolated || *af.relaunch || *af.url != "" || *af.tab != "" || *af.port != 0 || len(passthrough) != 0 || *pid < 2 || *pid > 1<<32-1 || *hwnd > 1<<32-1 {
+			return errors.New("native apply needs --pid N and optional --hwnd and --source, without browser flags")
+		}
+		pkg, err := modpkg.Load(ctx, fs.Arg(0), nil)
+		if err != nil {
+			return err
+		}
+		if err := pkg.Validate(*lock); err != nil {
+			return err
+		}
+		r := session.Request{Target: "local", From: pkg.ManifestPath, Name: pkg.Manifest.Mod.ID, PID: uint32(*pid), HWND: uintptr(*hwnd), Source: uintptr(*source)}
+		if *room != "" {
+			if r.Config, err = inputJSON("@" + *room); err != nil {
+				return err
+			}
+			if len(r.Config) > 8192 {
+				return errors.New("oversize room credentials")
+			}
+		}
+		if *lock {
+			r.Action = "locked"
+		}
+		if *dryRun {
+			return writeJSON(pkg.Manifest.Mod)
+		}
+		result, err := session.Do(ctx, "native.apply", r)
+		if err != nil {
+			return err
+		}
+		return writeJSON(result)
+	}
+	if *pid != 0 || *hwnd != 0 || *room != "" {
+		return errors.New("--pid, --hwnd and --room require a local target")
 	}
 	res, err := modpkg.Apply(ctx, drv, appResolver(drv), modpkg.ApplyOptions{
 		SourceHWND:   uintptr(*source),
@@ -537,14 +593,18 @@ func runWatch(ctx context.Context, drv target.Driver, args []string) error {
 
 func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 	fs := flag.NewFlagSet("undo", flag.ContinueOnError)
+	recoverWAL := fs.Bool("recover", false, "recover orphaned resources after normal shutdown")
 	mod := fs.String("mod", "", "specific package ID")
 	appName := fs.String("app", "", "limit mod undo to this target")
 	isolated := fs.Bool("isolated", false, "target isolated session")
 	relaunch := fs.Bool("relaunch", false, "close running instance if needed to restore ASAR")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"isolated": true, "relaunch": true, "json": true})); err != nil {
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"recover": true, "isolated": true, "relaunch": true, "json": true})); err != nil {
 		return err
+	}
+	if *recoverWAL && (fs.NArg() != 0 || *mod != "") {
+		return errors.New("--recover operates on all journaled resources")
 	}
 	if fs.NArg() > 1 || *mod != "" && fs.NArg() != 0 {
 		return errors.New("usage: voodoo undo [app-or-mod-id] or --mod id [--app app]")
@@ -554,6 +614,13 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 			return errors.New("specify an app or mod")
 		}
 		result, err := session.UndoAll(ctx, drv, appResolver(drv), *relaunch)
+		if *recoverWAL {
+			report, recoveryErr := session.Recover(ctx)
+			if e := writeJSON(map[string]any{"undo": result, "recovery": report}); e != nil {
+				return e
+			}
+			return errors.Join(err, recoveryErr)
+		}
 		if err != nil {
 			return err
 		}

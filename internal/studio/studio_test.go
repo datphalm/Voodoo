@@ -23,7 +23,9 @@ import (
 	"github.com/coder/websocket"
 
 	"voodoo/internal/graph"
+	"voodoo/internal/shader"
 	"voodoo/internal/sidecar"
+	"voodoo/internal/trace"
 )
 
 func testBackend() Backend {
@@ -155,7 +157,7 @@ func TestAccessAndAssets(t *testing.T) {
 	} {
 		request(t, s, "GET", "/api/targets", "", 403, change)
 	}
-	for _, asset := range []struct{ path, name, mime string }{{"/", "index.html", "text/html"}, {"/studio.js", "studio.js", "text/javascript"}, {"/studio.css", "studio.css", "text/css"}} {
+	for _, asset := range []struct{ path, name, mime string }{{"/", "index.html", "text/html"}, {"/studio.js", "studio.js", "text/javascript"}, {"/labs.js", "labs.js", "text/javascript"}, {"/studio.css", "studio.css", "text/css"}} {
 		h, data := request(t, s, "GET", asset.path, "", 200, noAuth)
 		local, err := os.ReadFile(asset.name)
 		if err != nil || len(local) == 0 || !bytes.Equal(data, local) || !strings.HasPrefix(h.Get("Content-Type"), asset.mime) {
@@ -180,6 +182,11 @@ func TestNoUnsafeSinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	labs, err := assets.ReadFile("labs.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script = bytes.Join([][]byte{script, labs}, []byte("\n"))
 	html, err := assets.ReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +196,9 @@ func TestNoUnsafeSinks(t *testing.T) {
 			t.Errorf("unexpected sink %s", sink)
 		}
 	}
+	if regexp.MustCompile(`\b(?:eval|Function)\s*\(|\b(?:innerHTML|outerHTML|srcdoc)\b`).Match(script) {
+		t.Error("unsafe script sink")
+	}
 	if regexp.MustCompile(`(?i)\son[a-z]+\s*=|javascript:|<script[^>]*>\s*[^<\s]`).Match(html) {
 		t.Error("inline script")
 	}
@@ -197,7 +207,7 @@ func TestNoUnsafeSinks(t *testing.T) {
 			t.Errorf("missing element %s", match[1])
 		}
 	}
-	for _, panel := range []string{"activity", "graph", "wire", "branches", "mods", "mcp"} {
+	for _, panel := range []string{"activity", "graph", "wire", "branches", "mods", "mcp", "blueprint", "trace", "shader"} {
 		if !bytes.Contains(html, []byte(`data-panel="`+panel+`"`)) || !bytes.Contains(html, []byte(`id="panel-`+panel+`"`)) {
 			t.Errorf("missing panel %s", panel)
 		}
@@ -492,5 +502,123 @@ func TestLiveSidecarEvent(t *testing.T) {
 	var event Event
 	if json.Unmarshal(raw, &event) != nil || event.Target != "qa" || event.Name != "qa.selected" || string(event.Data) != `{"id":71}` {
 		t.Fatal("sidecar event changed")
+	}
+}
+
+func TestStudioCommands(t *testing.T) {
+	const bp = `{"target":"chrome:isolated","id":"studio-signal","priority":0,"nodes":[{"id":"clock","kind":"trigger","op":"timer","value":"2s","x":56,"y":72},{"id":"pulse","kind":"action","op":"bus.publish","args":{"topic":"studio.pulse","data":{"source":"Studio"}}}],"edges":[{"from":"clock","to":"pulse"}]}`
+	const suffix = "?target=chrome%3Aisolated"
+	const patch = `{"mod":"studio-pass.c1","canvas":"c1","pass":"xray"}`
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	rec, err := trace.New("chrome:isolated", trace.TraceFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rec.Close()
+	rec.Record(trace.TraceEvent{Source: "bus", Topic: "studio.pulse", Data: json.RawMessage(`{"score":100}`)})
+	b := testBackend()
+	command := make(chan string, 16)
+	b.Command = func(ctx context.Context, op, target string, payload json.RawMessage) (any, error) {
+		if target != "chrome:isolated" {
+			return nil, errors.New("backend secret")
+		}
+		command <- op
+		switch op {
+		case "trace.snapshot", "trace.stop":
+			return rec.Snapshot(), nil
+		case "trace.wish":
+			bundle, err := trace.Compile(ctx, rec.Snapshot(), "", "", 1)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]string{"manifest": string(bundle.Manifest)}, nil
+		case "shader.patch":
+			var p shader.ShaderPatch
+			if err := json.Unmarshal(payload, &p); err != nil {
+				return nil, err
+			}
+			return true, shader.ValidatePatch(p)
+		case "blueprint.apply":
+			if string(payload) != bp {
+				return nil, errors.New("blueprint altered in transit")
+			}
+			return true, nil
+		}
+		return map[string]string{"op": op}, ctx.Err()
+	}
+	s := start(t, b)
+	conn, _, err := websocket.Dial(ctx, "ws"+s.URL[4:]+"/ws/events", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + s.Token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	for _, tc := range []struct {
+		path, body, needle string
+		notify             bool
+	}{
+		{"blueprint/compile", bp, "[rules.pulse]", false},
+		{"blueprint/apply", bp, "true", true},
+		{"trace/start", `{"window":100000000}`, "trace.start", true},
+		{"trace/snapshot", "{}", "studio.pulse", false},
+		{"trace/wish", `{"event":1}`, "trace-replay", false},
+		{"trace/stop", "{}", "studio.pulse", true},
+		{"shader/install", `{"reload":true}`, "shader.install", true},
+		{"shader/inspect", "{}", "shader.inspect", false},
+		{"shader/patch", patch, "true", true},
+		{"shader/undo", `{"name":"studio-lab"}`, "shader.undo", true},
+		{"watch/status", "{}", "watch.status", false},
+		{"uia/query", `{"pid":42,"selector":"edit"}`, "uia.query", false},
+		{"package/verify", `{"path":"./fixture"}`, "package.verify", false},
+	} {
+		path := "/api/" + tc.path + suffix
+		request(t, s, "POST", path, tc.body, 401, func(r *http.Request) { r.Header.Del("Authorization") })
+		request(t, s, "POST", path, tc.body, 403, func(r *http.Request) { r.Header.Set("Origin", "null") })
+		request(t, s, "GET", path, "", 404)
+		_, out := request(t, s, "POST", path, tc.body, 200)
+		if !bytes.Contains(out, []byte(tc.needle)) {
+			t.Fatalf("%s: %s", tc.path, out)
+		}
+		op := strings.ReplaceAll(tc.path, "/", ".")
+		if op != "blueprint.compile" {
+			select {
+			case got := <-command:
+				if got != op {
+					t.Fatalf("want %s, got %s", op, got)
+				}
+			default:
+				t.Fatal("missing dispatch", op)
+			}
+		}
+		if tc.notify {
+			_, raw, err := conn.Read(ctx)
+			var event Event
+			if err != nil || json.Unmarshal(raw, &event) != nil || event.Kind != "studio" || event.Name != op || event.Target != "chrome:isolated" || len(event.Data) != 0 {
+				t.Fatalf("bad notification %s: %v", raw, err)
+			}
+		}
+	}
+	request(t, s, "POST", "/api/trace/start?target=missing", "{}", 502)
+	request(t, s, "POST", "/api/blueprint/apply?target=other", bp, 422)
+	request(t, s, "POST", "/api/blueprint/compile"+suffix, strings.Replace(bp, "bus.publish", s.Token, 1), 422)
+	if len(command) != 0 {
+		t.Fatal("unvalidated request reached backend")
+	}
+}
+
+func TestRejectStudioCommands(t *testing.T) {
+	s := start(t, testBackend())
+	const path = "/api/shader/patch?target=chrome"
+	request(t, s, "POST", path, "{}", 503)
+	request(t, s, "POST", path, "{}", 400, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") })
+	for _, target := range []string{"", "../", "local:isolated:isolated", "local&target=other", "local&format=wasm"} {
+		request(t, s, "POST", "/api/shader/patch?target="+target, "{}", 400)
+	}
+	for _, body := range []string{"", "[]", "null", "{}{}", "{", "{\"bad\":\"\xff\"}"} {
+		request(t, s, "POST", path, body, 400)
+	}
+	request(t, s, "POST", path, strings.Repeat(" ", 256<<10)+"{}", 413)
+	for _, op := range []string{"package/install", "watch/start", "trace/eval", "uia/action", "shader/patch/other", "blueprint/raw"} {
+		request(t, s, "POST", "/api/"+op+"?target=local", "{}", 404)
 	}
 }

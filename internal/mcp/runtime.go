@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync"
 
+	"voodoo/internal/pkgmgr"
 	"voodoo/internal/session"
+	"voodoo/internal/studio"
 )
 
 var runtimeSchemas = sync.OnceValue(func() []toolDef {
@@ -45,6 +47,12 @@ var runtimeSchemas = sync.OnceValue(func() []toolDef {
 		{"compile_wish", "Compile a structured intent against a live or supplied graph into a static manifest.", schema(true, map[string]any{"spec": obj}, "spec")},
 		{"studio_status", "Check the local Studio endpoint without disclosing credentials.", schema(false, nil)},
 		{"doctor_report", "Return redacted session diagnostics.", schema(false, nil)},
+		{"capture_trace", "Start a bounded trace, take a snapshot, or stop and export.", schema(true, map[string]any{"action": enum("start", "snapshot", "stop"), "config": obj}, "action")},
+		{"inspect_shaders", "Inspect canvases, draw counts, shaders and uniforms on one attached page.", schema(true, nil, "app")},
+		{"uia_action", "Use one native control in an explicitly chosen process. Invoke may be irreversible.", schema(true, map[string]any{"pid": map[string]any{"type": "integer", "minimum": 1}, "node": str, "selector": str, "action": enum("invoke", "set-value", "toggle", "select", "remove-from-selection"), "value": str}, "pid", "action")},
+		{"manage_watch", "Start or stop a package watch, inspect its state or remove a mod. Use absolute package paths in config.mods.", schema(true, map[string]any{"action": enum("start", "status", "stop", "remove"), "config": obj, "name": str}, "action")},
+		{"manage_packages", "Initialize, pack, verify or install a locked package without activating it.", schema(false, map[string]any{"action": enum("init", "pack", "verify", "pull"), "source": str, "dest": str, "sha256": str, "name": str}, "action", "source")},
+		{"compile_blueprint", "Compile a bounded node graph into a validated schema 3 manifest.", schema(false, map[string]any{"spec": obj}, "spec")},
 	}
 })
 
@@ -52,6 +60,8 @@ func runtimeTool(ctx context.Context, name string, args json.RawMessage) (any, e
 	var a struct {
 		session.Request
 		App              string
+		PackageSource    string `json:"source"`
+		Dest, SHA256     string
 		Isolated         bool
 		Base64           []byte
 		Format, Encoding string
@@ -92,6 +102,38 @@ func runtimeTool(ctx context.Context, name string, args json.RawMessage) (any, e
 	r.Target = session.TargetKey(strings.TrimSpace(a.App), a.Isolated)
 	var op string
 	switch name {
+	case "capture_trace":
+		op = "trace." + r.Action
+	case "inspect_shaders":
+		op = "shader.inspect"
+	case "uia_action":
+		if r.PID == 0 || r.Action == "set-value" && len(r.Value) == 0 {
+			return nil, nil, "uia_action requires a positive pid and set-value requires value"
+		}
+		op = "uia." + r.Action
+	case "manage_watch":
+		op = "watch." + r.Action
+	case "manage_packages":
+		ref := pkgmgr.PackageRef{Source: a.PackageSource, SHA256: a.SHA256}
+		if ref.Source == "" {
+			return nil, nil, "empty package source"
+		}
+		var result any
+		var err error
+		switch r.Action {
+		case "init":
+			result, err = pkgmgr.Init(ctx, ref.Source, r.Name)
+		case "pack":
+			result, err = pkgmgr.Pack(ctx, ref.Source, a.Dest)
+		case "verify":
+			result, err = pkgmgr.Verify(ctx, ref)
+		case "pull":
+			result, err = session.Pull(ctx, ref, a.Dest)
+		}
+		return result, err, ""
+	case "compile_blueprint":
+		manifest, err := studio.CompileBlueprint(a.Spec)
+		return map[string]string{"manifest": string(manifest)}, err, ""
 	case "query_graph":
 		op = "graph.query"
 	case "inspect_vdp":

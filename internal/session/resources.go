@@ -107,6 +107,9 @@ func (w *workspace) resource(ctx context.Context, op string, r Request) (any, er
 			case <-w.overlay.Done():
 				w.overlay = nil
 				w.mirror = nil
+				if err := errors.Join(w.discharge("graft"), w.discharge("layer")); err != nil {
+					return nil, err
+				}
 			default:
 				return nil, errors.New("overlay already attached")
 			}
@@ -114,6 +117,9 @@ func (w *workspace) resource(ctx context.Context, op string, r Request) (any, er
 		opts := layer.Options{Opacity: 230}
 		if err := config(&opts); err != nil {
 			return nil, err
+		}
+		if opts.Frame == "portal" {
+			opts.PaintFrame = portalPainter
 		}
 		if r.HWND == 0 {
 			if r.PID == 0 {
@@ -127,9 +133,12 @@ func (w *workspace) resource(ctx context.Context, op string, r Request) (any, er
 				return nil, err
 			}
 		}
+		if err := w.track(ctx, "layer"); err != nil {
+			return nil, err
+		}
 		w.overlay, err = layer.Attach(w.ctx, r.HWND, opts)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(err, w.discharge("layer"))
 		}
 		return map[string]any{"hwnd": w.overlay.HWND(), "target": r.HWND}, nil
 	case "layer.detach":
@@ -137,6 +146,7 @@ func (w *workspace) resource(ctx context.Context, op string, r Request) (any, er
 			err = w.overlay.Close()
 			w.overlay = nil
 			w.mirror = nil
+			err = errors.Join(err, w.discharge("graft"), w.discharge("layer"))
 		}
 	case "layer.list", "graft.list":
 		var hwnd uintptr
@@ -147,7 +157,7 @@ func (w *workspace) resource(ctx context.Context, op string, r Request) (any, er
 				hwnd = w.overlay.HWND()
 			}
 		}
-		return map[string]any{"hwnd": hwnd, "mirror": w.mirror != nil && !w.mirror.Closed(), "owner": w.owners[kind]}, nil
+		return map[string]any{"hwnd": hwnd, "registrations": graft.Active(), "mirror": w.mirror != nil && !w.mirror.Closed(), "owner": w.owners[kind]}, nil
 	case "graft.attach":
 		if w.overlay == nil {
 			return nil, errors.New("attach a layer first")
@@ -168,14 +178,22 @@ func (w *workspace) resource(ctx context.Context, op string, r Request) (any, er
 		if w.mirror != nil && !w.mirror.Closed() {
 			return nil, errors.New("graft already attached")
 		}
+		if w.mirror != nil {
+			if err := w.discharge("graft"); err != nil {
+				return nil, err
+			}
+		}
+		if err := w.track(ctx, "graft"); err != nil {
+			return nil, err
+		}
 		w.mirror, err = w.overlay.Graft(r.Source, opts)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(err, w.discharge("graft"))
 		}
 		return map[string]any{"source": r.Source, "destination": w.overlay.HWND()}, nil
 	case "graft.detach":
 		if w.mirror != nil {
-			err = w.mirror.Close()
+			err = errors.Join(w.mirror.Close(), w.discharge("graft"))
 			w.mirror = nil
 		}
 	case "ghost.cdp", "ghost.window":
@@ -213,7 +231,11 @@ func (w *workspace) resource(ctx context.Context, op string, r Request) (any, er
 		if r.Action == "credentials" {
 			return w.credentials, nil
 		}
-		return map[string]any{"running": true, "url": w.room.URL(), "owner": w.owners["relay"]}, nil
+		out := map[string]any{"running": true, "url": w.room.URL(), "owner": w.owners["relay"]}
+		if w.collaboration != nil {
+			out["sync"] = w.collaboration.Status()
+		}
+		return out, nil
 	case "relay.serve", "relay.join":
 		var cfg RelayConfig
 		if err := config(&cfg); err != nil {

@@ -1,23 +1,35 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"voodoo/internal/cdp"
 	"voodoo/internal/graph"
+	"voodoo/internal/modpkg"
+	"voodoo/internal/pkgmgr"
 	"voodoo/internal/proto"
+	"voodoo/internal/shader"
 	"voodoo/internal/studio"
 	"voodoo/internal/target"
+	"voodoo/internal/trace"
 	"voodoo/internal/wasm"
 )
 
 func (h *host) targets() []studio.Target {
 	list := make(map[string]studio.Target)
-	for key, s := range target.LoadSessions() {
-		if s.PID > 0 && cdp.ListenerPID(s.Port) == s.PID {
+	sessions := target.LoadSessions()
+	var listeners map[int]int
+	if len(sessions) > 0 {
+		listeners = cdp.Listeners()
+	}
+	for key, s := range sessions {
+		if s.PID > 0 && listeners[s.Port] == s.PID {
 			list[key] = studio.Target{ID: key, Name: s.AppID, Kind: "cdp", PID: s.PID, Isolated: s.Isolated}
 		}
 	}
@@ -65,6 +77,7 @@ func (h *host) studioCommand(op string, port int) (any, error) {
 
 func (h *host) backend() studio.Backend {
 	return studio.Backend{
+		Command: h.studioAPI,
 		Targets: func(ctx context.Context) ([]studio.Target, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -143,4 +156,148 @@ func Inspect(format, encoding string, data []byte) (any, error) {
 		return wasm.Inspect(data)
 	}
 	return proto.Decode(format, encoding, data)
+}
+
+// Studio accepts a closed vocabulary rather than forwarding arbitrary
+// Sidecar operations or executable paths from the browser.
+func (h *host) studioAPI(ctx context.Context, op, id string, data json.RawMessage) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(data) > 256<<10 || !json.Valid(data) {
+		return nil, errors.New("invalid Studio request")
+	}
+	decode := func(v any) error {
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.DisallowUnknownFields()
+		return d.Decode(v)
+	}
+	r := Request{Target: id}
+	switch op {
+	case "blueprint.apply":
+		var bp studio.Blueprint
+		if err := decode(&bp); err != nil || id == "" || bp.Target != id {
+			return nil, errors.New("select the blueprint target before applying")
+		}
+		manifest, err := studio.CompileBlueprint(data)
+		if err != nil {
+			return nil, err
+		}
+		m, err := modpkg.ParseManifest(manifest)
+		if err != nil {
+			return nil, err
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.closed || h.clearing {
+			return nil, errors.New("session closed")
+		}
+		w, err := h.workspace(id)
+		if err != nil {
+			return nil, err
+		}
+		if w.mods.Len() >= 64 || h.watching(id, bp.ID) {
+			return nil, errors.New("target full or blueprint ID already watched")
+		}
+		if err := w.mods.Preflight(m); err != nil {
+			return nil, err
+		}
+		if err := w.attachPage(ctx, ""); err != nil {
+			return nil, err
+		}
+		if err := w.installRules(ctx, m); err != nil {
+			return nil, err
+		}
+		w.pagePinned = true
+		return map[string]string{"id": bp.ID, "manifest": string(manifest)}, nil
+	case "package.verify":
+		var v struct{ Path string }
+		if err := decode(&v); err != nil || v.Path == "" || strings.HasPrefix(v.Path, "gh:") || strings.HasPrefix(v.Path, `\\`) || strings.HasPrefix(v.Path, "//") {
+			return nil, errors.New("select a local package")
+		}
+		return pkgmgr.Verify(ctx, pkgmgr.PackageRef{Source: v.Path})
+	case "trace.start":
+		var filter trace.TraceFilter
+		if err := decode(&filter); err != nil {
+			return nil, err
+		}
+		r.Config = data
+	case "trace.snapshot", "trace.wish":
+		var req struct{ Event uint64 }
+		if err := decode(&req); err != nil {
+			return nil, err
+		}
+		h.mu.Lock()
+		var snap trace.TraceSession
+		var on bool
+		if w := h.work[id]; w != nil {
+			if rec := w.recorder.Load(); rec != nil {
+				on = true
+				snap = rec.Snapshot()
+			} else if w.lastTrace != nil {
+				snap = *w.lastTrace
+			}
+		}
+		h.mu.Unlock()
+		if op == "trace.snapshot" {
+			if snap.Events == nil {
+				snap.Events = []trace.TraceEvent{}
+				snap.Spans = []trace.CausalSpan{}
+				snap.Target = id
+			}
+			return struct {
+				Recording bool `json:"recording"`
+				trace.TraceSession
+			}{on, snap}, nil
+		}
+		bundle, err := trace.Compile(ctx, snap, "", "", req.Event)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"manifest": string(bundle.Manifest)}, nil
+	case "trace.stop", "shader.inspect", "watch.status":
+		if err := decode(&struct{}{}); err != nil {
+			return nil, err
+		}
+	case "shader.install":
+		var opts struct{ Reload bool }
+		if err := decode(&opts); err != nil {
+			return nil, err
+		}
+		if opts.Reload {
+			r.Action = "reload"
+		}
+	case "shader.patch", "shader.undo":
+		var owner string
+		if op == "shader.patch" {
+			var p shader.ShaderPatch
+			if err := decode(&p); err != nil {
+				return nil, err
+			}
+			owner = p.Mod
+			r.Config = data
+		} else {
+			var v struct{ Name string }
+			if err := decode(&v); err != nil {
+				return nil, err
+			}
+			owner = v.Name
+			r.Name = owner
+		}
+		if owner != "studio-lab" && !(strings.HasPrefix(owner, "studio-pass.") && len(owner) > 12 && len(owner) < 256) {
+			return nil, errors.New("Studio may only edit its own patches")
+		}
+	case "uia.query":
+		var scope struct {
+			PID      uint32
+			Selector string
+		}
+		if err := decode(&scope); err != nil || scope.PID == 0 {
+			return nil, errors.New("select a UIA process")
+		}
+		r.PID, r.Selector = scope.PID, scope.Selector
+	default:
+		return nil, errors.ErrUnsupported
+	}
+	return h.run(ctx, op, raw(r))
 }

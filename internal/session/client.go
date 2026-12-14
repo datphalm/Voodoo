@@ -38,9 +38,9 @@ func Do(ctx context.Context, op string, r Request) (json.RawMessage, error) {
 		switch op {
 		case "studio.status", "expose.status", "relay.status", "studio.stop", "expose.stop", "replay.stop", "relay.leave", "layer.detach", "graft.detach":
 			return raw(map[string]bool{"running": false}), nil
-		case "vdp.list", "layer.list", "graft.list":
+		case "vdp.list", "layer.list", "graft.list", "watch.status":
 			return raw([]any{}), nil
-		case "undo.mod", "undo.target", "vdp.disconnect", "diff.drop", "diff.compare":
+		case "undo.mod", "undo.target", "vdp.disconnect", "diff.drop", "diff.compare", "watch.stop", "watch.remove", "trace.snapshot", "trace.stop", "shader.undo":
 			return nil, errors.New("no active session")
 		}
 		if r.Target != "" && r.Target != "local" {
@@ -65,7 +65,7 @@ func Doctor(ctx context.Context) (json.RawMessage, error) {
 		Isolated bool   `json:"isolated"`
 		Managed  bool   `json:"managed"`
 	}
-	diagnostic := map[string]any{"version": "0.3.0", "go": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "sidecar": status}
+	diagnostic := map[string]any{"version": target.Version, "go": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "sidecar": status}
 	apps := make(map[string]app)
 	for key, s := range target.LoadSessions() {
 		apps[key] = app{s.AppID, s.PID, s.Isolated, s.Managed}
@@ -129,6 +129,11 @@ func UndoAll(ctx context.Context, drv target.Driver, resolve func(context.Contex
 	if len(failures) == 0 {
 		if _, err := sidecar.Stop(ctx); err != nil {
 			return nil, err
+		}
+	}
+	if len(failures) == 0 {
+		if err := undoPackages(ctx); err != nil {
+			failures = append(failures, err)
 		}
 	}
 	return map[string]any{"restored": out}, errors.Join(failures...)

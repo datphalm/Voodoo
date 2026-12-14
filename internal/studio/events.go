@@ -77,7 +77,7 @@ func (s *Server) Publish(e Event) {
 		return
 	}
 	switch e.Kind {
-	case "mcp":
+	case "mcp", "studio":
 		e.Data = nil
 	case "bus", "wire":
 	default:

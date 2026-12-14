@@ -2,7 +2,33 @@
   "mcpServers": {
     "voodoo": {
       "command": "C:\\dev\\voodoo\\voodoo.exe",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "tools": [
+        "scan_apps",
+        "attach_app",
+        "inspect_runtime",
+        "eval_in_app",
+        "apply_mod",
+        "heal_mod",
+        "rollback_mod",
+        "manage_intercepts",
+        "query_graph",
+        "inspect_vdp",
+        "diff_state",
+        "manage_branches",
+        "inspect_wire",
+        "inspect_wasm",
+        "manage_expose",
+        "compile_wish",
+        "studio_status",
+        "doctor_report",
+        "capture_trace",
+        "inspect_shaders",
+        "uia_action",
+        "manage_watch",
+        "manage_packages",
+        "compile_blueprint"
+      ]
     }
   }
 }
