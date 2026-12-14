@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import vm from "node:vm";
+import {tab} from "../canvas-companion/browser-fixture.mjs";
 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
 const scripts = [...read("fixture/dino.html").matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => new vm.Script(m[1]));
@@ -115,7 +116,11 @@ test("chrome://dino/ ignores window blur while running and restores blur on clea
     cancelAnimationFrame() {},
     performance: { now: () => 0 },
     voodoo: {
-      mount(el) { return el; }, style() {}, listen() {},
+      mount(el) { return el; }, style() {},
+      listen(target, type, callback, capture) {
+        target.addEventListener?.(type,callback,capture);
+        hooks.push(() => target.removeEventListener?.(type,callback,capture));
+      },
       onCleanup(fn) { hooks.push(fn); },
       bus: { on() { return () => {}; } }
     }
@@ -124,12 +129,53 @@ test("chrome://dino/ ignores window blur while running and restores blur on clea
   mod.runInContext(w);
   assert.equal(captureListeners.size, 1);
   let stopped = false;
-  for (const fn of captureListeners) fn({ stopImmediatePropagation() { stopped = true; } });
+  for (const fn of captureListeners) fn({ target:vm.runInContext("window",w), stopImmediatePropagation() { stopped = true; } });
   assert.equal(stopped, true);
+  stopped = false;
+  for (const fn of captureListeners) fn({target:element(), stopImmediatePropagation() { stopped = true; }});
+  assert.equal(stopped, false, "Do not swallow blur from focused controls");
   runner.crashed = true;
   stopped = false;
-  for (const fn of captureListeners) fn({ stopImmediatePropagation() { stopped = true; } });
+  for (const fn of captureListeners) fn({ target:vm.runInContext("window",w), stopImmediatePropagation() { stopped = true; } });
   assert.equal(stopped, false);
   hooks.reverse().forEach(fn => fn());
   assert.equal(captureListeners.size, 0);
+});
+
+test("Restricted channels keep local controls usable without stranding a timeline", async () => {
+  const page = tab("dino-multiverse"), {w, document, frames} = page;
+  w.BroadcastChannel = class { constructor() { throw Error("unavailable"); } };
+  document.querySelector = () => document.body;
+  scripts[0].runInContext(w);
+  const hud = await page.apply();
+  w.sunskipper.start();
+  for (let i=0; i<15; i++) page.tick();
+  const key = extra => w.dispatchEvent(Object.assign(new Event("keydown", {cancelable:true}), {code:"KeyR"}, extra));
+  assert(key({isComposing:true}));
+  assert(key({composedPath:() => [{isContentEditable:true}]}));
+  assert(!w.sunskipper.frozen);
+  hud.remove();
+  page.tick();
+  assert(hud.isConnected);
+  assert(!key());
+  assert(w.sunskipper.frozen);
+  const [scheduled] = frames.values();
+  page.undo();
+  assert(!w.sunskipper.frozen);
+  scheduled(900);
+  assert.equal(frames.size, 0);
+  assert(!("__voodooRun" in w));
+  await page.apply();
+  page.undo();
+});
+
+test("Teardown releases the game even when its host rejects restoration", async () => {
+  const page = tab("dino-multiverse"), {w,document} = page;
+  document.querySelector = () => document.body;
+  scripts[0].runInContext(w);
+  w.sunskipper.restore = () => { throw Error("obsolete route"); };
+  await page.apply();
+  page.undo();
+  assert(!w.sunskipper.frozen);
+  assert(!("__voodooRun" in w));
 });
