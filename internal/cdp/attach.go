@@ -38,6 +38,20 @@ type Runtime struct {
 func ListenerPID(port int) int { return Listeners()[port] }
 
 func Launch(ctx context.Context, app target.App, opts target.AttachOptions, userDataDir string, args, extraEnv []string) (*target.AttachResult, error) {
+	return launch(ctx, app, opts, userDataDir, args, extraEnv, false)
+}
+
+// LaunchBrowser keeps the original child handle until the requested tab has
+// been selected. A startup failure must neither publish a stale session nor
+// require looking up a process by a potentially recycled PID.
+func LaunchBrowser(ctx context.Context, app target.App, opts target.AttachOptions, userDataDir string, args []string) (*target.AttachResult, error) {
+	if app.Kind != target.KindChromium || !opts.Isolated {
+		return nil, errors.New("browser launch requires an isolated Chromium profile")
+	}
+	return launch(ctx, app, opts, userDataDir, args, nil, true)
+}
+
+func launch(ctx context.Context, app target.App, opts target.AttachOptions, userDataDir string, args, extraEnv []string, selectTab bool) (*target.AttachResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -92,6 +106,16 @@ func Launch(ctx context.Context, app target.App, opts target.AttachOptions, user
 	owner := ListenerPID(port)
 	if owner != pid && (app.Kind == target.KindChromium || owner <= 0 || !opts.Isolated || !samePath(FlagValue(CommandLine(owner), "--user-data-dir="), userDataDir)) {
 		return nil, fmt.Errorf("CDP listener on %d does not belong to launched %s", port, app.ID)
+	}
+	if selectTab && (opts.URL != "" || opts.Tab != "") {
+		candidate := target.AttachResult{AppID: app.ID, Isolated: opts.Isolated, BrowserWSURL: ver.WebSocketDebuggerURL, Targets: targets}
+		if err := SelectTab(ctx, &candidate, opts, false); err != nil {
+			return nil, fmt.Errorf("select initial tab: %w", err)
+		}
+		targets = candidate.Targets
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	result, err := attached(app, owner, port, false, opts.Isolated, userDataDir, ver, targets)
 	attachedOK = err == nil

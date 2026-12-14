@@ -33,7 +33,11 @@ func tabMatches(t target.CDPTarget, filter string) bool {
 
 // An injection must attach and enable Fetch before the first document request.
 func SelectTab(ctx context.Context, res *target.AttachResult, opts target.AttachOptions, deferNavigation bool) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	isolatedChrome := res.Isolated && res.AppID == "chrome"
 	if opts.URL == "chrome://dino/" && !isolatedChrome {
