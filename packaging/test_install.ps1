@@ -25,6 +25,49 @@ $env:PROCESSOR_ARCHITEW6432 = 'arm64'
 Assert-Failure { & $installer -BinDir $Bin -DryRun } 'No Windows build'
 $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
 
+# Inject a failure immediately after the real move, inside a separate scratch
+# install. Exercise each boundary without adding hooks to the shipped script.
+$source = [IO.File]::ReadAllText($installer)
+foreach ($scenario in 'backup', 'publish', 'replace') {
+    $prefix = "$Bin-$scenario"
+    & $installer -From $Dist -BinDir $prefix
+    $priorFiles = @{}
+    foreach ($file in [IO.Directory]::GetFiles($prefix)) {
+        $priorFiles[$file] = [IO.File]::ReadAllText($file)
+    }
+    $move = if ($scenario -eq 'backup') {
+        '[IO.File]::Move((Join-Path $BinDir $name), (Join-Path $stage "$name.old"))'
+    } else {
+        '[IO.File]::Move((Join-Path $stage $name), (Join-Path $BinDir $name))'
+    }
+    $fault = @'
+if ($name -eq 'voodoo-driver-android.exe') {
+    if ($scenario -eq 'replace') {
+        $target = Join-Path $prefix 'voodoo.exe'
+        [IO.File]::Delete($target)
+        [IO.File]::WriteAllText($target, 'external')
+    }
+    throw 'injected stop after move'
+}
+'@
+    if (!$source.Contains($move)) { throw 'Missing move boundary' }
+    $interrupted = [scriptblock]::Create($source.Replace($move, $move + [Environment]::NewLine + $fault))
+    Assert-Failure { & $interrupted -From $Dist -BinDir $prefix } 'injected stop after move'
+    foreach ($path in $priorFiles.Keys) {
+        $actual = [IO.File]::ReadAllText($path)
+        if ($scenario -eq 'replace' -and $path -eq (Join-Path $prefix 'voodoo.exe')) {
+            if ($actual -cne 'external') { throw 'Lost external replacement' }
+            $copies = [IO.Directory]::GetFiles($prefix, 'voodoo.exe.old', 'AllDirectories')
+            if ($copies.Count -ne 1) { throw 'Missing original backup' }
+            $actual = [IO.File]::ReadAllText($copies[0])
+        }
+        if ($actual -cne $priorFiles[$path]) { throw "Rollback lost data for $path" }
+    }
+    if ($scenario -ne 'replace' -and [IO.Directory]::GetDirectories($prefix).Count) {
+        throw 'Rollback left a staging directory'
+    }
+}
+
 # Dot-source in the isolated child to exercise the PATH transform without registry writes.
 & {
     . $installer -From $Dist -BinDir $Bin

@@ -114,8 +114,7 @@ try {
 
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     $key = $null
-    $backed = @()
-    $installed = @()
+    $publishing = $false
     $complete = $false
     try {
         if (!$Uninstall) {
@@ -156,6 +155,7 @@ try {
         if (!$Uninstall) {
             $json = @{schema=1; pathAdded=$pathAdded; files=$files} | ConvertTo-Json
             [IO.File]::WriteAllText((Join-Path $stage $receipt), $json)
+            $files[$receipt] = Get-VoodooDigest (Join-Path $stage $receipt)
         }
 
         if ($owned) {
@@ -165,13 +165,12 @@ try {
             }
             foreach ($name in $tools + $receipt) {
                 [IO.File]::Move((Join-Path $BinDir $name), (Join-Path $stage "$name.old"))
-                $backed += $name
             }
         }
         if (!$Uninstall) {
+            $publishing = $true
             foreach ($name in $tools + $receipt) {
                 [IO.File]::Move((Join-Path $stage $name), (Join-Path $BinDir $name))
-                $installed += $name
             }
         }
         if (!$custom) {
@@ -181,14 +180,38 @@ try {
         $complete = $true
     } finally {
         if ($key) { $key.Dispose() }
+        $keep = $false
         if (!$complete) {
-            foreach ($name in $installed) { [IO.File]::Delete((Join-Path $BinDir $name)) }
-            foreach ($name in $backed) {
-                [IO.File]::Move((Join-Path $stage "$name.old"), (Join-Path $BinDir $name))
+            foreach ($name in $tools + $receipt) {
+                $dest = Join-Path $BinDir $name
+                $new = Join-Path $stage $name
+                $old = Join-Path $stage "$name.old"
+                try {
+                    # A move may have completed just before an interruption.
+                    # Move back before hashing so we never delete a live path.
+                    if ($publishing -and ![IO.File]::Exists($new) -and [IO.File]::Exists($dest)) {
+                        [IO.File]::Move($dest, $new)
+                        $ours = $false
+                        try {
+                            $ours = !([IO.File]::GetAttributes($new) -band [IO.FileAttributes]::ReparsePoint) -and
+                                    (Get-VoodooDigest $new) -eq $files[$name]
+                        } finally {
+                            if (!$ours) { [IO.File]::Move($new, $dest) }
+                        }
+                    }
+                    if ([IO.File]::Exists($old)) { [IO.File]::Move($old, $dest) }
+                } catch {
+                    # A collision must not prevent rollback of independent files.
+                    $keep = $true
+                }
             }
         }
-        foreach ($file in [IO.Directory]::GetFiles($stage)) { [IO.File]::Delete($file) }
-        [IO.Directory]::Delete($stage)
+        if ($keep -or (!$complete -and [IO.Directory]::GetFiles($stage, '*.old').Count)) {
+            Write-Warning "Could not restore every file. Kept backups in $stage"
+        } else {
+            foreach ($file in [IO.Directory]::GetFiles($stage)) { [IO.File]::Delete($file) }
+            [IO.Directory]::Delete($stage)
+        }
     }
 } finally { $lock.Dispose() }
 if (!$custom) { Write-Output 'PATH updated for this shell. Sign back in to refresh other apps.' }
