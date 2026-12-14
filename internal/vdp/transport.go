@@ -96,7 +96,7 @@ func (s *stream) send(ctx context.Context, f Frame) error {
 	if s.closing {
 		return io.ErrClosedPipe
 	}
-	s.closing = f.Method == MethodClose
+	s.closing = f.Method == MethodClose && decode(f.Params, &struct{}{}) == nil
 	stop := context.AfterFunc(ctx, s.close)
 	err := WriteFrame(s.w, f)
 	if !stop() {

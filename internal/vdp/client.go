@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -116,7 +117,7 @@ func connect(ctx context.Context, s *stream, h Hello, cmd *child) (*Client, erro
 	c := &Client{conn: s, done: make(chan struct{}), calls: make(map[uint64]chan response), subs: make(map[string]*clientSub)}
 	go c.listen(cmd)
 	err := c.call(ctx, MethodHello, h, &c.welcome)
-	if err == nil && (c.welcome.Version != Version || !graph.ValidProviderID(c.welcome.Driver)) {
+	if err == nil && !c.welcome.valid() {
 		err = errors.New("vdp: incompatible handshake")
 	}
 	if err != nil {
@@ -137,7 +138,7 @@ func (c *Client) listen(cmd *child) {
 		}
 		if f.Method != "" {
 			var e Event
-			if f.Method != MethodEvent || len(f.ID) != 0 || decode(f.Params, &e) != nil || e.Subscription == "" {
+			if f.Method != MethodEvent || len(f.ID) != 0 || decode(f.Params, &e) != nil || e.Subscription == "" || len(e.Subscription) > 128 || e.Event.Topic == "" {
 				err = errFrame
 				break
 			}
@@ -235,7 +236,15 @@ func (c *Client) call(ctx context.Context, method string, args, dst any) error {
 			if dst == nil {
 				return nil
 			}
-			return json.Unmarshal(r.frame.Result, dst)
+			if method == MethodWrite || method == MethodInvoke || method == MethodRollback {
+				// A malformed reply cannot prove whether the provider mutated state.
+				if r.frame.Result[0] != '{' || decode(r.frame.Result, dst) != nil {
+					c.conn.close()
+					return errFrame
+				}
+				return nil
+			}
+			return jsonv2.Unmarshal(r.frame.Result, dst)
 		case <-ctx.Done():
 			err = ctx.Err()
 			// A timed-out mutation has an unknown outcome. Disconnect so the
