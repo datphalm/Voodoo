@@ -44,6 +44,7 @@ type attachedPage struct {
 
 type liveSession struct {
 	appID, tabID, navURL string
+	owner                string
 	browser              bool
 	managed              bool
 	isolatedChrome       bool
@@ -94,16 +95,29 @@ func startLiveSession(ctx context.Context, k keeperConfig, bundle string, sc *si
 	return ls, nil
 }
 
-func (ls *liveSession) Close() error {
+// Stop admitting page attachments and reloads before taking the final page
+// snapshot. In-flight workers still need the connection to unwind.
+func (ls *liveSession) stopWorkers() bool {
 	ls.mu.Lock()
 	if ls.closed {
 		ls.mu.Unlock()
-		return nil
+		return false
 	}
 	ls.closed = true
 	ls.mu.Unlock()
 	ls.cancel()
 	ls.wg.Wait()
+	return true
+}
+
+func (ls *liveSession) Close() error {
+	if !ls.stopWorkers() {
+		return nil
+	}
+	return ls.closeConnection()
+}
+
+func (ls *liveSession) closeConnection() error {
 	if ls.fetch != nil {
 		ls.fetch.close()
 	}
@@ -180,8 +194,18 @@ func (ls *liveSession) removeDocScript(ctx context.Context, sessionID, scriptID 
 
 func (ls *liveSession) Reload(ctx context.Context, newBundle string) (int, error) {
 	ls.mu.Lock()
+	if ls.closed {
+		ls.mu.Unlock()
+		return 0, errors.New("page session is closing")
+	}
+	ls.wg.Add(1)
 	ls.bundle = newBundle
 	ls.mu.Unlock()
+	defer ls.wg.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(ls.ctx, cancel)
+	defer stop()
 
 	var firstErr error
 	okCount := 0
@@ -210,18 +234,21 @@ func (ls *liveSession) Reload(ctx context.Context, newBundle string) (int, error
 }
 
 func (ls *liveSession) finish(undo bool) int {
+	if !ls.stopWorkers() {
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	restored := 0
 	for _, p := range ls.clonePages() {
 		ls.removeDocScript(ctx, p.SessionID, p.ScriptID)
-		if !undo || evalScript(ctx, ls.client, p.SessionID, teardownExpr, nil) == nil {
+		if !undo || evalScript(ctx, ls.client, p.SessionID, ownedTeardown(ls.owner), nil) == nil {
 			restored++
 		} else {
 			ls.partial.Store(true)
 		}
 	}
-	_ = ls.Close()
+	_ = ls.closeConnection()
 	return restored
 }
 
@@ -323,12 +350,20 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 	}
 
 	attached := false
+	var scriptID string
 	defer func() {
 		if attached {
 			return
 		}
 		cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 		defer stop()
+		if scriptID != "" {
+			// Evaluation may have succeeded even when the reply was lost.
+			ls.removeDocScript(cleanup, sid, scriptID)
+			if err := evalScript(cleanup, ls.client, sid, ownedTeardown(ls.owner), nil); err != nil {
+				ls.partial.Store(true)
+			}
+		}
 		if ls.fetch != nil {
 			ls.fetch.sessions.Delete(sid)
 			_ = ls.client.Call(cleanup, sid, "Fetch.disable", nil, nil)
@@ -365,7 +400,7 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 		}
 	}
 
-	scriptID, err := ls.addDocScript(callCtx, sid, bundle)
+	scriptID, err = ls.addDocScript(callCtx, sid, bundle)
 	if err != nil {
 		ls.failed(err)
 		return
@@ -385,8 +420,6 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 		_ = evalScript(callCtx, ls.client, sid, "delete window.__voodooDinoHost", nil)
 	}
 	if err != nil {
-		ls.removeDocScript(callCtx, sid, scriptID)
-
 		ls.failed(err)
 		return
 	}
