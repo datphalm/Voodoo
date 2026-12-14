@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -528,6 +529,30 @@ func directCDPTeardown(ctx context.Context, res *target.AttachResult, tabID, cla
 	return restored, failure
 }
 
+func keeperRequestAllowed(r *http.Request, addr, token string) bool {
+	if r.Method != http.MethodPost || r.Host != addr || r.URL.IsAbs() || r.URL.Host != "" ||
+		r.ContentLength != 0 || r.URL.ForceQuery {
+		return false
+	}
+	for name := range r.Header {
+		if name == "Origin" || strings.HasPrefix(name, "Sec-Fetch-") {
+			return false
+		}
+	}
+	values := r.Header.Values("X-Voodoo-Token")
+	if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(token)) != 1 {
+		return false
+	}
+	// Native intercept management uses only action and name as query keys.
+	if r.URL.RawQuery != "" {
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if r.URL.Path != "/intercepts" || err != nil || len(q) != 2 || len(q["action"]) != 1 || len(q["name"]) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
 func startKeeperServer(ls *liveSession) (string, string, func(), <-chan struct{}, *atomic.Bool, error) {
 	var rawTok [16]byte
 	if _, err := rand.Read(rawTok[:]); err != nil {
@@ -545,8 +570,12 @@ func startKeeperServer(ls *liveSession) (string, string, func(), <-chan struct{}
 
 	srv := &http.Server{
 		ReadHeaderTimeout: time.Second,
+		ReadTimeout:       2 * time.Second,
+		WriteTimeout:      8 * time.Second,
+		IdleTimeout:       10 * time.Second,
+		MaxHeaderBytes:    8 << 10,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || r.Header.Get("X-Voodoo-Token") != token {
+			if !keeperRequestAllowed(r, ln.Addr().String(), token) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}

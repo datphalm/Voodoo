@@ -14,6 +14,39 @@ import (
 	"voodoo/internal/target"
 )
 
+func TestKeeperRequestBoundary(t *testing.T) {
+	const addr, token = "127.0.0.1:13001", "fixture"
+	request := func(path string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, path, nil)
+		r.Host = addr
+		r.Header.Set("X-Voodoo-Token", token)
+		return r
+	}
+	for _, path := range []string{"/undo", "/intercepts?action=list&name="} {
+		if !keeperRequestAllowed(request(path), addr, token) {
+			t.Fatalf("rejected native request %q", path)
+		}
+	}
+	for _, path := range []string{"http://" + addr + "/undo", "/undo?token=fixture", "/intercepts?action=list&name=x&name=y", "/intercepts?action=list&token=fixture"} {
+		if keeperRequestAllowed(request(path), addr, token) {
+			t.Fatalf("accepted unexpected request form %q", path)
+		}
+	}
+	for _, mutate := range []func(*http.Request){
+		func(r *http.Request) { r.Host = "other.invalid" },
+		func(r *http.Request) { r.Header.Set("Origin", "") },
+		func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-origin") },
+		func(r *http.Request) { r.Header.Add("X-Voodoo-Token", token) },
+		func(r *http.Request) { r.ContentLength = -1 },
+	} {
+		r := request("/undo")
+		mutate(r)
+		if keeperRequestAllowed(r, addr, token) {
+			t.Fatal("accepted ambiguous keeper command")
+		}
+	}
+}
+
 // Simulate an evaluation that reached the renderer but lost its reply.
 // The session must stop admitting workers, unwind the script while still
 // connected and only then detach. No real browser or page is involved.
