@@ -3,6 +3,7 @@
 package pkgmgr
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"syscall"
@@ -15,4 +16,8 @@ func identity(dir string) (string, error) {
 	}
 	s := st.Sys().(*syscall.Stat_t)
 	return fmt.Sprintf("%x:%x", s.Dev, s.Ino), nil
+}
+
+func moveForUndo(_ context.Context, from, to string, _ Receipt) error {
+	return os.Rename(from, to)
 }

@@ -36,17 +36,24 @@ func Listeners() map[int]int {
 	return parseLsof(data)
 }
 
+// Browsers includes known browser names even if not installed. A missing
+// Path permits explicit resolution without advertising an installation.
 func Browsers() []Browser {
-	home, _ := os.UserHomeDir()
+	dirs := []string{"/Applications"}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		dirs = append(dirs, filepath.Join(home, "Applications"))
+	}
 	var out []Browser
 	for _, b := range browsers {
-		for _, dir := range []string{"/Applications", filepath.Join(home, "Applications")} {
+		entry := Browser{ID: b.id, Name: b.name}
+		for _, dir := range dirs {
 			path := filepath.Join(dir, b.name+".app", "Contents", "MacOS", b.name)
 			if executable(path) {
-				out = append(out, Browser{b.id, b.name, path})
+				entry.Path = path
 				break
 			}
 		}
+		out = append(out, entry)
 	}
 	return out
 }

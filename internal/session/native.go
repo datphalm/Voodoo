@@ -17,6 +17,9 @@ func (w *workspace) applyNative(ctx context.Context, r Request) (any, error) {
 	if w.id != "local" || r.PID < 2 || r.From == "" || len(r.Config) > 8192 || w.mods.Len() >= 64 {
 		return nil, errors.New("expected a local package and an authorized process")
 	}
+	if err := requireWindowsDesktop(); err != nil {
+		return nil, err
+	}
 	if r.HWND == 0 {
 		hwnd, err := layer.WindowForPID(int(r.PID))
 		if err != nil {

@@ -82,17 +82,21 @@ func Listeners() map[int]int {
 	return out
 }
 
+// Browsers includes known browser names even if not installed. A missing
+// Path permits explicit resolution without advertising an installation.
 func Browsers() []Browser {
 	var out []Browser
 	for _, b := range browsers {
+		entry := Browser{ID: b.id, Name: b.name}
 		for _, bin := range b.binaries {
 			path, err := exec.LookPath(bin)
 			if err == nil && filepath.IsAbs(path) {
 				// Snap and other launchers dispatch by argv[0]. Keep the symlink.
-				out = append(out, Browser{b.id, b.name, path})
+				entry.Path = path
 				break
 			}
 		}
+		out = append(out, entry)
 	}
 	return out
 }

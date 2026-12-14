@@ -32,7 +32,7 @@ func open(opts Options) (func(context.Context, context.Context) ([]graph.Node, e
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			return nil, fmt.Errorf("System Events accessibility query (check Automation and Accessibility access): %w", err)
+			return nil, fmt.Errorf("macOS System Events query failed. Check Accessibility and Automation permissions for the calling app in System Settings > Privacy & Security (%w)", err)
 		}
 		var nodes []graph.Node
 		if len(data) > 16<<20 || json.Unmarshal(data, &nodes) != nil || len(nodes) > opts.Limit {
