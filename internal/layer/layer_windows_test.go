@@ -175,6 +175,23 @@ func measure(t *testing.T) counts {
 	return c
 }
 
+func TestHiddenLayerPreservesZOrder(t *testing.T) {
+	target := hiddenHost(t)
+	overlay := hiddenHost(t)
+	// Place both windows on the test thread, with the layer below its host.
+	if ok, _, err := positionWindow.Call(overlay, target, 0, 0, 1, 1, noActivate); ok == 0 {
+		t.Fatal(err)
+	}
+	b := &binding{Overlay: &Overlay{hwnd: overlay}, target: target}
+	b.thread, _, _ = getThread.Call(target, uintptr(unsafe.Pointer(&b.pid)))
+	if err := b.layout(Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if prev, _, _ := getWindow.Call(target, 3); prev == overlay {
+		t.Fatal("hidden layer moved above its host")
+	}
+}
+
 func TestOverlayResourceBalance(t *testing.T) {
 	target := hiddenHost(t)
 	cycle := func(i int) {

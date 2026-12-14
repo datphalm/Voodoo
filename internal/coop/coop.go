@@ -71,6 +71,17 @@ func validText(s string) bool {
 	return len(s) <= 8<<10 && !strings.ContainsRune(s, 0) && utf8.ValidString(s)
 }
 
+// A missing value is not an empty document. Go's JSON decoder accepts null
+// into a string, which would otherwise publish a deletion on a stale read.
+func decodeText(raw json.RawMessage) (string, bool) {
+	var v string
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '"' || !utf8.Valid(raw) || json.Unmarshal(raw, &v) != nil || !validText(v) {
+		return "", false
+	}
+	return v, true
+}
+
 func digest(s string) string {
 	hash := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(hash[:])
@@ -100,9 +111,9 @@ func document(nodes []graph.Node, hwnd uintptr) (graph.CellRef, string, error) {
 			if c.Name != "value" || !c.Writable {
 				continue
 			}
-			var v string
-			if json.Unmarshal(c.Value, &v) != nil || bytes.Equal(c.Value, []byte("null")) {
-				continue
+			v, ok := decodeText(c.Value)
+			if !ok {
+				return graph.CellRef{}, "", errors.New("document unavailable or outside room limits")
 			}
 			isDoc := n.Role == "document"
 			ambiguous = ref.Node != "" && doc == isDoc
@@ -111,7 +122,7 @@ func document(nodes []graph.Node, hwnd uintptr) (graph.CellRef, string, error) {
 			text = v
 		}
 	}
-	if ref.Node == "" || ambiguous || !validText(text) {
+	if ref.Node == "" || ambiguous {
 		return graph.CellRef{}, "", errors.New("select one writable UIA document up to 8 KiB")
 	}
 	return ref, text, nil
@@ -225,8 +236,8 @@ func (s *Session) read(ctx context.Context) (graph.StateCell, string, error) {
 	if err != nil {
 		return graph.StateCell{}, "", err
 	}
-	var text string
-	if !cell.Writable || json.Unmarshal(cell.Value, &text) != nil || !validText(text) {
+	text, ok := decodeText(cell.Value)
+	if !cell.Writable || !ok {
 		return graph.StateCell{}, "", errors.New("document unavailable or outside room limits")
 	}
 	return cell, text, nil
@@ -252,7 +263,7 @@ func (s *Session) receive(ctx context.Context, f relay.Frame) error {
 	switch f.Event {
 	case "note.cursor":
 		var c pointer
-		if json.Unmarshal(f.Data, &c) != nil || !validName(c.Name) || c.X < 0 || c.X > 1 || c.Y < 0 || c.Y > 1 {
+		if !utf8.Valid(f.Data) || json.Unmarshal(f.Data, &c) != nil || !validName(c.Name) || c.X < 0 || c.X > 1 || c.Y < 0 || c.Y > 1 {
 			return nil
 		}
 		if p := s.peer(f.From, false); p != nil {
@@ -261,7 +272,7 @@ func (s *Session) receive(ctx context.Context, f relay.Frame) error {
 		}
 	case "note.edit":
 		var msg edit
-		if json.Unmarshal(f.Data, &msg) != nil || msg.Text == nil || !validText(*msg.Text) || len(msg.Base) != 64 {
+		if !utf8.Valid(f.Data) || json.Unmarshal(f.Data, &msg) != nil || msg.Text == nil || !validText(*msg.Text) || len(msg.Base) != 64 {
 			return nil
 		}
 		if msg.Base != digest(s.text) || len(s.undo) >= 256 {

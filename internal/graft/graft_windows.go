@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -18,6 +19,7 @@ var (
 	user32     = syscall.NewLazyDLL("user32.dll")
 	getPID     = user32.NewProc("GetWindowThreadProcessId")
 	clientRect = user32.NewProc("GetClientRect")
+	dpiContext = user32.NewProc("SetThreadDpiAwarenessContext")
 )
 
 func (t *Thumbnail) register() error {
@@ -42,6 +44,15 @@ func (t *Thumbnail) register() error {
 }
 
 func (t *Thumbnail) resolve(opts *Options) error {
+	// Initial registration can run on a CLI worker while later updates run
+	// on the per-monitor-aware overlay thread. DWM always consumes pixels.
+	if dpiContext.Find() == nil {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		if old, _, _ := dpiContext.Call(^uintptr(3)); old != 0 {
+			defer dpiContext.Call(old)
+		}
+	}
 	if opts.Destination == (Rect{}) {
 		if ok, _, err := clientRect.Call(t.destination, uintptr(unsafe.Pointer(&opts.Destination))); ok == 0 {
 			return fmt.Errorf("destination GetClientRect: %w", err)
