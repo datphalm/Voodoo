@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,10 +22,13 @@ const (
 	maxRelayRespBytes = 8 << 20
 )
 
+var errRelayBlocked = errors.New("blocked relay destination")
+
 var hopByHopHeaders = map[string]bool{
 	"connection": true, "proxy-connection": true, "keep-alive": true,
 	"proxy-authenticate": true, "proxy-authorization": true, "te": true,
 	"trailer": true, "transfer-encoding": true, "upgrade": true, "host": true,
+	"x-voodoo-token": true, "sec-websocket-protocol": true,
 }
 
 func newRelayClient(sidecarPort int) *http.Client {
@@ -36,29 +38,34 @@ func newRelayClient(sidecarPort int) *http.Client {
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, portStr, err := net.SplitHostPort(addr)
 			if err != nil {
-				return nil, fmt.Errorf("blocked relay address: %w", err)
+				return nil, errRelayBlocked
 			}
 			port, err := strconv.Atoi(portStr)
 			if err != nil || port < 1 || port > 65535 {
-				return nil, fmt.Errorf("blocked relay port %q", portStr)
+				return nil, errRelayBlocked
 			}
 			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 			if err != nil || len(ips) == 0 {
 				if err == nil {
 					err = errors.New("no addresses resolved")
 				}
-				return nil, fmt.Errorf("relay DNS lookup failed for %q: %w", host, err)
+				return nil, err
 			}
 
 			var blockedPorts map[int]bool
 			for _, ipAddr := range ips {
+				// Permit explicit local API targets, but never let a public
+				// hostname resolve to a local service.
+				if ipAddr.Zone != "" || ((ipAddr.IP.IsPrivate() || ipAddr.IP.IsLoopback()) && net.ParseIP(host) == nil && !strings.EqualFold(host, "localhost")) {
+					return nil, errRelayBlocked
+				}
 				if err := validateRelayIPPort(ipAddr.IP, port, sidecarPort, func() map[int]bool {
 					if blockedPorts == nil {
 						blockedPorts = activeLoopbackBlockPorts()
 					}
 					return blockedPorts
 				}); err != nil {
-					return nil, err
+					return nil, errRelayBlocked
 				}
 			}
 
@@ -80,8 +87,11 @@ func newRelayClient(sidecarPort int) *http.Client {
 			if len(via) >= 5 {
 				return errors.New("relay exceeded max redirects (5)")
 			}
-			if !strings.EqualFold(req.URL.Scheme, "http") && !strings.EqualFold(req.URL.Scheme, "https") {
-				return fmt.Errorf("blocked redirect scheme %q", req.URL.Scheme)
+			// Custom headers and replayable request bodies can contain
+			// credentials, even when Authorization and Cookie are absent.
+			first := via[0].URL
+			if req.URL.User != nil || !strings.EqualFold(req.URL.Scheme, first.Scheme) || !strings.EqualFold(req.URL.Host, first.Host) {
+				return errRelayBlocked
 			}
 			return nil
 		},
@@ -90,25 +100,19 @@ func newRelayClient(sidecarPort int) *http.Client {
 
 func validateRelayIPPort(ip net.IP, port, sidecarPort int, loadBlocked func() map[int]bool) error {
 	if ip == nil {
-		return errors.New("blocked relay target: nil ip")
+		return errRelayBlocked
 	}
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
 	}
-	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-		return fmt.Errorf("blocked relay target ip %s", ip)
-	}
-	if !ip.IsLoopback() && !ip.IsUnspecified() {
+	if !ip.IsLoopback() {
+		if !ip.IsGlobalUnicast() {
+			return errRelayBlocked
+		}
 		return nil
 	}
-	if port == sidecarPort {
-		return fmt.Errorf("blocked loopback relay to sidecar port %d", port)
-	}
-	if port >= 9222 && port <= 9299 {
-		return fmt.Errorf("blocked loopback relay to CDP port %d", port)
-	}
-	if loadBlocked != nil && loadBlocked()[port] {
-		return fmt.Errorf("blocked loopback relay to active voodoo port %d", port)
+	if port == sidecarPort || (port >= 9222 && port <= 9299) || (loadBlocked != nil && loadBlocked()[port]) {
+		return errRelayBlocked
 	}
 	return nil
 }
@@ -151,7 +155,11 @@ func (s *Server) handleRelay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "relay only supports http and https")
 		return
 	}
-	if parsed.Host == "" {
+	if parsed.User != nil || parsed.Opaque != "" {
+		writeError(w, http.StatusForbidden, "relay credentials must not appear in URLs")
+		return
+	}
+	if parsed.Hostname() == "" {
 		writeError(w, http.StatusBadRequest, "valid relay url host is required")
 		return
 	}
@@ -159,6 +167,11 @@ func (s *Server) handleRelay(w http.ResponseWriter, r *http.Request) {
 	method := strings.ToUpper(strings.TrimSpace(req.Method))
 	if method == "" {
 		method = http.MethodGet
+	}
+
+	if method == http.MethodConnect || method == http.MethodTrace {
+		writeError(w, http.StatusForbidden, "unsupported relay method")
+		return
 	}
 
 	var bodyReader io.Reader
@@ -182,10 +195,14 @@ func (s *Server) handleRelay(w http.ResponseWriter, r *http.Request) {
 
 	outReq, err := http.NewRequestWithContext(ctx, method, parsed.String(), bodyReader)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "invalid relay request")
 		return
 	}
 	for k, v := range req.Headers {
+		if strings.Contains(v, s.info.Token) || s.info.ControlToken != "" && strings.Contains(v, s.info.ControlToken) {
+			writeError(w, http.StatusForbidden, "relay headers contain a Sidecar credential")
+			return
+		}
 		if !hopByHopHeaders[strings.ToLower(strings.TrimSpace(k))] {
 			outReq.Header.Set(k, v)
 		}
@@ -193,18 +210,19 @@ func (s *Server) handleRelay(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := s.relayClient.Do(outReq)
 	if err != nil {
-		status := http.StatusBadGateway
-		if strings.Contains(err.Error(), "blocked ") {
-			status = http.StatusForbidden
+		// A url.Error includes the full URL including query credentials.
+		if errors.Is(err, errRelayBlocked) {
+			writeError(w, http.StatusForbidden, errRelayBlocked.Error())
+		} else {
+			writeError(w, http.StatusBadGateway, "relay request failed")
 		}
-		writeError(w, status, err.Error())
 		return
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxRelayRespBytes+1))
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeError(w, http.StatusBadGateway, "relay response read failed")
 		return
 	}
 	if len(respBytes) > maxRelayRespBytes {
