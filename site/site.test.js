@@ -58,3 +58,15 @@ test("guide examples and static links resolve without a server", () => {
     assert.ok(ids.includes(id), id);
   }
 });
+
+test("README uses the same installer, demo and MCP examples", () => {
+  const readme = read(join(__dirname, "../README.md"));
+  for (const system of ["linux", "mac", "win"]) {
+    assert.ok(readme.includes(setup(system, "release")[0]));
+  }
+  const config = readme.match(/\x60{3}json\n([^\x60]+)\x60{3}/);
+  assert.deepEqual(JSON.parse(config[1]), JSON.parse(setup("linux", "mcp", "voodoo")[0]));
+  const demos = [...page.matchAll(/<code id="demo-\d+">([^<]+)<\/code>/g)];
+  assert.equal(demos.length, 4);
+  for (const [, command] of demos) assert.ok(readme.includes(command), command);
+});
