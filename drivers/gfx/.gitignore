@@ -1,0 +1,5 @@
+/voodoo-driver-gfx.exe
+/testdata/fixture/e2e-*/
+/testdata/fixture/*-fixture.exe
+/testdata/fixture/VK_LAYER_VOODOO_live.dll
+/testdata/fixture/*.spv

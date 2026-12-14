@@ -119,6 +119,13 @@ func run(argv []string) (err error) {
 	var options []string
 	var demo func(client) error
 	switch name {
+	case "gfx":
+		if len(argv) != 2 || green[argv[1]] == "" {
+			return errors.New("usage: demo gfx dx11|vulkan|opengl")
+		}
+		node = "pipeline"
+		options = []string{"-backend", argv[1]}
+		demo = func(c client) error { return graphics(c, green[argv[1]]) }
 	case "native":
 		if len(argv) != 1 {
 			return errors.New("usage: demo native")
