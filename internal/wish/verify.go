@@ -55,7 +55,9 @@ func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish
 		}
 		spec.Snapshot = []graph.Node{n}
 	}
-	compiled, err := Compile(ctx, spec, nil)
+	// A successful byte comparison below means we already parsed this
+	// exact manifest above. Only reconstruct its canonical encoding here.
+	compiled, err := render(ctx, spec, nil)
 	if err != nil {
 		return err
 	}
@@ -65,7 +67,10 @@ func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish
 	if m.Lock == nil {
 		want = bytes.TrimSuffix(want, []byte(lockRequirement))
 	}
-	if !bytes.Equal(bytes.ReplaceAll(manifest, []byte("\r\n"), []byte("\n")), want) {
+	if bytes.Contains(manifest, []byte("\r\n")) {
+		manifest = bytes.ReplaceAll(manifest, []byte("\r\n"), []byte("\n"))
+	}
+	if !bytes.Equal(manifest, want) {
 		return errors.New("manifest differs from generated wish artifact")
 	}
 	if r.Action == "bus.publish" {

@@ -104,6 +104,17 @@ func (spec Spec) selectNode(ctx context.Context, p graph.GraphProvider) (graph.N
 }
 
 func Compile(ctx context.Context, spec Spec, p graph.GraphProvider) (*Bundle, error) {
+	b, err := render(ctx, spec, p)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := modpkg.ParseManifest(b.Manifest); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func render(ctx context.Context, spec Spec, p graph.GraphProvider) (*Bundle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -169,11 +180,7 @@ action = %s
 	}
 	fmt.Fprintf(&out, "args = %s\n", quote(string(data)))
 	out.WriteString(lockRequirement)
-	manifest := []byte(out.String())
-	if _, err := modpkg.ParseManifest(manifest); err != nil {
-		return nil, err
-	}
-	return &Bundle{Manifest: manifest}, nil
+	return &Bundle{Manifest: []byte(out.String())}, nil
 }
 
 func validate(s *Spec) error {

@@ -58,15 +58,19 @@ func TestVerifyLegacyAndRejectAmbiguity(t *testing.T) {
 	if bytes.Equal(legacy, b.Manifest) {
 		t.Fatal("missing required lock")
 	}
-	if err := Verify(ctx, legacy, nil, publish); err != nil {
-		t.Fatal(err)
+	for _, raw := range [][]byte{legacy, b.Manifest} {
+		for _, artifact := range [][]byte{raw, bytes.ReplaceAll(raw, []byte("\n"), []byte("\r\n"))} {
+			if err := Verify(ctx, artifact, nil, publish); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if err := Verify(ctx, bytes.Replace(b.Manifest, []byte("true"), []byte("false"), 1), nil, publish); err == nil {
 		t.Fatal("accepted weakened lock")
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := Verify(canceled, b.Manifest, nil, publish); !errors.Is(err, context.Canceled) || calls != 1 {
+	if err := Verify(canceled, b.Manifest, nil, publish); !errors.Is(err, context.Canceled) || calls != 4 {
 		t.Fatal(err, calls)
 	}
 	spec.Topic = "*"
