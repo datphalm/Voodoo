@@ -4,7 +4,7 @@
   if (globalThis !== top || globalThis[key]) return true;
 
   const contexts = new WeakMap(), programs = new WeakMap(), canvases = new Map();
-  const active = new Map(), hooks = [], nativeUse = new Map();
+  const active = new Map(), hooks = [], nativeUse = new Map(), nativeClearColor = new Map();
   const epoch = crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
   let serial = 0, live = true, patches = 0;
   const id = prefix => prefix + (++serial) + "-" + epoch;
@@ -43,7 +43,7 @@
       globalThis.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext ? "webgl2" :
       globalThis.WebGLRenderingContext && gl instanceof WebGLRenderingContext ? "webgl" : "";
     if (!kind) return;
-    c = {id:id("c"), kind, gl, draws:0, programs:new Map(), current:null};
+    c = {id:id("c"), kind, gl, draws:0, programs:new Map(), current:null, pass:"", clearRgba:[0,0,0,0]};
     contexts.set(gl, c);
     remember(canvases,c);
     if (kind !== "2d") c.current = program(c, gl.getParameter(gl.CURRENT_PROGRAM));
@@ -210,26 +210,67 @@
     }
   }
 
+  function xrayState(gl) {
+    if (typeof gl.isEnabled !== "function" || typeof gl.blendColor !== "function" || typeof gl.getParameter !== "function") return null;
+    if (gl.FRAMEBUFFER_BINDING !== undefined && gl.getParameter(gl.FRAMEBUFFER_BINDING) !== null) return null;
+    const saved = {
+      depthTest: gl.isEnabled(gl.DEPTH_TEST),
+      depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
+      cull: gl.isEnabled(gl.CULL_FACE),
+      blend: gl.isEnabled(gl.BLEND),
+      srcRGB: gl.getParameter(gl.BLEND_SRC_RGB),
+      dstRGB: gl.getParameter(gl.BLEND_DST_RGB),
+      srcA: gl.getParameter(gl.BLEND_SRC_ALPHA),
+      dstA: gl.getParameter(gl.BLEND_DST_ALPHA),
+      eqRGB: gl.getParameter(gl.BLEND_EQUATION_RGB),
+      eqA: gl.getParameter(gl.BLEND_EQUATION_ALPHA),
+      color: gl.getParameter(gl.BLEND_COLOR)
+    };
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendColor(0.08, 0.08, 0.08, 0.08);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
+    gl.blendEquation(gl.FUNC_ADD);
+    return () => {
+      if (saved.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(!!saved.depthMask);
+      if (saved.cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
+      if (saved.blend) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
+      if (saved.srcRGB !== undefined && saved.dstRGB !== undefined) {
+        gl.blendFuncSeparate(saved.srcRGB, saved.dstRGB, saved.srcA ?? saved.srcRGB, saved.dstA ?? saved.dstRGB);
+      }
+      if (saved.eqRGB !== undefined) gl.blendEquationSeparate(saved.eqRGB, saved.eqA ?? saved.eqRGB);
+      if (saved.color && saved.color.length >= 4) gl.blendColor(saved.color[0], saved.color[1], saved.color[2], saved.color[3]);
+    };
+  }
+
   function draw(orig) {
     return function() {
       const c = context(this);
       if (c) c.draws++;
-      const p = c?.current;
-      if (!p || (!p.override && !p.edits.size) || this.getParameter(this.CURRENT_PROGRAM) !== p.handle) {
-        return orig.apply(this,arguments);
-      }
-      for (const [u,values] of p.edits) assign(this, u, values);
-      const alt = p.override;
-      if (!alt || feedback(this)) return orig.apply(this,arguments);
-      const use = nativeUse.get(c.kind);
-      use.call(this, alt.handle);
+      const restoreXray = c && c.kind !== "2d" && c.pass === "xray" ? xrayState(this) : null;
       try {
-        for (const {from,to,t} of alt.copies) write(this,t,to,this.getUniform(p.handle,from));
-        for (const {from,to} of alt.blocks) {
-          this.uniformBlockBinding(alt.handle,to,this.getActiveUniformBlockParameter(p.handle,from,this.UNIFORM_BLOCK_BINDING));
+        const p = c?.current;
+        if (!p || (!p.override && !p.edits.size) || this.getParameter(this.CURRENT_PROGRAM) !== p.handle) {
+          return orig.apply(this,arguments);
         }
-        return orig.apply(this,arguments);
-      } finally { use.call(this,p.handle); }
+        for (const [u,values] of p.edits) assign(this, u, values);
+        const alt = p.override;
+        if (!alt || feedback(this)) return orig.apply(this,arguments);
+        const use = nativeUse.get(c.kind);
+        use.call(this, alt.handle);
+        try {
+          for (const {from,to,t} of alt.copies) write(this,t,to,this.getUniform(p.handle,from));
+          for (const {from,to} of alt.blocks) {
+            this.uniformBlockBinding(alt.handle,to,this.getActiveUniformBlockParameter(p.handle,from,this.UNIFORM_BLOCK_BINDING));
+          }
+          return orig.apply(this,arguments);
+        } finally { use.call(this,p.handle); }
+      } finally {
+        if (restoreXray) restoreXray();
+      }
     };
   }
 
@@ -239,7 +280,7 @@
     parent.append(el);
     return el;
   }
-  function effect(parent, pass) {
+  function effect(parent, pass, isWebGL) {
     const name = id("voodoo-filter-");
     const f = svg(parent,"filter",{id:name,x:0,y:0,width:"100%",height:"100%","color-interpolation-filters":"sRGB"});
     const matrix = values => svg(f,"feColorMatrix",{type:"matrix",values:values+" 0 0 0 1 0"});
@@ -256,12 +297,46 @@
         svg(transfer,"feFuncB",{type:"table",tableValues:"0.12 0.7 0.32 0.02 0.1 0.95"});
         break;
       }
-      case "xray": matrix("-0.2 -0.35 -0.1 0 0.6 -0.3 -0.6 -0.15 0 1 -0.25 -0.5 -0.12 0 1"); break;
-      case "crt": matrix("1.1 0 0 0 -0.06 0 1.27 0 0 -0.03 0 0 1.15 0 -0.07"); break;
+      case "xray":
+        if (isWebGL) matrix("0.08 0.18 0.06 0 0 0.30 0.68 0.22 0 0 0.42 0.88 0.44 0 0.01");
+        else matrix("-0.2 -0.35 -0.1 0 0.6 -0.3 -0.6 -0.15 0 1 -0.25 -0.5 -0.12 0 1");
+        break;
+      case "crt": matrix("1.08 0 0 0 -0.04 0 1.22 0 0 -0.02 0 0 1.12 0 -0.05"); break;
       case "tint": matrix("0.6 0.08 0 0 0 0.14 0.86 0.1 0 0.06 0.15 0.22 0.86 0 0.1"); break;
       default: throw Error("Unknown canvas pass");
     }
     return 'url("#'+name+'")';
+  }
+
+  function clearCrtOverlay(c) {
+    if (c.crtSync) {
+      if (typeof window !== "undefined") window.removeEventListener("resize", c.crtSync);
+      c.crtSync = null;
+    }
+    if (c.crtEl) {
+      c.crtEl.remove();
+      c.crtEl = null;
+    }
+  }
+
+  function mountCrtOverlay(c) {
+    if (typeof document.createElement !== "function" || typeof c.gl.canvas.getBoundingClientRect !== "function") return;
+    const el = document.createElement("div");
+    el.setAttribute("aria-hidden", "true");
+    el.dataset.voodooCrt = c.id;
+    const sync = () => {
+      const r = c.gl.canvas.getBoundingClientRect();
+      el.style.cssText = "position:fixed;pointer-events:none;z-index:2147483645;" +
+        "left:" + Math.round(r.left) + "px;top:" + Math.round(r.top) + "px;" +
+        "width:" + Math.round(r.width) + "px;height:" + Math.round(r.height) + "px;" +
+        "background:repeating-linear-gradient(0deg,transparent 0 2px,rgba(0,0,0,.30) 2px 4px);" +
+        "box-shadow:inset 0 0 72px rgba(0,18,12,.45);";
+    };
+    sync();
+    (document.body || document.documentElement).append(el);
+    if (typeof window !== "undefined") window.addEventListener("resize", sync);
+    c.crtEl = el;
+    c.crtSync = sync;
   }
 
   // SVG filters operate on the compositor output, including tainted 2D
@@ -277,6 +352,8 @@
     const base = c.base;
     c.svg?.remove();
     c.svg = null;
+    clearCrtOverlay(c);
+    c.pass = "";
     for (const attr of base.attrs) {
       if (!attr.owned) continue;
       const current = style.getPropertyValue(attr.name), priority = style.getPropertyPriority(attr.name);
@@ -299,8 +376,10 @@
     const filters = [], defs = svg(c.svg, "defs", {});
     if (base.filter !== "none") filters.push(base.filter);
     let crt = false;
+    const isWebGL = c.kind !== "2d";
     for (const pass of entries.values()) {
-      filters.push(effect(defs,pass));
+      c.pass = pass;
+      filters.push(effect(defs, pass, isWebGL));
       if (pass==="crt") crt = true;
     }
     function own(attr,value) {
@@ -308,7 +387,12 @@
       attr.owned = style.getPropertyValue(attr.name);
     }
     own(base.attrs[0],filters.join(" "));
-    if (crt) own(base.attrs[1],"repeating-linear-gradient(black 0 2px,rgba(0,0,0,.66) 2px 3px)");
+    // On WebGL/WebGL2, combining SVG filter + CSS mask-image on the live canvas triggers
+    // Chromium compositor flicker/dropouts. Use a non-interactive scanline overlay instead.
+    if (crt) {
+      if (isWebGL) mountCrtOverlay(c);
+      else own(base.attrs[1],"repeating-linear-gradient(black 0 2px,rgba(0,0,0,.66) 2px 3px)");
+    }
   }
 
   function change(slot, mod, value) {
@@ -426,6 +510,29 @@
       const proto = cls.prototype;
       nativeUse.set(kind,proto.useProgram);
       nativeLink.set(kind,proto.linkProgram);
+      if (typeof proto.clearColor === "function") {
+        nativeClearColor.set(kind, proto.clearColor);
+        wrap(proto, "clearColor", orig => function(r, g, b, a) {
+          const c = context(this);
+          if (c) c.clearRgba = [r, g, b, a];
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.clear === "function") {
+        wrap(proto, "clear", orig => function(mask) {
+          const c = context(this);
+          if (c && c.pass === "xray" && typeof this.getParameter === "function" &&
+              (this.FRAMEBUFFER_BINDING === undefined || this.getParameter(this.FRAMEBUFFER_BINDING) === null)) {
+            const setClear = nativeClearColor.get(c.kind);
+            if (setClear) {
+              setClear.call(this, 0.02, 0.05, 0.11, 1.0);
+              try { return orig.apply(this, arguments); }
+              finally { setClear.apply(this, c.clearRgba); }
+            }
+          }
+          return orig.apply(this, arguments);
+        });
+      }
       wrap(proto,"linkProgram",orig => function(handle) {
         const c = context(this), old = programs.get(handle);
         const bound = c && c.current && c.current === old;

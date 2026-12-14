@@ -72,9 +72,12 @@ async function (scope, target) {
     }
   }
 
-  const storage = typeof localStorage !== "undefined" ? localStorage : null;
+  const stores = new Set(scope.localStorage || []);
+  let storage = null;
+  if (scope.allLocalStorage || stores.size) {
+    try { storage = typeof localStorage !== "undefined" ? localStorage : null; } catch { storage = null; }
+  }
   if (storage) {
-    const stores = new Set(scope.localStorage || []);
     if (scope.allLocalStorage) {
       if (storage.length > 1024) throw Error("too many localStorage keys");
       for (let i = 0; i < storage.length; i++) stores.add(storage.key(i));

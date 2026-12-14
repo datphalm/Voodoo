@@ -109,8 +109,16 @@ function refresh(next=false) {
   try {
     inventory = api?.inspect() ?? [];
     let index=inventory.findIndex(c=>c.id===current);
-    if (index<0) index=0;
-    else if (next) index=(index+1)%inventory.length;
+    if (index<0) {
+      // Prefer the largest active WebGL2/WebGL canvas over auxiliary 2D widgets (e.g. FPS graphs).
+      let bestArea = -1;
+      for (let i = 0; i < inventory.length; i++) {
+        const c = inventory[i];
+        const area = (c.width || 0) * (c.height || 0);
+        if (c.kind !== "2d" && area > bestArea) { bestArea = area; index = i; }
+      }
+      if (index < 0) index = 0;
+    } else if (next) index=(index+1)%inventory.length;
     const chosen=inventory[index];
     if (chosen?.id!==current) {
       if (current) api?.undo(owner);

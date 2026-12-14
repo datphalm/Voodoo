@@ -31,24 +31,14 @@ function chromeGame(r) {
     };
   }
   function restore(s) {
-    if (!s?.runner || !s.hero || !Array.isArray(s.obstacles) || !Array.isArray(s.history) ||
-        !Number.isFinite(s.speed) || !Number.isFinite(s.gravity) ||
-        s.obstacles.some(o => !o?.state || !models.has(o.kind))) return false;
+    if (!s?.runner || !s.hero || !Array.isArray(s.obstacles) || !Array.isArray(s.history) || !Number.isFinite(s.speed) || !Number.isFinite(s.gravity) || s.obstacles.some(o => !o?.state || !models.has(o.kind))) return false;
     Object.assign(r, fields(s.runner, pace)); Object.assign(hero, fields(s.hero, motion));
-    r.config[speedKey] = s.speed; hero.config[gravityKey] = s.gravity;
-    root.classList.toggle("inverted", s.night);
+    r.config[speedKey] = s.speed; hero.config[gravityKey] = s.gravity; root.classList.toggle("inverted", s.night);
     horizon.obstacleHistory = [...s.history];
-    horizon.obstacles = s.obstacles.map(({kind,state}) => {
-      const model = models.get(kind);
-      return Object.assign(Object.create(Object.getPrototypeOf(model)), model, fields(state, obstacleFields));
-    });
-    r.crashed = s.phase === "crashed";
-    r.containerEl?.classList.toggle("crashed", r.crashed);
-    r.clearCanvas(); horizon.update(0, 0, false, s.night);
-    for (const o of horizon.obstacles) o.draw();
-    hero.update(0, s.hero.status);
-    r.distanceMeter.update(0, Math.ceil(s.runner.distanceRan));
-    return true;
+    horizon.obstacles = s.obstacles.map(({kind,state}) => { const model = models.get(kind); return Object.assign(Object.create(Object.getPrototypeOf(model)), model, fields(state, obstacleFields)); });
+    r.crashed = s.phase === "crashed"; r.containerEl?.classList.toggle("crashed", r.crashed);
+    r.clearCanvas(); horizon.update(0, 0, false, s.night); for (const o of horizon.obstacles) o.draw();
+    hero.update(0, s.hero.status); r.distanceMeter.update(0, Math.ceil(s.runner.distanceRan)); return true;
   }
   function hold(frozen, s) {
     if (frozen) { r.stop(); r.gameOverPanel?.reset(); r.updatePending = false; return; }
@@ -70,6 +60,12 @@ function chromeGame(r) {
       horizon.addNewObstacle(Math.max(r.currentSpeed, bird.minSpeed || 0));
     } finally { horizon.obstacleTypes = types; }
     return horizon.obstacles.length > count;
+  }
+  // Keep chrome://dino/ running when focusing another window (e.g. Notepad); restored on cleanup.
+  const keepAwake = e => { if (r.playing && !r.crashed) e.stopImmediatePropagation?.(); };
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("blur", keepAwake, true);
+    voodoo.onCleanup(() => window.removeEventListener("blur", keepAwake, true));
   }
   return {snapshot, restore, hold, command};
 }

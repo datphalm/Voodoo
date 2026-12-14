@@ -91,3 +91,45 @@ test("commands, branch restoration, paused state and cleanup mid-rewind", () => 
   assert.deepEqual(game.snapshot(),initial);
   assert(!game.frozen);
 });
+
+test("chrome://dino/ ignores window blur while running and restores blur on cleanup", () => {
+  const captureListeners = new Set();
+  const hooks = [];
+  const element = () => ({dataset:{},style:{},append() {},setAttribute() {},classList:{contains:() => false,toggle() {}}});
+  const runner = {
+    playing: true, crashed: false, paused: false, inverted: false, invertTimer: 0,
+    distanceRan: 10, currentSpeed: 6, runningTime: 500, activated: true, playingIntro: false,
+    config: { SPEED: 6 },
+    tRex: { xPos: 25, yPos: 93, jumpVelocity: 0, jumping: false, ducking: false, speedDrop: false, reachedMinHeight: false, status: "RUNNING", currentFrame: 0, timer: 0, config: { GRAVITY: 0.6 }, update() {} },
+    horizon: { obstacles: [], obstacleHistory: [], obstacleTypes: [], update() {} },
+    distanceMeter: { update() {} },
+    clearCanvas() {}, stop() { this.playing = false; }, play() { this.playing = true; }, update() {}
+  };
+  const w = vm.createContext({
+    location: { href: "chrome://dino/", protocol: "chrome:", hostname: "dino" },
+    document: { createElement: element, querySelector: element, documentElement: element(), body: element() },
+    __voodooDinoHost: runner,
+    addEventListener(type, fn, capture) { if (type === "blur" && capture) captureListeners.add(fn); },
+    removeEventListener(type, fn, capture) { if (type === "blur" && capture) captureListeners.delete(fn); },
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    performance: { now: () => 0 },
+    voodoo: {
+      mount(el) { return el; }, style() {}, listen() {},
+      onCleanup(fn) { hooks.push(fn); },
+      bus: { on() { return () => {}; } }
+    }
+  });
+  w.window = w;
+  mod.runInContext(w);
+  assert.equal(captureListeners.size, 1);
+  let stopped = false;
+  for (const fn of captureListeners) fn({ stopImmediatePropagation() { stopped = true; } });
+  assert.equal(stopped, true);
+  runner.crashed = true;
+  stopped = false;
+  for (const fn of captureListeners) fn({ stopImmediatePropagation() { stopped = true; } });
+  assert.equal(stopped, false);
+  hooks.reverse().forEach(fn => fn());
+  assert.equal(captureListeners.size, 0);
+});
