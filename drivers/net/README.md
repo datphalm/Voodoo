@@ -4,7 +4,7 @@ Run these commands in PowerShell from the checkout root with Go 1.27, UCRT64, an
 
 ```powershell
 & ./drivers/net/build.ps1
-go run -mod=readonly ./.swarm/waves/demo net
+go run -mod=readonly ./examples/drivers/demo net
 go test -mod=readonly -count=1 -v ./drivers/net
 ```
 

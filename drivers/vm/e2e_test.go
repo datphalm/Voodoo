@@ -16,7 +16,7 @@ import (
 	"time"
 	"unsafe"
 
-	"voodoo/.swarm/waves/driverkit/verify"
+	"voodoo/drivers/internal/driverkit/verify"
 	"voodoo/internal/graph"
 	"voodoo/internal/modpkg"
 	rt "voodoo/internal/runtime"

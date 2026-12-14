@@ -7,7 +7,7 @@ import (
 	"os"
 	"slices"
 
-	kit "voodoo/.swarm/waves/driverkit"
+	kit "voodoo/drivers/internal/driverkit"
 	sdk "voodoo/sdk/vdp/go"
 )
 

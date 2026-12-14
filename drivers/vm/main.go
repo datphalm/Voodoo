@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	kit "voodoo/.swarm/waves/driverkit"
+	kit "voodoo/drivers/internal/driverkit"
 	sdk "voodoo/sdk/vdp/go"
 )
 

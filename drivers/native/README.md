@@ -4,11 +4,11 @@ From the checkout root on Windows x64 with Go 1.27 and MSYS2 UCRT64 installed, r
 
 ```powershell
 & ./drivers/native/build.ps1
-go run -mod=readonly ./.swarm/waves/demo native
+go run -mod=readonly ./examples/drivers/demo native
 go test -mod=readonly -count=1 -v ./drivers/native
 ```
 
-Keep `voodoo-driver-native.exe` beside its `testdata/fixture/native-fixture.exe` tree. The Go driver starts this single child on demand after VDP authentication. The child has no address, bytecode, process or window selection API. It uses inherited private pipes. The shared Go session and process helpers live under [.swarm/waves/driverkit](../../.swarm/waves/driverkit).
+Keep `voodoo-driver-native.exe` beside its `testdata/fixture/native-fixture.exe` tree. The Go driver starts this single child on demand after VDP authentication. The child has no address, bytecode, process or window selection API. It uses inherited private pipes. The shared Go session and process helpers live under [drivers/internal/driverkit](../internal/driverkit).
 
 The local node is `fixture`, scoped to `native/fixture` in the host registry. Use `state.write` with the revision returned by `state.read`. Keep undo receipts in reverse order. Explicit rollback and disconnect restore pending properties.
 

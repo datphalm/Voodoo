@@ -1,8 +1,8 @@
 //go:build windows && amd64
 
-// Package integration tests the existing CLI, MCP server and event bus against
+// Package drivers_test tests the existing CLI, MCP server and event bus against
 // all four providers in one private workspace. No installed Sidecar is used.
-package integration
+package drivers_test
 
 import (
 	"bytes"
@@ -51,7 +51,7 @@ func privateDir(t *testing.T, base string) string {
 
 func build(t *testing.T, name, backend string) string {
 	t.Helper()
-	path := filepath.Join("..", "..", "..", "drivers", name)
+	path := name
 	dir := privateDir(t, filepath.Join(path, "testdata", "fixture"))
 	args := []string{"-NoProfile", "-NonInteractive", "-File", "./build.ps1", "-TestRun", filepath.Base(dir)}
 	if backend != "" {
@@ -260,7 +260,7 @@ func TestIsolatedHost(t *testing.T) {
 	t.Setenv("GOPROXY", "off")
 	profile := privateDir(t, ".")
 	cli := filepath.Join(profile, "voodoo.exe")
-	compile := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-o", cli, "../../../cmd/voodoo")
+	compile := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-o", cli, "../cmd/voodoo")
 	if b, err := compile.CombinedOutput(); err != nil {
 		t.Fatalf("building CLI: %v\n%s", err, b)
 	}

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strconv"
 
-	kit "voodoo/.swarm/waves/driverkit"
+	kit "voodoo/drivers/internal/driverkit"
 )
 
 type key struct{ node, name string }

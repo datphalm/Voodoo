@@ -4,9 +4,9 @@ Each session owns one renderer. Build and run from the checkout root in PowerShe
 
 ```powershell
 & ./drivers/gfx/build.ps1
-go run -mod=readonly ./.swarm/waves/demo gfx dx11
-go run -mod=readonly ./.swarm/waves/demo gfx vulkan
-go run -mod=readonly ./.swarm/waves/demo gfx opengl
+go run -mod=readonly ./examples/drivers/demo gfx dx11
+go run -mod=readonly ./examples/drivers/demo gfx vulkan
+go run -mod=readonly ./examples/drivers/demo gfx opengl
 go test -mod=readonly -count=1 -v ./drivers/gfx
 ```
 

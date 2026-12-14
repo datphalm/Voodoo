@@ -5,12 +5,12 @@ Build from the checkout root on Windows x64. Each backend is compiled and exerci
 ```powershell
 & ./drivers/vm/build.ps1
 foreach ($b in 'jvm','python','dotnet','unreal','unity') {
-    go run -mod=readonly ./.swarm/waves/demo vm $b
+    go run -mod=readonly ./examples/drivers/demo vm $b
 }
 go test -mod=readonly -count=1 -v ./drivers/vm
 ```
 
-For a single backend pass `-Backend python` or another name to build.ps1 and `-backend python` to the executable. JVM is the default. Keep the built executable next to its `testdata/fixture` directory. Build requirements are in [the preflight](../../.swarm/waves/wave-0-preflight.md).
+For a single backend pass `-Backend python` or another name to build.ps1 and `-backend python` to the executable. JVM is the default. Keep the built executable next to its `testdata/fixture` directory. The [build script](build.ps1) uses Go 1.27 and MSYS2 UCRT64 in `C:\msys64\ucrt64`. For the managed backends, set `JAVA_HOME` to JDK 17, install 64-bit CPython 3.14 with its headers in `%LOCALAPPDATA%\Programs\Python\Python314`, and install .NET Runtime 10 or 8 with the .NET Framework 4 x64 C# compiler.
 
 | Backend | Observable state | How identity is checked |
 | --- | --- | --- |
