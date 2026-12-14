@@ -9,6 +9,34 @@ permissions:
   contents: read
 
 jobs:
+  cross-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows/amd64, linux/amd64, darwin/amd64, darwin/arm64]
+    env:
+      CGO_ENABLED: "0"
+      GOFLAGS: -mod=readonly
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build CLI and all four drivers without cgo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GOOS="${PLATFORM%/*}" GOARCH="${PLATFORM#*/}"
+          mkdir -p "$RUNNER_TEMP/bin"
+          go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/" ./cmd/voodoo ./cmd/voodoo-driver-{android,audio,fsclip,sysmon}
+          git diff --exit-code -- go.mod go.sum
+
   verify:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -30,12 +58,30 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: go mod verify
+      - name: Verify dependency set
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod verify
+          deps=$(go list -m -f '{{if not .Main}}{{.Path}}{{if .Replace}} replaced{{end}}{{end}}' all)
+          test "$deps" = github.com/coder/websocket
+      - name: Run JavaScript tests
+        run: node --test
+      - name: Test installers in temporary directories
+        if: hashFiles('packaging/test_release.py') != ''
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -B packaging/test_release.py
+          else
+            python3 -B packaging/test_release.py
+          fi
       - run: go build ./cmd/...
         env:
           CGO_ENABLED: "0"
       - run: go vet ./...
-      - run: go test -p 1 -race -count=1 ./...
+      - name: Race tests including required five-language VDP conformance
+        run: go test -p 1 -race -count=1 ./...
         env:
           CGO_ENABLED: "1"
       - run: git diff --exit-code -- go.mod go.sum
