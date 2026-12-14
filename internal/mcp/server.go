@@ -490,7 +490,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		switch name {
 		case "attach_app", "inspect_runtime", "eval_in_app", "apply_mod", "heal_mod", "query_graph", "diff_state", "manage_watch":
 			var clean []byte
-			clean, err = sandbox.Doctor(out)
+			clean, err = redactedResult(out)
 			out = json.RawMessage(clean)
 		}
 	}
