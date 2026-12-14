@@ -1,7 +1,10 @@
 # Scope and rollback
 
-Use voodoo for development, accessibility and QA on software and data you own or have permission to test. Follow the application's terms and any organizational testing rules. Use disposable profiles, test accounts and backed-up data.
+Use `voodoo` only for development, accessibility, instrumentation, and QA on software and data you own or have permission to test. Follow the target application's terms and organizational policies. Prefer `--isolated` profiles, disposable test accounts, and backed-up data.
 
-Undo removes tracked hooks and resources and restores watched state while the required targets remain available. It cannot recall delivered messages, reverse external requests or recover arbitrary side effects of scripts, input events or driver code. Navigation, concurrent edits, a crash or an application update can invalidate a rollback. Review errors before resuming a session.
+## Rollback boundaries
 
-Keep the original `.orig.bak` backup for any legacy ASAR modification until restoration is verified. A profile, tape or report you created can persist after undo.
+- Normal `voodoo undo` and crash-recovery `voodoo undo --recover` replay tracked HMAC/CRC32 WAL receipts in reverse order across CDP patches, graph writes, shader passes, DWM overlays/thumbnails, UIA control values/selections, scoped WASAPI audio states, `fsclip` file/clipboard edits, and owned Sidecar/driver resources while the target remains reachable and unchanged.
+- Rollback refuses to overwrite concurrent external edits (`state changed since mutation`), closed windows, replaced process identities, or vanished driver endpoints. Review reported errors before resuming.
+- `voodoo` cannot recall delivered network or chat messages, undo external server side effects, or reverse arbitrary script/input/driver actions outside tracked reversible receipts.
+- Legacy ASAR patches keep `.orig.bak` backups; retain them until restoration is verified. User-created profiles, trace files, replay tapes, reports, and cached packages remain on disk after `undo`.

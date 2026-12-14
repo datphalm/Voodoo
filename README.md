@@ -1,92 +1,169 @@
-# voodoo 0.3
+# voodoo — *The runtime is yours.*
 
-Inspect and change a running Windows test app from one Go executable. The CLI, MCP server and Studio share the same Sidecar session. Use a dedicated profile and an app you have permission to test.
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](go.mod)
+[![CGO_ENABLED=0](https://img.shields.io/badge/pure_Go-CGO__ENABLED%3D0-2D6A4F)](cmd/voodoo)
+[![VDP v1](https://img.shields.io/badge/protocol-VDP_v1-6B4C9A)](docs/VDP_V1_SPEC.md)
+[![24 MCP Tools](https://img.shields.io/badge/MCP-24_tools-1F2937)](mcp.json)
+[![Platforms](https://img.shields.io/badge/platforms-Windows_%C2%B7_Linux_%C2%B7_macOS-4B5563)](.github/workflows/ci.yml)
 
-## Try it locally
+**Single-binary runtime observability, instrumentation, and state orchestration for live apps.** Rewind Chrome Dino 3 seconds and drive it live from Windows Notepad, turn Notepad into a multiplayer editor with a DWM presence overlay, dock live DWM window portals across apps, compile 0-token Wish mods from Causal Traces, and unwind everything with crash-safe HMAC/CRC32 WAL `voodoo undo`.
 
-Build with Go 1.27 on Windows. This demo uses installed Chrome, PowerShell 7 and a loopback fixture. It opens an isolated tab, attaches a DWM preview, inspects a WebAssembly module and a Protobuf response, then checks that two room peers receive the same counts.
+One `CGO_ENABLED=0` Go executable with a single external dependency (`github.com/coder/websocket`). No `node_modules`, no kernel drivers, no process-memory injection.
+
+## Demo Reels
+
+| Reel | What happens | One-command launcher (PS 5.1 & `pwsh`) |
+| --- | --- | --- |
+| <!-- VIDEO_SLOT_1: Dino Multiverse + Notepad command bridge --> **`[Video Slot 1]`** Time-Rewind Dino + Notepad Bridge | Crash Chrome Dino or the Canyon Runner fixture, rewind 3s along recorded trajectory, and send `speed 3x` / `gravity 0.4` / `night` / `bird` / `rewind` from Notepad over UIA + `voodoo.bus`. | `powershell -NoProfile -File .\scripts\demos\demo-dino.ps1` |
+| <!-- VIDEO_SLOT_2: Notepad Multiplayer + DWM Window Portal --> **`[Video Slot 2]`** Multiplayer Notepad + DWM Window Portal | Synchronize a scoped Notepad document over a local WebSocket relay with live click-through DWM presence cursors, or dock a live-cropped DWM thumbnail portal that tracks move/resize. | `powershell -NoProfile -File .\scripts\demos\demo-notepad-coop.ps1`<br>`powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1` |
+| <!-- VIDEO_SLOT_3: Studio v2 + Shader Lab + 0-Token Wish --> **`[Video Slot 3]`** Studio v2 + Shader Lab + 0-Token Wish | Record a Causal Trace, compile a locked 0-token Wish mod, inspect/toggle WebGL & 2D canvas X-Ray/CRT/wireframe passes, and launch the 9-panel Studio v2 UI. | `powershell -NoProfile -File .\scripts\demos\demo-studio-wish.ps1`<br>`powershell -NoProfile -File .\scripts\demos\demo-shader-xray.ps1 -Studio` |
+
+## Why voodoo
+
+| Capability | Playwright / DevTools MCP | Windhawk | universal-modder | **voodoo** |
+| --- | --- | --- | --- | --- |
+| Target surface | Browser pages only | Win32 DLL hooks | Game / app scripts | **Chromium, Electron, Win32 UIA, DWM, WASAPI, ADB, fsclip, sysmon** |
+| Live reversible state & time travel | Manual scripts | Restart / unload hook | Per-mod custom | **Built-in `branch` / `diff` across globals, storage, IndexedDB, WASM & VDP cells** |
+| Binary wire & shader tooling | Raw inspect only | None | Engine-specific | **Lossless WASM & Protobuf/MsgPack rewrite + live WebGL/2D shader passes** |
+| Agent-to-automation graduation | Re-runs LLM each time | N/A | N/A | **Causal Trace -> locked 0-token Wish `mod.toml`** |
+| Crash-safe rollback | Browser close | Unhook DLL | Manual backups | **HMAC/CRC32 WAL receipts + `voodoo undo --recover`** |
+| Cross-app & multiplayer bus | None | None | None | **`voodoo.bus` + scoped `wss://` relay rooms + DWM portals** |
+| Deployment footprint | Node + browser bundle | Native C++ + service | Varies | **1 pure-Go binary (`CGO_ENABLED=0`) + 5 zero-dep VDP SDKs** |
+
+## 30-Second Quickstart
+
+Requires Go 1.27 (or a release binary) and Windows PowerShell 5.1 / `pwsh`. Runs on dedicated `--isolated` profiles so personal browsers stay untouched.
 
 ```powershell
 go build -o voodoo.exe ./cmd/voodoo
 .\voodoo.exe scan
-pwsh -NoProfile -File .\mods\cross-app-graft\demo.ps1 -Seconds 5
+powershell -NoProfile -File .\scripts\demos\demo-studio-wish.ps1
+.\voodoo.exe top --once
+.\voodoo.exe undo
 ```
 
-Expect a nonzero count for both formats. The demo removes its resources and leaves the test browser open. Close that window when finished.
+`voodoo undo <mod|app>` removes a scoped mod or workspace. Bare `voodoo undo` rolls back every managed resource and stops the Sidecar. Use `voodoo undo --recover` after an abrupt crash or power loss.
 
-To explore your own local page, substitute its URL for the example below. Use a fresh workspace for this example.
+<details>
+<summary>Full CLI Command Catalog</summary>
 
-```powershell
-$tab = (.\voodoo.exe attach chrome --isolated --url http://127.0.0.1:8080/ --json | ConvertFrom-Json).targets[0].id
-.\voodoo.exe apply mods/live-api-bridge chrome --isolated --tab $tab
-.\voodoo.exe graph query '#voodoo-bridge-status' --app chrome --isolated --tab $tab
-pwsh -NoProfile -File .\mods\live-api-bridge\check.ps1
-.\voodoo.exe studio start
-```
-
-Open the returned loopback URL and enter the session token. Studio shows target activity, the semantic graph, captured binary frames, branches, installed mods and MCP calls. Use **Mod stack → Undo** or the first command below to remove only the bridge. The second demo compares shipping quotes on sibling branches and restores the initial state.
-
-```powershell
-.\voodoo.exe undo live-api-bridge --app chrome --isolated
-pwsh -NoProfile -File .\mods\multiverse-sandbox\demo.ps1 -Tab $tab
-.\voodoo.exe undo chrome --isolated
-.\voodoo.exe studio stop
-.\voodoo.exe sidecar stop
-```
-
-`undo chrome --isolated` releases the selected workspace. Bare `undo` rolls back **all** managed workspaces, keepers and recorded patches, then stops the Sidecar on success. It leaves browser profiles and user files in place.
-
-## How a session works
-
-- **Targets.** Chrome, Edge, Brave, Discord and Obsidian use dedicated profiles under `%LOCALAPPDATA%\voodoo\profiles`. For a detected CEF or WebView2 target, use its existing loopback `--port`. Select one page by `--tab` ID or unique URL/title fragment.
-- **Unified Semantic Graph.** A workspace combines one CDP page, read-only Windows UI Automation and VDP providers. Nodes have provider-scoped IDs, typed attributes, actions and revisioned cells. Try `graph query 'button[kind=cdp]'` with `--app chrome --isolated --tab <id>`. Omit `--app` for local drivers.
-- **VDP v1.** `vdp connect --command <driver.exe>` starts a stdio driver. `vdp connect --pipe \\.\pipe\voodoo-vdp-<name>` uses the driver's `VOODOO_VDP_SESSION` and `VOODOO_VDP_TOKEN`. Each JSON-RPC 2.0 message has a four-byte little-endian byte count and at most 1 MiB of UTF-8 JSON. `vdp.hello` negotiates v1 and capabilities. Drivers journal mutations, emit events and roll back outstanding receipts at disconnect. See the [contract](internal/vdp/contract.go) and [working driver](internal/vdp/testdata/driver/main.go).
-- **Mods.** Legacy manifests remain valid. Schema 3 packages run from local directories on the live CDP stack. Declare `schema = 3`, `priority` and `capabilities` under `[mod]`. Rules bind a trigger and optional predicate to an action. Hosts run lower priorities first, breaking ties by ID. `apply --lock` verifies the package against its SHA-256 `voodoo.lock`. `heal --deep` reports unique structural candidates against a session baseline without rewriting the package.
-- **State.** Choose watches on the first branch command. For example, `--scope '{"globals":["units"],"localStorage":["units"],"indexedDB":[{"database":"warehouse","store":"stock"}],"wasm":[{"memory":"memory","offset":3,"length":1}]}'` tracks four browser layers. Add `cells` with `node` and `name` for driver state. Snapshots also include graph observations and bus traces. Only the watched writable state is restored. History ends with the session.
-
-## CLI catalog
-
-Run `voodoo <command> --help` for runtime flags. JSON options accept inline JSON or `@file.json`. Examples use PowerShell 7.
-
-| Task | Commands |
+| Domain | Commands |
 | --- | --- |
-| Connect and inspect | `scan`, `attach`, `inspect`, `clone`, `sidecar start/stop/status` |
-| Manage packages | `inject`, `watch`, `apply`, `heal`, `undo` |
-| Connect a driver | `vdp connect/list/disconnect` |
-| Work with nodes | `graph query/read/write/invoke/watch`, `uia tree/query` |
-| Capture and restore | `diff capture/compare/drop`, `branch list/fork/checkout/checkpoint/rewind/diff/merge` |
-| Inspect or edit bytes | `wasm inspect/export-memory/set-global/count/restore`, `proto inspect/edit` |
-| Replay local traffic | `replay record/serve/stop` for HTTP or WebSocket tapes |
-| Project or compile | `expose start/status/stop`, `wish compile/verify` |
-| Compose windows | `layer attach/list/detach`, `graft attach/list/detach`, `ghost click/key/text` |
-| Connect rooms | `relay serve/join/leave/status` |
-| Operate the session | `studio start/status/stop`, `doctor --out report.json`, `mcp` |
+| Target & Sidecar | `scan`, `attach`, `inspect`, `clone`, `sidecar start/stop/status`, `version` |
+| Mods & Supervisor | `inject`, `apply`, `heal`, `watch start/status/remove/stop`, `undo [--recover]` |
+| Packages | `init`, `pack [--refresh-lock]`, `verify [--sha256]`, `pull` |
+| Graph & Accessibility | `graph query/read/write/invoke/watch`, `uia tree/query/invoke/set-value/toggle/select/remove-from-selection` |
+| Drivers & Telemetry | `vdp connect/list/disconnect`, `top [--once]`, `bench [--n] [--runs] [--out]`, `doctor [--out]` |
+| State & Time Travel | `diff capture/compare/drop`, `branch list/fork/checkout/checkpoint/rewind/diff/merge` |
+| Trace, Wish & Binary | `trace start/snapshot/stop [--format mermaid]`, `wish compile [--from-trace]/verify`, `wasm inspect/export-memory/set-global/count/restore`, `proto inspect/edit` |
+| Shaders & Windowing | `shader install [--reload]/inspect/patch/undo`, `layer attach/list/detach`, `graft attach/list/detach`, `ghost click/key/text` |
+| Network, Relay & UI | `replay record/serve/stop`, `expose start/status/stop`, `relay serve/join/leave/status`, `studio start/status/stop`, `mcp` |
 
-CDP mouse hit testing needs a rendered page. Chromium may suspend painting for an occluded or minimized window. UI Automation polls while subscribed. WASM validation covers structure and indices, with final instruction validation by the host engine. Standalone compressed WebSocket frames require no context takeover.
+</details>
 
-## MCP
+## MCP Integration (24 Tools)
 
-Copy [mcp.json](mcp.json) into a client that accepts `mcpServers` and adjust the absolute executable path. The client runs `voodoo.exe mcp` over stdio. Send `tools/list` for input schemas.
+Copy [mcp.json](mcp.json) into Claude Code, Codex, Cursor, or Gemini CLI and adjust the executable path:
 
-| Scope | Tools |
-| --- | --- |
-| Existing app and mod controls | `scan_apps`, `attach_app`, `inspect_runtime`, `eval_in_app`, `apply_mod`, `heal_mod`, `rollback_mod`, `manage_intercepts` |
-| Graph and state | `query_graph`, `inspect_vdp`, `diff_state`, `manage_branches` |
-| Binary data and packages | `inspect_wire`, `inspect_wasm`, `manage_expose`, `compile_wish` |
-| Session telemetry | `studio_status`, `doctor_report` |
-
-## Verify
-
-Run `go vet ./...` and `go test -p 1 -race -count=1 ./...` first. The race detector needs a compatible C compiler. The following opt-in checks start Chrome, Obsidian, Discord and Notepad sequentially with temporary data. Close Notepad first. They require an interactive Windows desktop and PowerShell 7.
-
-```powershell
-$env:VOODOO_LIVE_TEST = '1'
-$env:VOODOO_LIVE_ELECTRON = '1'
-try {
-    go test -p 1 -count=1 -v -run '^TestLive(Isolated|Runtime)$' -timeout 10m ./cmd/voodoo ./internal/e2e
-} finally {
-    Remove-Item Env:VOODOO_LIVE_TEST, Env:VOODOO_LIVE_ELECTRON
+```json
+{
+  "mcpServers": {
+    "voodoo": {
+      "command": "C:\\dev\\voodoo\\voodoo.exe",
+      "args": ["mcp"]
+    }
+  }
 }
 ```
 
-Read the [trust boundaries](SECURITY.md) and [rollback limits](DISCLAIMER.md) before working with real application data.
+| Group | Tools |
+| --- | --- |
+| App & mod control | `scan_apps`, `attach_app`, `inspect_runtime`, `eval_in_app`, `apply_mod`, `heal_mod`, `rollback_mod`, `manage_intercepts` |
+| Graph, VDP & state | `query_graph`, `inspect_vdp`, `diff_state`, `manage_branches` |
+| Binary, expose & Wish | `inspect_wire`, `inspect_wasm`, `manage_expose`, `compile_wish` |
+| Studio & diagnostics | `studio_status`, `doctor_report` |
+| v1.0 observability & lifecycle | `capture_trace`, `inspect_shaders`, `uia_action`, `manage_watch`, `manage_packages`, `compile_blueprint` |
+
+The first 18 tool schemas match `v0.3.0` byte-for-byte for backwards compatibility.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    CLI["CLI / MCP (24 tools)"] --> SC["Sidecar Daemon (loopback)"]
+    TUI["voodoo top TUI"] --> SC
+    ST["Studio v2 (9 panels)"] --> SC
+    SC --> WAL["HMAC/CRC32 WAL + Rollback"]
+    SC --> GR["Unified Semantic Graph"]
+    SC --> TR["Causal Trace -> 0-token Wish"]
+    SC --> BR["Branch / Diff / Time Travel"]
+    SC --> CDP["Chromium / Electron (CDP)"]
+    SC --> UIA["Win32 UIA / AT-SPI / AX"]
+    SC --> DWM["DWM Layer & Portal"]
+    SC --> VDP["VDP v1 (stdio / Named Pipe / Unix socket)"]
+    VDP --> D1["android / audio / fsclip / sysmon"]
+```
+
+## Real Local Benchmarks
+
+Measured with `voodoo bench --n 1000 --runs 3` (3-run median, `go1.27.4`, `windows/amd64`, `GOMAXPROCS=8`). Full report and methodology: [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
+
+| Operation | Median |
+| --- | ---: |
+| Graph selector · 128 nodes | `4050.1 ns/op` |
+| Stack transform · 3 / 5 / 10 mods | `1498.8` / `2286.7` / `4628.9 ns/op` |
+| Stack remove + reinstall · middle of 5 | `2509.6 ns/op` |
+| Branch checkout · 64 globals | `30911.8 ns/op` |
+| Branch diff · 1 of 64 changed | `10123.7 ns/op` |
+| WASM decode · 1 function | `673.4 ns/op` |
+| WASM instrument + restore · 1 counter | `3309.5 ns/op` |
+| Protobuf lossless round trip · 3 fields | `664.0 ns/op` |
+| Trace snapshot + correlate · 96 events | `9756.1 ns/op` |
+| Wish verify + dispatch · in process | `16569.3 ns/op` |
+| Expose dispatch · loopback HTTP | `86580.6 ns/op` |
+| WAL append + recover · 1 synced claim | `2775164.2 ns/op` |
+
+Baselines recorded in the same report: JSON polling decode + selector `100746.1 ns/op`, 640×360 PNG encode `3949504.4 ns/op`.
+
+## Showcase Mods (13)
+
+| Mod | Highlights |
+| --- | --- |
+| [dino-multiverse](mods/dino-multiverse) | 3s trajectory rewind + live Notepad command bridge for Chrome Dino & Canyon Runner |
+| [notepad-multiplayer](mods/notepad-multiplayer) | Scoped Notepad document sync + DWM presence overlay via local WebSocket relay |
+| [canvas-xray-shader](mods/canvas-xray-shader) | Reversible WebGL & 2D canvas X-Ray, CRT, wireframe passes & live uniform sliders |
+| [window-portal](mods/window-portal) | Live-cropped DWM thumbnail portal tracking target move/resize with clean teardown |
+| [cross-app-graft](mods/cross-app-graft) | DWM preview + WASM & Protobuf interception + two-peer room count sync |
+| [live-api-bridge](mods/live-api-bridge) | Authenticated loopback OpenAPI/HTTP gateway projecting graph state and bus topics |
+| [multiverse-sandbox](mods/multiverse-sandbox) | Side-by-side branch comparison across globals and `localStorage` |
+| [obsidian-live-coop](mods/obsidian-live-coop) | Real-time co-op editing inside Obsidian |
+| [discord-obsidian-fusion](mods/discord-obsidian-fusion) | Cross-app event bridge between Discord and Obsidian |
+| [time-sandbox](mods/time-sandbox) | Deterministic clock / timer control and rollback |
+| [cursor-party](mods/cursor-party) | Shared live cursors across room peers |
+| [canvas-companion](mods/canvas-companion) | Lightweight Canvas HUD and state companion |
+| [telemetry-shield](mods/telemetry-shield) | Scoped Fetch/WS interception rule example |
+
+## VDP v1 Drivers & 5-Language SDKs
+
+Length-prefixed (4-byte LE, 1 MiB max) JSON-RPC 2.0 over stdio, Windows Named Pipes, or Unix domain sockets. Full contract and wire test vectors: [docs/VDP_V1_SPEC.md](docs/VDP_V1_SPEC.md).
+
+**4 standalone drivers** (`go build ./cmd/voodoo-driver-<name>`):
+
+- `voodoo-driver-android` — scoped ADB device inventory and receipt-backed UIAutomator actions
+- `voodoo-driver-audio` — live Windows WASAPI render sessions, volume/mute rollback, COM ref-counted lifecycle
+- `voodoo-driver-fsclip` — scoped file & clipboard watch/write cells with WAL-backed crash recovery
+- `voodoo-driver-sysmon` — live Windows process, foreground focus, and TCP connection telemetry
+
+**5 zero-dependency SDKs** (validated by [sdk/vdp/conformance](sdk/vdp/conformance)):
+
+| Language | SDK | Example |
+| --- | --- | --- |
+| Go | [sdk/vdp/go/vdp.go](sdk/vdp/go/vdp.go) | [sdk/vdp/go/example/main.go](sdk/vdp/go/example/main.go) |
+| TypeScript | [sdk/vdp/ts/vdp.mts](sdk/vdp/ts/vdp.mts) | [sdk/vdp/ts/example.mts](sdk/vdp/ts/example.mts) |
+| Python | [sdk/vdp/python/vdp.py](sdk/vdp/python/vdp.py) | [sdk/vdp/python/example.py](sdk/vdp/python/example.py) |
+| Rust | [sdk/vdp/rust/vdp.rs](sdk/vdp/rust/vdp.rs) | [sdk/vdp/rust/example.rs](sdk/vdp/rust/example.rs) |
+| C++ | [sdk/vdp/cpp/vdp.hpp](sdk/vdp/cpp/vdp.hpp) | [sdk/vdp/cpp/example.cpp](sdk/vdp/cpp/example.cpp) |
+
+## Neutral Systems Engineering Boundary
+
+`voodoo` uses documented OS and browser interfaces only: loopback CDP (`127.0.0.1`), OS accessibility APIs (Win32 UIA, AT-SPI, macOS AX), DWM thumbnails, WASAPI, authenticated loopback HTTP/WS, and reversible `.orig.bak`-backed file/ASAR operations. It never uses `PROCESS_VM_READ`, indirect syscalls, ETW/AMSI patching, or evasion techniques. Review [SECURITY.md](SECURITY.md) for trust boundaries and [DISCLAIMER.md](DISCLAIMER.md) for rollback limits before attaching to real application data.

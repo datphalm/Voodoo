@@ -1,3 +1,7 @@
 /voodoo
 /voodoo.exe
+/voodoo-driver-*.exe
+/voodoo-driver-*
+/coverage.out
+/*.test
 *.orig.bak
