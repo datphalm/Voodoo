@@ -25,6 +25,21 @@ def _invalid(_):
     raise ValueError("invalid number")
 
 
+def _raw_id(source):
+    # The complete object has already been validated. Walk only its top-level
+    # members to retain the original escapes and the spelling of numeric IDs.
+    decoder = json.JSONDecoder()
+    end = source.index("{") + 1
+    while True:
+        name, end = decoder.raw_decode(source, source.index('"', end))
+        start = source.index(":", end) + 1
+        while source[start] in " \t\r\n":
+            start += 1
+        _, end = decoder.raw_decode(source, start)
+        if name == "id":
+            return source[start:end]
+
+
 def _read():
     header = sys.stdin.buffer.read(4)
     if not header:
@@ -37,24 +52,37 @@ def _read():
     data = sys.stdin.buffer.read(size)
     if len(data) != size:
         raise EOFError
-    req = json.loads(data.decode("utf-8"), object_pairs_hook=_object, parse_constant=_invalid)
+    source = data.decode("utf-8")
+    req = json.loads(source, object_pairs_hook=_object, parse_constant=_invalid)
+    if "\\u" in source:
+        # Python accepts unpaired surrogate escapes. Never dispatch them.
+        json.dumps(req, ensure_ascii=False).encode()
     if type(req) is not dict or req.keys() != {"jsonrpc", "method", "params", "id"}:
         raise ValueError("invalid request")
     method, key = req["method"], req["id"]
+    raw = _raw_id(source)
     if (req["jsonrpc"] != "2.0" or type(req["params"]) is not dict or
             type(method) is not str or not 0 < len(method.encode()) <= 128 or method != method.strip() or
-            not (type(key) is int and -(1 << 63) <= key < 1 << 63 or
-                 type(key) is str and len(json.dumps(key, ensure_ascii=False).encode()) <= 128)):
+            len(raw.encode()) > 128 or
+            not (type(key) is int and -(1 << 63) <= key < 1 << 63 or type(key) is str)):
         raise ValueError("invalid request")
+    req["id"] = raw
     return req
 
 
-def _send(**fields):
+def _send(*, id=None, **fields):
     payload = json.dumps(dict(jsonrpc="2.0", **fields), ensure_ascii=False,
                          allow_nan=False, separators=(",", ":")).encode()
+    if id is not None:
+        payload = payload[:-1] + b',"id":' + id.encode() + b'}'
     if len(payload) > LIMIT:
         raise ValueError("reply too large")
-    sys.stdout.buffer.write(struct.pack("<I", len(payload)) + payload)
+    data = memoryview(struct.pack("<I", len(payload)) + payload)
+    while data:
+        n = sys.stdout.buffer.write(data)
+        if not n:
+            raise OSError("short write")
+        data = data[n:]
     sys.stdout.buffer.flush()
 
 
@@ -90,13 +118,15 @@ def serve(name, methods, handle, restore):
                 continue
             try:
                 if method == "vdp.close":
+                    if p:
+                        raise Fault(-32602, "invalid parameters")
                     ready = False
                     restore()
                     _send(id=key, result={})
                     return
                 result = handle(method, p)
             except Fault as exc:
-                _send(id=key, error={"code": exc.code, "message": str(exc)})
+                _send(id=key, error={"code": exc.code, "message": str(exc) or "driver error"})
                 if not ready:
                     raise SystemExit(1)
             else:

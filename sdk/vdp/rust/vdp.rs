@@ -176,6 +176,8 @@ pub fn serve(driver: &str, methods: &[&str], mut handle: impl FnMut(&str, &Field
             }
             ready = true;
             send(&mut out,id,Ok(format!(r#"{{"driver":"{driver}","version":1,"capabilities":[{caps}]}}"#)))?;
+        } else if method=="vdp.close" && !p.is_empty() {
+            send(&mut out,id,Err(INVALID))?;
         } else if method=="vdp.close" {
             ready = false;
             let reply = handle(&method,&p);
