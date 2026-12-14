@@ -47,19 +47,23 @@ func message(src []byte, depth int, budget *int) (Value, error) {
 			}
 			payload := src[w : w+int(size)]
 			src = src[w+int(size):]
-			field.Kind, field.Value = "bytes", payload
 			// Length-delimited data is ambiguous. Prefer printable text and
 			// accept a nested message only if every byte parses as a field.
 			if printable(payload) {
 				field.Kind, field.Value = "string", string(payload)
-			} else if len(payload) > 1 {
+				break
+			}
+			if len(payload) > 1 {
 				nested, err := message(payload, depth+1, budget)
 				if err == nil {
 					field = nested
-				} else if err == errLimit {
+					break
+				}
+				if err == errLimit {
 					return Value{}, err
 				}
 			}
+			field.Kind, field.Value = "bytes", payload
 		case 5:
 			if len(src) < 4 {
 				return Value{}, errField

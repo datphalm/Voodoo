@@ -97,9 +97,11 @@ func (d *DAG) record(first, second *revision, source string, delta []diff.Change
 	d.seq++
 	r := &revision{id: d.seq, first: first, second: second, mergedFrom: source, delta: delta}
 	for i := range delta {
-		// Only changed values survive the next provider callback. A borrowed
-		// snapshot may alias a provider's mutable state or a large transport buffer.
-		delta[i].Before = nil
+		// Checkpoints borrow Before from the immutable first parent. Only
+		// merges have a provider-owned Before that must be discarded.
+		if second != nil {
+			delta[i].Before = nil
+		}
 		delta[i].After = bytes.Clone(delta[i].After)
 		r.bytes += len(delta[i].Layer) + len(delta[i].Key) + len(delta[i].After)
 	}
@@ -115,17 +117,25 @@ func (r *revision) state() diff.Snapshot {
 		chain = append(chain, r)
 	}
 	s := make(diff.Snapshot, 4)
-	if len(chain) > 0 {
-		root := chain[len(chain)-1].delta
-		counts := make(map[diff.Layer]int, 4)
-		for _, c := range root {
-			counts[c.Layer]++
-		}
-		for layer, n := range counts {
-			s.Reserve(layer, n)
-		}
+	if len(chain) == 0 {
+		return s
 	}
-	for i := len(chain) - 1; i >= 0; i-- {
+	// The root is a sorted diff against an empty snapshot. Populate each
+	// layer in one batch instead of looking it up again for every key.
+	root := chain[len(chain)-1].delta
+	for len(root) != 0 {
+		layer, n := root[0].Layer, 1
+		for n < len(root) && root[n].Layer == layer {
+			n++
+		}
+		s.Reserve(layer, n)
+		values := s[layer]
+		for _, c := range root[:n] {
+			values[c.Key] = c.After
+		}
+		root = root[n:]
+	}
+	for i := len(chain) - 2; i >= 0; i-- {
 		for _, c := range chain[i].delta {
 			s.Apply(c)
 		}
@@ -170,6 +180,14 @@ func (d *DAG) Snapshot(name string) (diff.Snapshot, error) {
 	return t.head.state().Clone(), nil
 }
 
+// Empty forks and merges preserve the state of their first parent.
+func (r *revision) content() *revision {
+	for r != nil && len(r.delta) == 0 {
+		r = r.first
+	}
+	return r
+}
+
 func (d *DAG) Diff(a, b string) ([]diff.Change, error) {
 	d.mu.RLock()
 	left, lok := d.heads[a]
@@ -178,10 +196,21 @@ func (d *DAG) Diff(a, b string) ([]diff.Change, error) {
 	if !lok || !rok {
 		return nil, fmt.Errorf("unknown branch in %q and %q", a, b)
 	}
-	if left.head == right.head {
+	l, r := left.head.content(), right.head.content()
+	var changes []diff.Change
+	switch {
+	case l == r:
 		return []diff.Change{}, nil
+	case r != nil && r.second == nil && r.first.content() == l:
+		changes = slices.Clone(r.delta)
+	case l != nil && l.second == nil && l.first.content() == r:
+		changes = slices.Clone(l.delta)
+		for i := range changes {
+			changes[i].Before, changes[i].After = changes[i].After, changes[i].Before
+		}
+	default:
+		changes = diff.Compare(l.state(), r.state())
 	}
-	changes := diff.Compare(left.head.state(), right.head.state())
 	for i := range changes {
 		changes[i].Before = bytes.Clone(changes[i].Before)
 		changes[i].After = bytes.Clone(changes[i].After)
@@ -216,7 +245,9 @@ func (h Hooks) apply(ctx context.Context, to diff.Snapshot) error {
 	return nil
 }
 
-func (h Hooks) restore(ctx context.Context, before, to diff.Snapshot) error {
+// A saved revision already owns the pre-restore values. Only reconstruct it
+// if compensation is needed. Unsaved provider state must be copied up front.
+func (h Hooks) restore(ctx context.Context, before, to diff.Snapshot, saved *revision) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -224,10 +255,15 @@ func (h Hooks) restore(ctx context.Context, before, to diff.Snapshot) error {
 	if len(diff.Compare(before, to)) == 0 {
 		return nil
 	}
-	before = before.Clone()
+	if saved == nil {
+		before = before.Clone()
+	}
 	err := h.apply(ctx, to)
 	if err == nil {
 		return nil
+	}
+	if saved != nil {
+		before = h.writable(saved.state())
 	}
 	// A timed-out write may already have happened. Compensation must outlive
 	// that request and complete before publishing or releasing the writer.
@@ -348,7 +384,7 @@ func (d *DAG) Checkout(ctx context.Context, name string) error {
 	if err := d.reserve(t.head); err != nil {
 		return err
 	}
-	if err := d.hooks.restore(ctx, live, dst.head.state()); err != nil {
+	if err := d.hooks.restore(ctx, live, dst.head.state(), t.head); err != nil {
 		return err
 	}
 	d.mu.Lock()
@@ -373,7 +409,7 @@ func (d *DAG) Rewind(ctx context.Context) error {
 		t.head = t.head.first
 		target = t.head.state()
 	}
-	if err := d.hooks.restore(ctx, live, target); err != nil {
+	if err := d.hooks.restore(ctx, live, target, nil); err != nil {
 		return err
 	}
 	d.mu.Lock()
@@ -399,7 +435,7 @@ func (d *DAG) ResetWith(ctx context.Context, h Hooks) error {
 	if err != nil {
 		return err
 	}
-	if err := h.restore(ctx, live, root.state()); err != nil {
+	if err := h.restore(ctx, live, root.state(), nil); err != nil {
 		return err
 	}
 	d.mu.Lock()
@@ -441,6 +477,7 @@ func (d *DAG) Merge(ctx context.Context, source string) error {
 		return err
 	}
 	ours := d.save(live)
+	before := ours.head
 	base, err := mergeBase(ours.head, src.head)
 	if err != nil {
 		return err
@@ -463,7 +500,7 @@ func (d *DAG) Merge(ctx context.Context, source string) error {
 	if err := d.reserve(ours.head); err != nil {
 		return err
 	}
-	if err := d.hooks.restore(ctx, live, merged); err != nil {
+	if err := d.hooks.restore(ctx, live, merged, before); err != nil {
 		return err
 	}
 	d.mu.Lock()

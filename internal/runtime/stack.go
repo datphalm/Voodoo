@@ -67,6 +67,7 @@ type installed struct {
 	workers  sync.WaitGroup
 	draining atomic.Bool
 	run      sync.Mutex
+	guard    context.Context // guarded by run
 	journal  []Undo
 }
 
@@ -328,6 +329,9 @@ func (m *installed) drain() error {
 	m.workers.Wait()
 	m.run.Lock()
 	defer m.run.Unlock()
+	if len(m.journal) == 0 {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for len(m.journal) > 0 {

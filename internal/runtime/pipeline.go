@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -154,15 +155,15 @@ func (s *Stack) Transform(ctx context.Context, targetName string, body []byte) (
 			}
 			if !owned {
 				out = bytes.Clone(body)
-				guardCtx = context.WithValue(ctx, s, true)
+				// A mod already inherits the stack's context. Only a distinct
+				// caller needs a second cancellation path. Custom contexts may
+				// contain uncomparable values, even inside interface fields.
+				if !reflect.ValueOf(ctx).Comparable() || ctx != s.ctx {
+					guardCtx = context.WithValue(ctx, s, true)
+				}
 				owned = true
 			}
-			call, cancel := context.WithCancel(guardCtx)
-			stop := context.AfterFunc(m.ctx, cancel)
-			next, err := h.Transform(call, out)
-			stop()
-			cancel()
-			m.run.Unlock()
+			next, err := m.runTransform(s, guardCtx, h, out)
 			if err != nil {
 				return body, err
 			}
@@ -173,4 +174,24 @@ func (s *Stack) Transform(ctx context.Context, targetName string, body []byte) (
 		}
 	}
 	return out, nil
+}
+
+// runTransform holds m.run through the callback and releases it on return.
+// A nil caller means the stack context, so the mod can own the guard.
+func (m *installed) runTransform(s *Stack, caller context.Context, h Hook, body []byte) ([]byte, error) {
+	defer m.run.Unlock()
+	parent := caller
+	if parent == nil {
+		if m.guard == nil {
+			m.guard = context.WithValue(m.ctx, s, true)
+		}
+		parent = m.guard
+	}
+	call, cancel := context.WithCancel(parent)
+	defer cancel()
+	if caller != nil {
+		stop := context.AfterFunc(m.ctx, cancel)
+		defer stop()
+	}
+	return h.Transform(call, body)
 }

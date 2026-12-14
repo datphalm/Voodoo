@@ -36,7 +36,7 @@ func filter(nodes []Node, s Selector, groups [][]step) []Node {
 		term := groups[0][0]
 		out := make([]Node, 0, min(len(nodes), 32))
 		for i := range nodes {
-			if term.matches(&nodes[i]) && matchesSelector(nodes[i], s) {
+			if term.matches(&nodes[i]) && matchesSelector(&nodes[i], s) {
 				out = append(out, nodes[i])
 			}
 		}
@@ -81,7 +81,7 @@ func filter(nodes []Node, s Selector, groups [][]step) []Node {
 	}
 	out := make([]Node, 0, min(len(nodes), 16))
 	for _, n := range nodes {
-		if (selected == nil || selected[n.ID]) && matchesSelector(n, s) {
+		if (selected == nil || selected[n.ID]) && matchesSelector(&n, s) {
 			out = append(out, n)
 		}
 	}
@@ -114,9 +114,12 @@ func descendants(nodes []Node, matches map[NodeID]bool) map[NodeID]bool {
 	return matches
 }
 
-func matchesSelector(n Node, s Selector) bool {
+func matchesSelector(n *Node, s Selector) bool {
 	if s.Provider != "" && n.Provider != s.Provider || s.Kind != "" && n.Kind != s.Kind {
 		return false
+	}
+	if len(s.Attributes) == 0 {
+		return true
 	}
 	for k, v := range s.Attributes {
 		actual, ok := n.Attributes[k]
@@ -169,6 +172,9 @@ func plainJSONString(b []byte) bool {
 
 func (t step) matches(n *Node) bool {
 	if t.role != "" && !strings.EqualFold(t.role, n.Role) {
+		if len(n.Attributes) == 0 {
+			return false
+		}
 		tag, _ := attr(n, "tag")
 		if !strings.EqualFold(t.role, tag) {
 			return false
@@ -225,7 +231,7 @@ func parseSelector(css string) ([][]step, error) {
 	}
 	var single [1][]step
 	groups := single[:0]
-	groups = append(groups, make([]step, 0, 1+strings.Count(css, " ")))
+	groups = append(groups, make([]step, 0, min(32, 1+strings.Count(css, " "))))
 	var direct bool
 	for count := 0; ; count++ {
 		if count == 32 || css == "" {
