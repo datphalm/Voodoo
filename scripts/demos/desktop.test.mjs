@@ -1,10 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { webcrypto } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+
+if (process.platform === "win32") test("Code launcher isolates peer homes and restores the caller on success and failure", t => {
+  const root = mkdtempSync(join(tmpdir(), "voodoo-pair-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", "vscode-coop.test.ps1", root], {
+    cwd: fileURLToPath(new URL(".", import.meta.url)), timeout: 30000,
+    env: { ...process.env, TEMP: root, TMP: root, HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root }
+  });
+});
 
 if (process.platform === "win32") test("demo cleanup only removes its own profile and selected mods", () => {
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", String.raw`

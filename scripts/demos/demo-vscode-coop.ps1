@@ -25,9 +25,14 @@ if ((Split-Path -Leaf $Code) -ne 'Code.exe' -or (Test-Path -LiteralPath (Join-Pa
 
 function Select-PairProfile($pair) {
     $env:APPDATA = $env:LOCALAPPDATA = $pair.Root
+    # Code also writes .vscode/argv.json and Copilot logs outside user-data-dir.
+    $env:HOME = $env:USERPROFILE = Join-Path $pair.Root 'home'
+    $env:COPILOT_HOME = Join-Path $env:HOME '.copilot'
+    $env:TEMP = $env:TMP = Join-Path $pair.Root 'tmp'
 }
 function Open-PairWindow($pair) {
     Select-PairProfile $pair
+    $null = New-Item -ItemType Directory -Path (Join-Path $env:HOME '.vscode'),$env:COPILOT_HOME,$env:TEMP
     $profile = Join-Path $pair.Root 'voodoo\profiles\code'
     $settings = Join-Path $profile 'User'
     $null = New-Item -ItemType Directory -Path $settings
@@ -86,7 +91,8 @@ function Close-PairWindow($pair) {
 }
 
 $saved = @{}
-foreach ($name in @('LOCALAPPDATA','APPDATA','VOODOO_RELAY_TOKEN','VSCODE_IPC_HOOK_CLI','VSCODE_PORTABLE','ELECTRON_RUN_AS_NODE')) {
+foreach ($name in @('LOCALAPPDATA','APPDATA','HOME','USERPROFILE','COPILOT_HOME','TEMP','TMP',
+                    'VOODOO_RELAY_TOKEN','VSCODE_IPC_HOOK_CLI','VSCODE_PORTABLE','ELECTRON_RUN_AS_NODE')) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('voodoo-code-' + [guid]::NewGuid().ToString('N'))
@@ -134,10 +140,13 @@ try {
     }
 } finally {
     $failures = @()
-    for ($i = $pairs.Count - 1; $i -ge 0; $i--) {
-        try { Close-PairWindow $pairs[$i] } catch { $failures += $_.Exception.Message }
+    try {
+        for ($i = $pairs.Count - 1; $i -ge 0; $i--) {
+            try { Close-PairWindow $pairs[$i] } catch { $failures += $_.Exception.Message }
+        }
+    } finally {
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
     }
-    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
     # Post both close requests before waiting. Code may drain background helpers
     # after the last window disappears. Keep the original process handle pinned.
     foreach ($pair in $pairs) {
