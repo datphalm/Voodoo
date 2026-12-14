@@ -42,7 +42,7 @@ func runDoctor(ctx context.Context, asJSON bool, out string) error {
 	if err := json.Unmarshal(data, &report); err != nil {
 		return err
 	}
-	var status sidecar.Status
+	var status sidecarHealth
 	var wal string
 	if err := json.Unmarshal(report["sidecar"], &status); err != nil {
 		return err
@@ -103,7 +103,14 @@ func walCheck(state string) check {
 	}
 }
 
-func sidecarCheck(s sidecar.Status, port int) check {
+// Other fields can contain redacted strings even for originally numeric
+// values, e.g. a room count with a sensitive room name.
+type sidecarHealth struct {
+	Running bool
+	Port    int
+}
+
+func sidecarCheck(s sidecarHealth, port int) check {
 	if s.Running && s.Port > 0 && s.Port <= 65535 {
 		return check{"Sidecar", "ok", fmt.Sprintf("Responding on 127.0.0.1:%d", s.Port), ""}
 	}

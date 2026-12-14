@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"voodoo/internal/sidecar"
+	"voodoo/internal/sandbox"
 	"voodoo/internal/target"
 )
 
@@ -70,6 +70,17 @@ func TestDoctorReport(t *testing.T) {
 	}
 }
 
+func TestDoctorRedactedRoomStatus(t *testing.T) {
+	data, err := sandbox.Doctor(map[string]any{"running": true, "port": 17890, "roomList": map[string]int{"token": 3}})
+	if err != nil || bytes.Contains(data, []byte("3")) {
+		t.Fatalf("expected redacted count, got %s (%v)", data, err)
+	}
+	var s sidecarHealth
+	if err := json.Unmarshal(data, &s); err != nil || sidecarCheck(s, 0).Status != "ok" {
+		t.Fatalf("redacted status: %s (%v)", data, err)
+	}
+}
+
 func TestDoctorServices(t *testing.T) {
 	isolateCLI(t)
 	for input, want := range map[string]string{"verified": "ok", "absent": "idle", "error": "error", "": "error"} {
@@ -83,13 +94,13 @@ func TestDoctorServices(t *testing.T) {
 	}
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
-	if c := sidecarCheck(sidecar.Status{}, port); c.Status != "warn" {
+	if c := sidecarCheck(sidecarHealth{}, port); c.Status != "warn" {
 		t.Fatalf("unexpected occupied listener: %+v", c)
 	}
-	if c := sidecarCheck(sidecar.Status{Running: true, Port: port}, port); c.Status != "ok" {
+	if c := sidecarCheck(sidecarHealth{Running: true, Port: port}, port); c.Status != "ok" {
 		t.Fatal(c)
 	}
-	if c := sidecarCheck(sidecar.Status{}, 0); c.Status != "idle" {
+	if c := sidecarCheck(sidecarHealth{}, 0); c.Status != "idle" {
 		t.Fatal(c)
 	}
 	if err := os.MkdirAll(target.DataDir(), 0700); err != nil {
@@ -98,7 +109,7 @@ func TestDoctorServices(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(target.DataDir(), "sidecar.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if c := sidecarCheck(sidecar.Status{}, 0); c.Status != "warn" || !strings.Contains(c.Detail, "Saved") {
+	if c := sidecarCheck(sidecarHealth{}, 0); c.Status != "warn" || !strings.Contains(c.Detail, "Saved") {
 		t.Fatal(c)
 	}
 }
