@@ -97,7 +97,7 @@ class ReleaseTests(unittest.TestCase):
                                 release.HERE / "test_install.ps1", dest, self.root / (shell + " bin")],
                                check=True, timeout=120, cwd=self.root)
 
-    def test_shell(self):
+    def shell_runner(self):
         if os.name == "nt":
             sh = Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"
             if not sh.exists():
@@ -110,15 +110,54 @@ class ReleaseTests(unittest.TestCase):
         uname.write_bytes(b'#!/bin/sh\ncase "$1" in -s) echo "$SYSTEM";; -m) echo "$MACHINE";; esac\n')
         uname.chmod(0o755)
 
-        def run(*args, platform="Linux/x86_64", success=True):
+        def run(*args, platform="Linux/x86_64", success=True, interrupt=""):
             system, machine = platform.split("/")
             cmd = [sh, "-c", 'PATH="$1:$PATH"; shift; exec sh "$@"', "smoke",
                    unix(commands), unix(self.dist / "install.sh"), "--bin-dir", unix(self.bin), *args]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
-                                    env=dict(os.environ, SYSTEM=system, MACHINE=machine))
+                                    env=dict(os.environ, SYSTEM=system, MACHINE=machine, INTERRUPT=interrupt))
             self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
             return result.stdout + result.stderr
 
+        return commands, run
+
+    def test_interrupted_install(self):
+        commands, run = self.shell_runner()
+        # Signal only the test installer, after the filesystem operation and
+        # before the mock command returns to the shell.
+        for tool in ("mv", "ln"):
+            mock = commands / tool
+            mock.write_bytes(f'#!/bin/sh\nset -eu\n/bin/{tool} "$@"\n'.encode() + b"""
+case "$INTERRUPT:$2" in
+    mv:.voodoo-install.lock/old/voodoo-driver-android|ln:./voodoo-driver-android)
+        echo "interrupting $INTERRUPT" >&2
+        kill -TERM "$PPID" ;;
+    replace:./voodoo-driver-android)
+        rm ./voodoo
+        printf replacement > ./voodoo
+        exit 1 ;;
+esac
+""")
+            mock.chmod(0o755)
+        local = ("--from", unix(self.dist))
+        self.assertIn("interrupting ln", run(*local, success=False, interrupt="ln"))
+        self.assertEqual(list(self.bin.iterdir()), [])
+        run(*local)
+        original = {p: p.read_bytes() for p in self.bin.iterdir()}
+        for operation in ("mv", "ln"):
+            result = run(*local, platform="Darwin/arm64", success=False, interrupt=operation)
+            self.assertIn("interrupting " + operation, result)
+            self.assertEqual({p: p.read_bytes() for p in self.bin.iterdir()}, original)
+        result = run(*local, platform="Darwin/arm64", success=False, interrupt="replace")
+        self.assertIn("Kept backups", result)
+        cli = self.bin / "voodoo"
+        self.assertEqual(cli.read_bytes(), b"replacement")
+        self.assertEqual((self.bin / ".voodoo-install.lock/old/voodoo").read_bytes(), original.pop(cli))
+        for name, data in original.items():
+            self.assertEqual(name.read_bytes(), data)
+
+    def test_shell(self):
+        _, run = self.shell_runner()
         for platform, target in (("Darwin/x86_64", "darwin-amd64"), ("Darwin/arm64", "darwin-arm64"),
                                  ("Linux/x86_64", "linux-amd64")):
             self.assertIn(f"/v2.3.4/voodoo-{target}.tar.gz",

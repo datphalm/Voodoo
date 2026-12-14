@@ -85,29 +85,39 @@ install_voodoo() (
     mkdir -p "$bin"
     [ ! -L "$bin" ] || die "refusing a symlinked bin directory"
     cd -P "$bin"
+    tools='voodoo voodoo-driver-android voodoo-driver-audio voodoo-driver-fsclip voodoo-driver-sysmon'
+    receipt=.voodoo-install.sha256
     stage=.voodoo-install.lock
     mkdir "$stage" || die "cannot lock $bin/$stage (another install or interrupted update?)"
-    installed=
-    backed=
     done_ok=no
     cleanup() {
+        trap '' HUP INT TERM
         if [ "$done_ok" = no ]; then
-            for f in $installed; do rm -f "./$f" || exit 1; done
-            for f in $backed; do
-                if [ -e "./$f" ] || [ -L "./$f" ]; then
-                    printf 'Destination changed. Kept backups in %s/%s/old\n' "$bin" "$stage" >&2
-                    exit 1
+            # A signal can arrive after mv or ln succeeds, before the shell
+            # executes another statement. Inspect what actually moved.
+            keep=no
+            for f in $tools "$receipt"; do
+                if [ ! -L "./$f" ] && [ "$stage/new/$f" -ef "./$f" ]; then
+                    rm -f "./$f" || keep=yes
                 fi
-                mv "$stage/old/$f" "./$f" || exit 1
+                if [ -e "$stage/old/$f" ] || [ -L "$stage/old/$f" ]; then
+                    if [ -e "./$f" ] || [ -L "./$f" ]; then
+                        keep=yes
+                    else
+                        mv "$stage/old/$f" "./$f" || keep=yes
+                    fi
+                fi
             done
+            if [ "$keep" = yes ]; then
+                printf 'Could not restore every file. Kept backups in %s/%s/old\n' "$bin" "$stage" >&2
+                exit 1
+            fi
         fi
         rm -rf "$stage"
     }
     trap cleanup 0
     trap 'exit 1' HUP INT TERM
     mkdir "$stage/old" "$stage/new"
-    tools='voodoo voodoo-driver-android voodoo-driver-audio voodoo-driver-fsclip voodoo-driver-sysmon'
-    receipt=.voodoo-install.sha256
     for f in $tools "$receipt"; do
         [ ! -L "$f" ] || die "refusing symlink $bin/$f"
         if [ -e "$f" ] && { [ ! -f "$f" ] || [ ! -f "$receipt" ]; }; then
@@ -136,7 +146,6 @@ install_voodoo() (
         for f in $tools "$receipt"; do
             [ -f "$f" ] && [ ! -L "$f" ] || die "installed file changed or missing at $bin/$f"
             mv "./$f" "$stage/old/$f"
-            backed="$backed $f"
         done
         for f in $tools; do
             hash=$(digest "$stage/old/$f")
@@ -149,7 +158,6 @@ install_voodoo() (
             # A same-filesystem hard link cannot overwrite a file created during download.
             [ ! -e "./$f" ] && [ ! -L "./$f" ] || die "destination changed at $bin/$f"
             ln "$stage/new/$f" "./$f"
-            installed="$installed $f"
         done
     fi
     done_ok=yes
