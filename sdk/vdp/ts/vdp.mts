@@ -29,29 +29,38 @@ function request(data: Buffer) {
   // JSON.parse normalizes duplicate names and rounds large integers.
   // Scan validated tokens for collisions and preserve the request ID literally.
   const scopes: Set<string>[] = [];
-  let id = "";
+  let id = "", invalidInteger = false;
   for (const token of source.matchAll(/[\[\]{}]|"(?:[^"\\]|\\.)*"(\s*:)?/g)) {
     if (token[0] === "{" || token[0] === "[") scopes.push(new Set());
     else if (token[0] === "}" || token[0] === "]") scopes.pop();
-    else if (token[1]) {
-      const name = JSON.parse(token[0].slice(0, -1));
+    else {
+      if (!token[1] && !token[0].includes("\\u")) continue;
+      const name = JSON.parse(token[1] ? token[0].slice(0, -1) : token[0]);
+      if (!name.isWellFormed()) throw new Error("invalid Unicode escape");
+      if (!token[1]) continue;
       const scope = scopes.at(-1)!;
       if (scope.has(name)) throw new Error("duplicate key");
       scope.add(name);
+      const tail = source.slice(token.index! + token[0].length);
+      if (scopes.length === 2 && (req.method === "vdp.hello" && name === "version" ||
+          req.method === "state.write" && name === "expected")) {
+        // Check the original number token before binary64 rounding.
+        const integer = /^\s*(\d{1,20})\s*[,}]/.exec(tail)?.[1];
+        invalidInteger = !integer || BigInt(integer) > 0xffffffffffffffffn;
+      }
       if (scopes.length === 1 && name === "id") {
-        const tail = source.slice(token.index! + token[0].length);
         id = /^\s*("(?:[^"\\]|\\.)*"|[^,}\s]+)/.exec(tail)?.[1] ?? "";
       }
     }
   }
   const method = req?.method, params = req?.params;
   if (req?.jsonrpc !== "2.0" || Object.keys(req).length !== 4 ||
-      typeof method !== "string" || !method.length || method.trim() !== method ||
+      typeof method !== "string" || !method.length || /^\p{White_Space}|\p{White_Space}$/u.test(method) ||
       Buffer.byteLength(method) > 128 || !params || typeof params !== "object" ||
       Array.isArray(params) || !id || Buffer.byteLength(id) > 128 ||
       (id[0] !== '"' && (!/^-?\d+$/.test(id) || BigInt.asIntN(64, BigInt(id)) !== BigInt(id))))
     throw new Error("invalid request");
-  return { id: JSON.rawJSON(id), method: method as string, params: params as Params };
+  return { id: JSON.rawJSON(id), invalidInteger, method: method as string, params: params as Params };
 }
 
 function send(fields: Params) {
@@ -85,9 +94,9 @@ export function serve(driver: string, methods: string[],
       const n = read(4, true)?.readUInt32LE();
       if (n === undefined && ready) return;
       if (!n || n > limit) throw new Error("invalid frame size");
-      const { id, method, params: p } = request(read(n)!);
+      const { id, invalidInteger, method, params: p } = request(read(n)!);
       if (!ready) {
-        if (method !== "vdp.hello" || Object.keys(p).length !== 3 || p.version !== 1 ||
+        if (method !== "vdp.hello" || invalidInteger || Object.keys(p).length !== 3 || p.version !== 1 ||
             p.session !== session || typeof p.token !== "string" ||
             Buffer.byteLength(p.token) !== Buffer.byteLength(token) ||
             !timingSafeEqual(Buffer.from(p.token), Buffer.from(token))) {
@@ -101,16 +110,18 @@ export function serve(driver: string, methods: string[],
         continue;
       }
       try {
+        if (invalidInteger || method === "vdp.close" && Object.keys(p).length)
+          throw new Fault(-32602, "invalid parameters");
         if (method === "vdp.close") {
           ready = false;
           restore();
           send({ id, result: {} });
           return;
         }
-        send({ id, result: handle(method, p) });
+        send({ id, result: handle(method, p) ?? null });
       } catch (e) {
         if (!(e instanceof Fault)) throw e;
-        send({ id, error: { code: e.code, message: e.message } });
+        send({ id, error: { code: e.code, message: e.message || "driver error" } });
         if (!ready) { process.exitCode = 1; return; }
       }
     }

@@ -19,7 +19,10 @@ var errFrame = errors.New("vdp: invalid JSON-RPC frame")
 func (e *RPCError) Error() string { return fmt.Sprintf("vdp: %d: %s", e.Code, e.Message) }
 
 func (f Frame) validate() error {
-	if f.JSONRPC != "2.0" || len(f.ID) > 128 || len(f.Method) > 128 || strings.TrimSpace(f.Method) != f.Method {
+	if f.JSONRPC != "2.0" || len(f.ID) > 128 || !utf8.ValidString(f.Method) || len(f.Method) > 128 || strings.TrimSpace(f.Method) != f.Method {
+		return errFrame
+	}
+	if f.Result != nil && len(f.Result) == 0 {
 		return errFrame
 	}
 	if len(f.ID) > 0 && f.ID[0] != '"' {
@@ -28,7 +31,7 @@ func (f Frame) validate() error {
 		}
 	}
 	if f.Method != "" {
-		if f.Error != nil || f.Result != nil || len(f.Params) > 0 && f.Params[0] != '{' && f.Params[0] != '[' {
+		if f.Error != nil || f.Result != nil || len(f.Params) == 0 || f.Params[0] != '{' {
 			return errFrame
 		}
 	} else if len(f.ID) == 0 || f.Params != nil || (f.Result == nil) == (f.Error == nil) || f.Error != nil && f.Error.Message == "" {
@@ -38,50 +41,36 @@ func (f Frame) validate() error {
 }
 
 // DecodeFrame accepts one complete UTF-8 JSON object without its size prefix.
-// A key is consumed only once so parser-dependent aliases cannot shadow it.
+// Use the strict decoder for duplicate keys (including nested parameters),
+// exact field names, Unicode validity and the single-value requirement.
 func DecodeFrame(data []byte) (Frame, error) {
-	if len(data) == 0 || len(data) > MaxFrameBytes || !utf8.Valid(data) {
+	if len(data) == 0 || len(data) > MaxFrameBytes {
 		return Frame{}, errFrame
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	first, err := dec.Token()
-	if err != nil || first != json.Delim('{') {
+	// Preserve presence separately. A null or empty method must not turn a
+	// request into a response, nor can error:null stand in for an absent error.
+	var wire struct {
+		Frame
+		Method json.RawMessage `json:"method"`
+		Error  json.RawMessage `json:"error"`
+	}
+	if decode(data, &wire) != nil {
 		return Frame{}, errFrame
 	}
-	var f Frame
-	var seen uint8
-	for dec.More() {
-		key, err := dec.Token()
-		if err != nil {
-			return Frame{}, errFrame
-		}
-		var field any
-		var bit uint8
-		switch key {
-		case "jsonrpc":
-			field, bit = &f.JSONRPC, 1
-		case "id":
-			field, bit = &f.ID, 2
-		case "method":
-			field, bit = &f.Method, 4
-		case "params":
-			field, bit = &f.Params, 8
-		case "result":
-			field, bit = &f.Result, 16
-		case "error":
-			field, bit = &f.Error, 32
-		default:
-			return Frame{}, errFrame
-		}
-		if seen&bit != 0 || dec.Decode(field) != nil {
-			return Frame{}, errFrame
-		}
-		seen |= bit
-	}
-	end, err := dec.Token()
-	if err != nil || end != json.Delim('}') || len(bytes.Trim(data[dec.InputOffset():], " \t\r\n")) != 0 ||
-		seen&4 != 0 && f.Method == "" || seen&32 != 0 && f.Error == nil {
+	f := wire.Frame
+	if wire.Method != nil && (json.Unmarshal(wire.Method, &f.Method) != nil || f.Method == "") {
 		return Frame{}, errFrame
+	}
+	if wire.Error != nil {
+		var rpc struct {
+			Code    *int            `json:"code"`
+			Message string          `json:"message"`
+			Data    json.RawMessage `json:"data"`
+		}
+		if decode(wire.Error, &rpc) != nil || rpc.Code == nil {
+			return Frame{}, errFrame
+		}
+		f.Error = &RPCError{Code: *rpc.Code, Message: rpc.Message, Data: rpc.Data}
 	}
 	if err := f.validate(); err != nil {
 		return Frame{}, err
@@ -97,30 +86,48 @@ func ReadFrame(r io.Reader) (Frame, error) {
 	return readPayload(r, prefix)
 }
 
+// Only an EOF before the first header byte ends an idle session cleanly.
+func readRest(r io.Reader, b []byte) error {
+	_, err := io.ReadFull(r, b)
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
 func readPayload(r io.Reader, prefix [4]byte) (Frame, error) {
 	n := binary.LittleEndian.Uint32(prefix[:])
 	if n == 0 || n > MaxFrameBytes {
 		return Frame{}, errFrame
 	}
 	data := make([]byte, n)
-	if _, err := io.ReadFull(r, data); err != nil {
+	if err := readRest(r, data); err != nil {
 		return Frame{}, err
 	}
 	return DecodeFrame(data)
 }
 
 func WriteFrame(w io.Writer, f Frame) error {
+	if len(f.ID) > 128 || len(f.ID) > 0 && !jsontext.Value(f.ID).IsValid() {
+		return errFrame
+	}
+	if f.Method != "" && f.Params == nil {
+		f.Params = json.RawMessage("{}")
+	}
 	if err := f.validate(); err != nil {
 		return err
 	}
-	if len(f.ID)+len(f.Result)+len(f.Params) > MaxFrameBytes {
+	if len(f.ID)+len(f.Result)+len(f.Params) > MaxFrameBytes ||
+		f.Error != nil && len(f.Error.Message)+len(f.Error.Data) > MaxFrameBytes {
 		return errFrame
 	}
 	// IDs are bounded raw JSON. HTML escaping could expand a valid ID
 	// beyond the wire limit and make the reply unreadable by its sender.
 	var buf bytes.Buffer
 	buf.Write([]byte{0, 0, 0, 0})
-	if err := jsonv2.MarshalWrite(&buf, &f, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false), jsontext.EscapeForJS(false)); err != nil {
+	if err := jsonv2.MarshalWrite(&buf, &f, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false),
+		jsontext.EscapeForJS(false), jsontext.PreserveRawStrings(true),
+		jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false)); err != nil {
 		return err
 	}
 	data := buf.Bytes()

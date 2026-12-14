@@ -46,6 +46,17 @@ func failure(method string, hr uintptr) error {
 	return fmt.Errorf("audio: %s: HRESULT 0x%08x", method, uint32(hr))
 }
 
+// Never dispatch through a missing COM interface during device churn.
+func interfaceResult(method string, hr uintptr, v *object) error {
+	if int32(hr) < 0 {
+		return failure(method, hr)
+	}
+	if v == nil {
+		return fmt.Errorf("audio: %s returned no interface", method)
+	}
+	return nil
+}
+
 func (o *object) get(slot int, out unsafe.Pointer) int32 {
 	hr, _, _ := syscall.SyscallN(o.vt[slot], uintptr(unsafe.Pointer(o)), uintptr(out))
 	return int32(hr)
@@ -54,8 +65,8 @@ func (o *object) get(slot int, out unsafe.Pointer) int32 {
 func (o *object) query(iid *syscall.GUID) (*object, error) {
 	var v *object
 	hr, _, _ := syscall.SyscallN(o.vt[0], uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&v)))
-	if int32(hr) < 0 {
-		return nil, failure("QueryInterface", hr)
+	if err := interfaceResult("QueryInterface", hr, v); err != nil {
+		return nil, err
 	}
 	return v, nil
 }
@@ -86,8 +97,8 @@ func (o *object) each(visit func(*object) error) error {
 	for i := range count {
 		var item *object
 		hr, _, _ := syscall.SyscallN(o.vt[4], uintptr(unsafe.Pointer(o)), uintptr(i), uintptr(unsafe.Pointer(&item)))
-		if int32(hr) < 0 {
-			return failure("GetItem", hr)
+		if err := interfaceResult("GetItem", hr, item); err != nil {
+			return err
 		}
 		err := visit(item)
 		item.release()
@@ -130,9 +141,9 @@ func open(pid uint32) (mixer, error) {
 	}
 	w := &wasapi{pid: pid}
 	hr, _, _ = create.Call(uintptr(unsafe.Pointer(&clsEnumerator)), 0, 1, uintptr(unsafe.Pointer(&iidEnumerator)), uintptr(unsafe.Pointer(&w.devices)))
-	if int32(hr) < 0 {
+	if err := interfaceResult("MMDeviceEnumerator", hr, w.devices); err != nil {
 		coUninit.Call()
-		return nil, failure("MMDeviceEnumerator", hr)
+		return nil, err
 	}
 	if pid != 0 {
 		h, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, pid)
@@ -158,20 +169,21 @@ func (w *wasapi) discover() error {
 	var endpoints *object
 	// Enumerate all active render devices, including per-app output routes.
 	hr, _, _ := syscall.SyscallN(w.devices.vt[3], uintptr(unsafe.Pointer(w.devices)), 0, 1, uintptr(unsafe.Pointer(&endpoints)))
-	if int32(hr) < 0 {
-		return failure("EnumAudioEndpoints", hr)
+	if err := interfaceResult("EnumAudioEndpoints", hr, endpoints); err != nil {
+		return err
 	}
 	defer endpoints.release()
 	next := make(channels)
 	err := endpoints.each(func(device *object) error {
 		var manager, list *object
 		hr, _, _ := syscall.SyscallN(device.vt[3], uintptr(unsafe.Pointer(device)), uintptr(unsafe.Pointer(&iidManager)), 23, 0, uintptr(unsafe.Pointer(&manager)))
-		if int32(hr) < 0 {
-			return failure("Activate(IAudioSessionManager2)", hr)
+		if err := interfaceResult("Activate(IAudioSessionManager2)", hr, manager); err != nil {
+			return err
 		}
 		defer manager.release()
-		if hr := manager.get(5, unsafe.Pointer(&list)); hr < 0 {
-			return failure("GetSessionEnumerator", uintptr(hr))
+		status := manager.get(5, unsafe.Pointer(&list))
+		if err := interfaceResult("GetSessionEnumerator", uintptr(status), list); err != nil {
+			return err
 		}
 		defer list.release()
 		return list.each(func(item *object) error { return next.add(item, w.pid) })

@@ -2,14 +2,12 @@ const PALETTE = ["#ff6b6b", "#4ecdc4", "#ffd166", "#a78bfa", "#38bdf8", "#f472b6
 const REACTS = ["\u26a1", "\ud83d\udd25", "\u2728", "\ud83d\udc40"];
 const myColor = PALETTE[Math.floor(Math.random() * PALETTE.length)];
 const appLabel = voodoo.app || "app";
-
 function el(tag, cls, text) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
   if (text !== undefined) n.textContent = String(text);
   return n;
 }
-
 voodoo.style(`
   .vp-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 2147483645; overflow: hidden; }
   .vp-cursor { position: fixed; top: 0; left: 0; will-change: transform; pointer-events: none; display: flex; align-items: flex-start; gap: 4px; }
@@ -26,21 +24,18 @@ voodoo.style(`
   .vp-msgs { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; max-height: 84px; overflow: hidden; }
   .vp-msg { font-size: 11px; color: #dbeafe; background: rgba(255,255,255,.06); border-radius: 6px; padding: 3px 6px; word-break: break-word; }
 `);
-
 const overlay = voodoo.mount(el("div", "vp-overlay"));
 const hud = voodoo.mount(el("div", "vp-hud"));
 hud.setAttribute("data-voodoo-mod", "cursor-party");
 hud.setAttribute("data-peer-count", "1");
 hud.setAttribute("data-remote-cursors", "0");
 hud.setAttribute("data-last-chat", "");
-
 const topRow = el("div", "vp-row");
 const titleWrap = el("div");
 const dot = el("span", "vp-dot");
 dot.style.background = myColor;
 const titleTxt = el("span", "", appLabel + " · 1 peer");
 titleWrap.append(dot, titleTxt);
-
 const btnWrap = el("div", "vp-row");
 REACTS.forEach(function (emoji, idx) {
   const b = el("button", "vp-btn", emoji);
@@ -54,19 +49,21 @@ chatToggle.type = "button";
 chatToggle.title = "Toggle mini-chat (Alt+C)";
 btnWrap.appendChild(chatToggle);
 topRow.append(titleWrap, btnWrap);
-
 const msgsBox = el("div", "vp-msgs");
 const chatRow = el("form", "vp-chat");
 const chatInput = el("input");
 chatInput.type = "text";
+chatInput.maxLength = 280;
 chatInput.placeholder = "Say hi to peers... (Enter)";
 const sendBtn = el("button", "vp-btn", "Send");
 sendBtn.type = "submit";
 chatRow.append(chatInput, sendBtn);
 hud.append(topRow, msgsBox, chatRow);
-
 const room = voodoo.room("party", { name: appLabel, meta: { app: appLabel, color: myColor } });
-const cursors = new Map();
+const cursors = new Map(), bursts = new Map();
+function labelFor(value) {
+  return typeof value === "string" && value ? value.slice(0, 28) : "peer";
+}
 let lastNorm = { x: 0.5, y: 0.5 };
 
 function createCursorNode(color, label) {
@@ -89,20 +86,23 @@ function createCursorNode(color, label) {
 }
 
 function spawnBurst(nx, ny, emoji) {
+  if (!REACTS.includes(emoji) || !Number.isFinite(nx) || !Number.isFinite(ny) ||
+      nx < 0 || nx > 1 || ny < 0 || ny > 1 || bursts.size >= 32) return;
   const node = el("div", "vp-burst", emoji);
   node.style.left = Math.round(nx * Math.max(window.innerWidth || 800, 1)) + "px";
   node.style.top = Math.round(ny * Math.max(window.innerHeight || 600, 1)) + "px";
   node.style.opacity = "1";
   overlay.appendChild(node);
-  requestAnimationFrame(function () {
+  const frame = requestAnimationFrame(function () {
     node.style.transform = "translate3d(" + Math.round((Math.random() - 0.5) * 32) + "px, -54px, 0) scale(1.35)";
     node.style.opacity = "0";
   });
-  voodoo.timeout(function () { node.remove(); }, 900);
+  const timer = setTimeout(function () { node.remove(); bursts.delete(node); }, 900);
+  bursts.set(node, {frame, timer});
 }
 
 function pushChat(who, text) {
-  const clean = String(text || "").trim();
+  const clean = typeof text === "string" ? text.trim().slice(0, 280) : "";
   if (!clean) return;
   hud.setAttribute("data-last-chat", clean);
   msgsBox.appendChild(el("div", "vp-msg", who + ": " + clean));
@@ -129,21 +129,23 @@ room.on("peers", function (peers) {
   syncCounts();
 });
 room.on("cursor", function (data, msg) {
-  if (!data || !msg || !msg.from) return;
-  const x = Math.max(0, Math.min(1, Number(data.x) || 0));
-  const y = Math.max(0, Math.min(1, Number(data.y) || 0));
+  if (!Number.isFinite(data?.x) || !Number.isFinite(data?.y) ||
+      !msg?.from || msg.from === room.self?.id) return;
+  const x = Math.max(0, Math.min(1, data.x));
+  const y = Math.max(0, Math.min(1, data.y));
   let st = cursors.get(msg.from);
   if (!st) {
-    const color = String(data.color || "#38bdf8");
-    st = { el: createCursorNode(color, (data.app || "peer") + " · " + String(msg.from).slice(-4)), tx: x, ty: y, cx: x, cy: y };
+    if (cursors.size >= 32) return;
+    const color = PALETTE.includes(data.color) ? data.color : "#38bdf8";
+    st = { el: createCursorNode(color, labelFor(data.app) + " · " + String(msg.from).slice(-4)), tx: x, ty: y, cx: x, cy: y };
     cursors.set(msg.from, st);
     syncCounts();
   }
   st.tx = x;
   st.ty = y;
 });
-room.on("react", function (d) { if (d && d.emoji) spawnBurst(Number(d.x) || 0.5, Number(d.y) || 0.5, String(d.emoji)); });
-room.on("chat", function (d, m) { if (d && d.text) pushChat(d.app || (m && m.from) || "peer", d.text); });
+room.on("react", function (d) { if (d) spawnBurst(d.x, d.y, d.emoji); });
+room.on("chat", function (d, m) { if (d) pushChat(labelFor(d.app || m?.from), d.text); });
 
 let lastSent = 0;
 voodoo.listen(window, "pointermove", function (ev) {
@@ -186,4 +188,12 @@ function tick() {
   rafId = requestAnimationFrame(tick);
 }
 rafId = requestAnimationFrame(tick);
-voodoo.onCleanup(function () { cancelAnimationFrame(rafId); });
+voodoo.onCleanup(function () {
+  cancelAnimationFrame(rafId);
+  for (const {frame, timer} of bursts.values()) {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  }
+  bursts.clear();
+  cursors.clear();
+});

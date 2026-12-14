@@ -148,7 +148,7 @@ func (f *files) replace(ctx context.Context, id graph.NodeID, before sample, dat
 		key = rand.Text()
 	}
 	saved, tmp := ".voodoo-"+key+".prev", ".voodoo-"+key+".next"
-	file, err := f.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, before.mode)
+	file, err := f.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return sample{}, err
 	}
@@ -165,6 +165,11 @@ func (f *files) replace(ctx context.Context, id graph.NodeID, before sample, dat
 	if err == nil {
 		_, err = file.WriteString(data)
 	}
+	// Keep partial contents private, then restore the source permissions
+	// explicitly. A Unix umask can change the mode requested at creation.
+	if err == nil {
+		err = file.Chmod(before.mode)
+	}
 	if err == nil {
 		err = file.Sync()
 	}
@@ -172,7 +177,7 @@ func (f *files) replace(ctx context.Context, id graph.NodeID, before sample, dat
 		return sample{}, err
 	}
 	stage, err := f.read(tmp)
-	if err != nil || stage.Identity != identity || stage.data != data {
+	if err != nil || stage.Identity != identity || stage.data != data || stage.mode != before.mode {
 		return sample{}, errChanged
 	}
 	if r != nil {
@@ -185,7 +190,7 @@ func (f *files) replace(ctx context.Context, id graph.NodeID, before sample, dat
 			}
 		}()
 		linked, err := f.read(saved)
-		if err != nil || linked.stamp != before.stamp {
+		if err != nil || linked.stamp != before.stamp || linked.mode != before.mode {
 			return sample{}, errChanged
 		}
 	}

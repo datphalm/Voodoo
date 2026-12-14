@@ -72,6 +72,7 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
       editBlock();
       validate();
     } else if (next === "trace") {
+      setTrace(trace);
       if (target) refreshTrace();
     } else if (next === "shader") {
       if (inspected) refreshShader();
@@ -327,7 +328,7 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
     state.textContent = data.recording ? "Recording" : events.length ? "Stopped" : "Idle";
     state.className = data.recording ? "tag good" : "tag";
     get("trace-stats").textContent = events.length + " events  ·  " + spans.length + " spans  ·  " + (data.dropped || 0) + " dropped. Edges show timing correlations.";
-    const key = [events.length, events.at(-1)?.id, events.at(-1)?.count, events.at(-1)?.at, data.dropped].join("/");
+    const key = [data.recording, events.length, events.at(-1)?.id, events.at(-1)?.count, events.at(-1)?.at, data.dropped].join("/");
     if (key === traceKey) return;
     traceKey = key;
     if (!events.some(e => e.id === pinnedEvent)) {
@@ -391,15 +392,30 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
     get("trace-manifest").textContent = replayable ? "Compile this event to preview a Wish manifest." : "Choose a replayable bus event or reversible graph mutation.";
   }
   get("trace-filter").oninput = drawTrace;
-  get("trace-start").onclick = () => run(send("trace/start", {window: Number(get("trace-window").value) * 1e6}), () => {
-    setTrace({recording: true});
-    refreshTrace();
-  });
-  get("trace-stop").onclick = () => run(send("trace/stop"), data => {
+  async function record(start) {
+    const current = generation;
+    // Ignore any snapshot issued before the command. The backend can take
+    // time to attach, and a second click must not issue a duplicate request.
     clearTimeout(poll);
     traceRequest++;
-    setTrace({...data, recording: false});
-  });
+    get("trace-start").disabled = get("trace-stop").disabled = get("trace-window").disabled = true;
+    get("trace-state").textContent = start ? "Starting…" : "Stopping…";
+    try {
+      const data = start ? await send("trace/start", {window: Number(get("trace-window").value) * 1e6}) : await send("trace/stop");
+      if (current !== generation) return;
+      clearTimeout(poll);
+      traceRequest++;
+      setTrace(start ? {recording: true} : {...data, recording: false});
+      if (start) refreshTrace();
+    } catch (err) {
+      if (current !== generation) return;
+      report(err);
+      setTrace(trace);
+      refreshTrace();
+    }
+  }
+  get("trace-start").onclick = () => record(true);
+  get("trace-stop").onclick = () => record(false);
   get("trace-save").onclick = () => download("trace.json", JSON.stringify(trace, null, 2));
   get("trace-wish").onclick = () => {
     const event = selectedEvent;
@@ -544,7 +560,9 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
   }
   get("shader-inspect").onclick = () => refreshShader();
   get("shader-reload").onclick = () => confirmDialog("Reload the target?", "Capture shader sources before the page runs. Unsaved page state may be lost.", "Reload", async () => {
+    const version = generation;
     await send("shader/install", {reload: true});
+    if (version !== generation) return;
     passes.clear();
     if (panel === "shader") {
       clearTimeout(poll);

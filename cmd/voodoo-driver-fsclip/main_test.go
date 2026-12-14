@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
@@ -128,7 +130,7 @@ func TestVDP(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer c.Close()
-			if h := c.Welcome(); h.Driver != "fsclip" || h.Version != 1 || len(h.Capabilities) != 5 {
+			if h := c.Welcome(); h.Driver != "fsclip" || h.Version != 1 || len(h.Capabilities) != 6 || h.Capabilities[3].Name != vdp.MethodUnsubscribe {
 				t.Fatal(h)
 			}
 			bus := make(chan graph.Event, 16)
@@ -176,6 +178,94 @@ func TestVDP(t *testing.T) {
 			}
 			if b, err := os.ReadFile(path); err != nil || string(b) != "base" {
 				t.Fatalf("close: %q %v", b, err)
+			}
+		})
+	}
+}
+
+func TestDriverShutdownRestoresWrites(t *testing.T) {
+	modes := []string{"eof", "truncated", "broken-output"}
+	if runtime.GOOS != "windows" {
+		modes = append(modes, "interrupt", "terminate")
+	}
+	for _, mode := range modes {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "note.txt")
+			if err := os.WriteFile(path, []byte("base"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			h, err := vdp.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "--path", path, "--write")
+			cmd.Env = append(cmd.Environ(), "VOODOO_FSCLIP_CHILD=1", "VOODOO_VDP_OWNED=", "VOODOO_VDP_SESSION="+h.Session, "VOODOO_VDP_TOKEN="+h.Token)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			in, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					cancel()
+					_ = cmd.Wait()
+				}
+			}()
+			request := func(id, method string, args any) {
+				t.Helper()
+				params, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := vdp.WriteFrame(in, vdp.Frame{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: params}); err != nil {
+					t.Fatal(err)
+				}
+				resp, err := vdp.ReadFrame(out)
+				if err != nil || resp.Error != nil || string(resp.ID) != id {
+					t.Fatal(resp.Error, err)
+				}
+			}
+			request("1", vdp.MethodHello, h)
+			request("2", vdp.MethodWrite, graph.Write{Cell: graph.CellRef{Node: "file/note.txt", Name: "text"}, Value: json.RawMessage(`"changed"`)})
+			if b, err := os.ReadFile(path); err != nil || string(b) != "changed" {
+				t.Fatal(string(b), err)
+			}
+			switch mode {
+			case "eof":
+				err = in.Close()
+			case "truncated":
+				if _, err = in.Write([]byte{5, 0, 0, 0}); err == nil {
+					err = in.Close()
+				}
+			case "broken-output":
+				if err = out.Close(); err == nil {
+					err = vdp.WriteFrame(in, vdp.Frame{JSONRPC: "2.0", ID: json.RawMessage("3"), Method: vdp.MethodQuery})
+				}
+			case "interrupt":
+				err = cmd.Process.Signal(os.Interrupt)
+			case "terminate":
+				err = cmd.Process.Signal(syscall.SIGTERM)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = cmd.Wait()
+			wantFailure := mode == "truncated" || mode == "broken-output"
+			if ctx.Err() != nil || (err != nil) != wantFailure || bytes.Contains(stderr.Bytes(), []byte(h.Token)) {
+				t.Fatalf("shutdown: %v, context: %v, stderr: %s", err, ctx.Err(), stderr.String())
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != "base" {
+				t.Fatal("rollback", string(b), err)
 			}
 		})
 	}

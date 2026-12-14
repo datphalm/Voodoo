@@ -188,7 +188,7 @@ dialog p { margin: 10px 0 24px; overflow-wrap: anywhere; }
   aside .brand { height: 48px; }
   .sidebar-end { display: none; }
   #logout { display: inline-flex !important; }
-  nav { display: flex; padding: 0 10px 10px; overflow: auto; }
+  nav { display: flex; padding: 0 10px 10px; overflow: auto; overscroll-behavior-inline: contain; }
   nav button { flex: none; padding: 7px 10px; gap: 6px; }
   header { height: 50px; padding: 0 14px; gap: 6px; }
   .content { padding: 16px; }
@@ -198,6 +198,10 @@ dialog p { margin: 10px 0 24px; overflow-wrap: anywhere; }
   .graph-grid .scroll { min-height: 180px; max-height: 420px; }
 }
 @media (max-width: 680px) {
+  header .scope select { flex: 1; min-width: 0; }
+  .heading { flex-wrap: wrap; }
+  #feedback { text-align: left; }
+  .bar > *, .bar label > input { max-width: 100%; }
   .overview { grid-template-columns: minmax(0,1fr); }
   .bar, .item { padding: 12px; gap: 8px; }
   .bar .filter { order: 5; flex-basis: 100%; max-width: none; }

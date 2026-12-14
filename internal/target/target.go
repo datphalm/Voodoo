@@ -399,12 +399,17 @@ type Driver interface {
 
 func DataDir() string {
 	if runtime.GOOS == "windows" {
-		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
+		if dir := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(dir) {
 			return filepath.Join(dir, "voodoo")
 		}
 	}
-	if dir, err := os.UserConfigDir(); err == nil && dir != "" {
+	if dir, err := os.UserConfigDir(); err == nil && filepath.IsAbs(dir) {
 		return filepath.Join(dir, "voodoo")
+	}
+	// A relative XDG_CONFIG_HOME is invalid. Use the XDG default instead
+	// of moving session and journal state into a shared temporary folder.
+	if home := os.Getenv("HOME"); runtime.GOOS == "linux" && filepath.IsAbs(home) {
+		return filepath.Join(home, ".config", "voodoo")
 	}
 	return filepath.Join(os.TempDir(), "voodoo")
 }

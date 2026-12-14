@@ -51,6 +51,7 @@ function Get-NoteSha256Hex([byte[]] $Bytes) {
 
 $mod = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../mods/notepad-multiplayer')).Path
 if ($Room) { $Room = (Resolve-Path -LiteralPath $Room).Path }
+$null = Invoke-Voodoo $Voodoo @('verify', $mod)
 $note = @(
     'FIELD NOTES     /     FRIDAY'
     ''
@@ -76,7 +77,7 @@ try {
     } else {
         $roomInfo = Invoke-Voodoo $Voodoo @('relay', 'status', '--credentials')
         if ($roomInfo.url -notmatch '^ws://127\.0\.0\.1:[0-9]+$' -or
-            $roomInfo.code -notmatch '^[A-Z0-9]{6}$' -or !$roomInfo.roomToken) {
+            $roomInfo.code -cnotmatch '^[A-Z0-9]{6}$' -or $roomInfo.roomToken -cnotmatch '^v1\.[A-Za-z0-9_-]{43}$') {
             throw 'The local room did not return a scoped invitation.'
         }
         $deadline = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($Seconds + 10))
@@ -118,8 +119,8 @@ try {
     if ($peer) { $peer.Dispose() }
     if ($deadline) { $deadline.Dispose() }
     if ($active -and ($AutoUndo -or !$success)) {
-        $null = Invoke-Voodoo $Voodoo @('undo', 'notepad-multiplayer')
+        $null = Invoke-Voodoo $Voodoo @('undo', '--mod', 'notepad-multiplayer', '--app', 'local')
     } elseif ($active) {
-        Write-Host 'Undo with voodoo undo notepad-multiplayer'
+        Write-Host 'Undo with voodoo undo --mod notepad-multiplayer --app local'
     }
 }

@@ -112,6 +112,35 @@ func TestBusAddressAndCancel(t *testing.T) {
 	}
 }
 
+func TestSessionBusRuntimeDirectory(t *testing.T) {
+	for _, tc := range []struct{ dir, session, explicit, want string }{
+		{"/run/user/501", "", "", "/run/user/501/bus"},
+		{"/runtime with spaces/percent%,semi;colon", "", "", "/runtime with spaces/percent%,semi;colon/bus"},
+		{"relative", "", "", "/run/user/42/bus"},
+		{"", "", "", "/run/user/42/bus"},
+		{"/runtime", "unix:path=/explicit/session", "", "/explicit/session"},
+		{"/runtime", "unix:path=/explicit/session", "unix:abstract=atspi", "@atspi"},
+	} {
+		t.Setenv("XDG_RUNTIME_DIR", tc.dir)
+		var got string
+		_, err := dial(t.Context(), tc.session, tc.explicit, 42, func(_ context.Context, path string) (net.Conn, error) {
+			got = path
+			return nil, io.EOF
+		})
+		if !errors.Is(err, io.EOF) || got != tc.want {
+			t.Errorf("dir %q: dialed %q, want %q (%v)", tc.dir, got, tc.want, err)
+		}
+	}
+}
+
+func TestBusAddressRequiresSingleEndpoint(t *testing.T) {
+	for _, bad := range []string{"unix:path=/tmp/a,abstract=b", "unix:abstract=x,path=/tmp/b", "unix:path=/a,path=/b", "unix:abstract=x,abstract=y"} {
+		if _, err := unixAddress(bad); err == nil {
+			t.Errorf("accepted ambiguous address %q", bad)
+		}
+	}
+}
+
 func TestAuthRejectsBadServer(t *testing.T) {
 	for _, answer := range []string{"REJECTED EXTERNAL\r\n", "OK zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\r\n", ""} {
 		left, right := net.Pipe()
@@ -289,6 +318,38 @@ func TestWireToAccessibleTree(t *testing.T) {
 	}
 	if _, err := bus.Tree(ctx, "uia", 88, 2, 8); err == nil {
 		t.Fatal("missing PID accepted")
+	}
+}
+
+func TestErrorReplySource(t *testing.T) {
+	for _, sender := range []string{":1.2", ":1.3", busName, ""} {
+		left, right := net.Pipe()
+		bus := &Bus{conn: left, reader: bufio.NewReader(left)}
+		done := make(chan error, 1)
+		go func() {
+			defer right.Close()
+			if _, err := Read(right); err != nil {
+				done <- err
+				return
+			}
+			reply := response(1, sender, "", nil)
+			reply.Type = failure
+			reply.fields = append(reply.fields, field{code: 4, kind: 's', text: "org.freedesktop.DBus.Error.UnknownObject"})
+			done <- respond(right, reply)
+		}()
+		_, err := bus.call(t.Context(), ":1.2", rootPath, accessible, "GetChildren")
+		bus.Close()
+		if sendErr := <-done; sendErr != nil {
+			t.Fatal(sendErr)
+		}
+		var remote remoteError
+		if sender == ":1.2" || sender == busName {
+			if !errors.As(err, &remote) {
+				t.Errorf("rejected valid error from %q: %v", sender, err)
+			}
+		} else if !errors.Is(err, errWire) {
+			t.Errorf("untrusted error from %q: %v", sender, err)
+		}
 	}
 }
 

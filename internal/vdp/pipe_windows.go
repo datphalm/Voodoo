@@ -21,6 +21,10 @@ var (
 	convertSDDL      = syscall.NewLazyDLL("advapi32.dll").NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
 )
 
+func stdioStream() (*stream, error) {
+	return newStream(os.Stdin, os.Stdout), nil
+}
+
 func pipePath(name string) (*uint16, error) {
 	suffix, ok := strings.CutPrefix(name, PipePrefix)
 	if !ok || !graph.ValidProviderID(suffix) {
@@ -147,7 +151,7 @@ func ServePipe(ctx context.Context, name string, h Hello, p graph.GraphProvider,
 	if p == nil {
 		return errors.New("vdp: missing provider")
 	}
-	defer func() { err = errors.Join(err, p.Close()) }()
+	defer closeProvider(p, &err)
 	if err := h.validate(); err != nil {
 		return err
 	}

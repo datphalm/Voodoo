@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -81,8 +83,18 @@ func (d *document) Rollback(_ context.Context, id string) error {
 	if id != strconv.FormatUint(d.rev-1, 10) {
 		return errors.New("rollback order")
 	}
-	if err := os.Rename(d.path+id, d.path); err != nil {
-		return err
+	// Match target.AtomicWriteFile's bounded wait for a Windows reader
+	// that briefly denies delete sharing. Retry only this snapshot rename.
+	const sharingViolation = syscall.Errno(32)
+	for attempt := 0; ; attempt++ {
+		err := os.Rename(d.path+id, d.path)
+		if err == nil {
+			break
+		}
+		if runtime.GOOS != "windows" || attempt == 3 || !(errors.Is(err, os.ErrPermission) || errors.Is(err, sharingViolation)) {
+			return err
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 	d.rev--
 	return nil
@@ -209,6 +221,11 @@ args='{"node":"item","name":"clear"}'`))
 		t.Fatal(err)
 	}
 	check(`"seed"`)
+	for _, receipt := range []string{"0", "1"} {
+		if _, err := os.Stat(d.path + receipt); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("rollback did not consume snapshot %s: %v", receipt, err)
+		}
+	}
 	if !d.closed || d.rev != 0 {
 		t.Fatal("provider still active")
 	}

@@ -335,7 +335,7 @@ func (p *Provider) change(ref graph.CellRef, before, after uint32) error {
 func (p *Provider) Write(ctx context.Context, w graph.Write) (graph.Effect, error) {
 	var effect graph.Effect
 	if !p.cfg.AllowWrite {
-		return effect, errors.New("audio: read-only session")
+		return effect, graph.ErrUnsupported
 	}
 	to, err := parseValue(w.Cell.Name, w.Value)
 	if err != nil {

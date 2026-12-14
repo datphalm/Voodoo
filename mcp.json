@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "voodoo": {
-      "command": "C:\\dev\\voodoo\\voodoo.exe",
+      "command": "voodoo",
       "args": ["mcp"],
       "tools": [
         "scan_apps",

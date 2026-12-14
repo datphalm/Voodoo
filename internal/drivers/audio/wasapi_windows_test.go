@@ -158,3 +158,25 @@ func TestNativeProvider(t *testing.T) {
 		t.Fatal("accepted invalid PID")
 	}
 }
+
+func TestMissingAudioInterface(t *testing.T) {
+	// Simulate an unavailable endpoint or control. The callbacks return
+	// success but leave their output interface pointers unset.
+	var slots [18]uintptr
+	slots[0] = syscall.NewCallback(func(*object, *syscall.GUID, **object) uintptr { return 0 })
+	slots[3] = syscall.NewCallback(func(*object, uintptr, uintptr, **object) uintptr { return 0 })
+	fake := &object{&slots}
+	if _, err := fake.query(&iidControl); err == nil {
+		t.Error("accepted nil control")
+	}
+	if err := interfaceResult("GetItem", 0, nil); err == nil {
+		t.Error("accepted nil item")
+	}
+	if err := interfaceResult("GetItem", 0x80070057, fake); err == nil {
+		t.Error("ignored failed HRESULT")
+	}
+	w := wasapi{devices: fake}
+	if err := w.discover(); err == nil {
+		t.Error("accepted nil endpoint list")
+	}
+}

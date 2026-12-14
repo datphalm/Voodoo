@@ -10,12 +10,15 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"voodoo/internal/graph"
 	"voodoo/internal/vdp"
 )
 
 const node = "workspace/counter"
+
+var rollbackDelay = flag.Duration("rollback-delay", 0, "simulate delayed cleanup")
 
 type counter struct {
 	mu       sync.Mutex
@@ -83,7 +86,14 @@ func (c *counter) Invoke(_ context.Context, a graph.Action) (graph.Effect, error
 	return c.set(c.value + 1), nil
 }
 
-func (c *counter) Rollback(_ context.Context, id string) error {
+func (c *counter) Rollback(ctx context.Context, id string) error {
+	if *rollbackDelay > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(*rollbackDelay):
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n, ok := c.receipts[id]

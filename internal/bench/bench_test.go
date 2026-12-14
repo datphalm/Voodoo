@@ -155,3 +155,44 @@ func BenchmarkRuntime(b *testing.B) {
 		})
 	}
 }
+
+// Keep allocation guards independent of CPU speed and disk or network timing.
+// Leave a little headroom for compiler and instrumentation differences.
+func TestAllocationBudgets(t *testing.T) {
+	ops, cleanup, err := workloads(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := cleanup(); err != nil {
+			t.Error(err)
+		}
+	}()
+	budgets := map[string]int{
+		"Graph selector · 128 nodes":             5,
+		"Stack transform · 3 mods":               10,
+		"Stack transform · 5 mods":               14,
+		"Stack transform · 10 mods":              24,
+		"Stack remove + reinstall · middle of 5": 26,
+		"Branch diff · 1 of 64 changed":          4,
+		"Trace snapshot + correlate · 96 events": 5,
+	}
+	for _, op := range ops {
+		limit, ok := budgets[op.name]
+		if !ok {
+			continue
+		}
+		n := testing.AllocsPerRun(50, func() {
+			if err := op.run(); err != nil {
+				t.Fatalf("%s: %v", op.name, err)
+			}
+		})
+		if n > float64(limit) {
+			t.Errorf("%s: %.0f allocations, budget %d", op.name, n, limit)
+		}
+		delete(budgets, op.name)
+	}
+	if len(budgets) != 0 {
+		t.Errorf("missing benchmark workloads: %v", budgets)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +28,14 @@ func browserApp(id, name, path string) target.App {
 }
 
 func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
-	apps := installedBrowsers()
-	browsers := browserList()
+	return scan(ctx, browserList())
+}
+
+func scan(ctx context.Context, browsers []browser) ([]target.App, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	apps := installedBrowsers(browsers)
 	listeners := cdp.Listeners()
 	owners := make(map[int]bool, len(listeners))
 	for _, pid := range listeners {
@@ -43,7 +50,7 @@ func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
 		var a *target.App
 		id := browserID(p.ExePath)
 		for _, b := range browsers {
-			if id != b.id {
+			if id != b.id || b.path == "" {
 				continue
 			}
 			idx := slices.IndexFunc(apps, func(app target.App) bool { return app.ID == b.id })
@@ -78,7 +85,7 @@ func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
 		profile := cdp.FlagValue(cmd, "--user-data-dir=")
 		portArg := cdp.FlagValue(cmd, "--remote-debugging-port=")
 		port, _ := strconv.Atoi(portArg)
-		if portArg == "0" && profile != "" && (a == nil || strings.EqualFold(profile, a.UserDataDir)) {
+		if portArg == "0" && profile != "" && (a == nil || samePath(profile, a.UserDataDir)) {
 			port = cdp.ActivePort(profile)
 		}
 		if listeners[port] != p.PID {
@@ -96,7 +103,7 @@ func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
 			apps = append(apps, target.App{ID: id, Name: family + " (" + exe + ")", Kind: target.KindChromium, ExePath: p.ExePath, UserDataDir: profile, ActivePort: port, Vectors: []string{"cdp"}, Running: []target.ProcInfo{{PID: p.PID, IsMain: true, CDPPort: port}}})
 			continue
 		}
-		isolated := profile != "" && strings.EqualFold(filepath.Clean(profile), a.UserDataDir)
+		isolated := profile != "" && samePath(profile, a.UserDataDir)
 		if !isolated {
 			port = 0
 		}
@@ -105,35 +112,41 @@ func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
 	return apps, nil
 }
 
+func samePath(a, b string) bool {
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
+}
+
 func Resolve(ctx context.Context, q string) (target.App, bool, error) {
 	id := browserID(q)
-	for _, b := range browserList() {
+	catalog := browserList()
+	for _, b := range catalog {
 		if !strings.EqualFold(q, b.id) && !strings.EqualFold(q, b.name) && id != b.id && !(b.id == "edge" && strings.EqualFold(q, "msedge")) {
 			continue
 		}
-		var path string
-		if id == b.id {
-			fi, err := os.Stat(q)
-			if err == nil && fi.Mode().IsRegular() {
-				path, err = filepath.Abs(q)
-				if err != nil {
-					return target.App{}, true, err
-				}
-			} else if q != filepath.Base(q) || !os.IsNotExist(err) {
+		// Bare names use installed browser discovery. Require an explicit
+		// directory to select an executable from the working directory.
+		if id == b.id && q != filepath.Base(q) {
+			path, err := filepath.Abs(q)
+			if err != nil {
+				return target.App{}, true, err
+			}
+			fi, err := os.Stat(path)
+			if err != nil || !fi.Mode().IsRegular() || runtime.GOOS != "windows" && fi.Mode().Perm()&0111 == 0 {
 				return target.App{}, true, fmt.Errorf("invalid browser executable %q", q)
 			}
+			// Scope process discovery to this installation, including
+			// browsers outside PATH and the standard application folders.
+			b.path = path
+			catalog = []browser{b}
 		}
-		apps, err := New().Scan(ctx)
+		apps, err := scan(ctx, catalog)
 		if err != nil {
 			return target.App{}, true, err
 		}
 		for _, app := range apps {
-			if app.ID == b.id && (path == "" || strings.EqualFold(path, app.ExePath)) {
+			if app.ID == b.id {
 				return app, true, nil
 			}
-		}
-		if path != "" {
-			return browserApp(b.id, b.name, path), true, nil
 		}
 		return target.App{}, true, fmt.Errorf("%s is not installed", b.name)
 	}
@@ -152,6 +165,10 @@ func (*Driver) Attach(ctx context.Context, app target.App, opts target.AttachOpt
 			return nil, fmt.Errorf("existing embedded CDP target requires --port %d without --isolated", app.ActivePort)
 		}
 	} else {
+		if !filepath.IsAbs(app.ExePath) || app.ID == "" || browserID(app.ExePath) != app.ID ||
+			!samePath(app.UserDataDir, cdp.ProfileDir(app.ID)) {
+			return nil, errors.New("expected a known Chromium executable and its isolated profile")
+		}
 		opts.Isolated = true
 	}
 	if opts.URL == "chrome://dino/" && (app.ID != "chrome" || !opts.Isolated) {
@@ -170,15 +187,8 @@ func (*Driver) Attach(ctx context.Context, app target.App, opts target.AttachOpt
 				return nil, errors.New("isolated profile is already running without a matching CDP endpoint")
 			}
 		}
-		if err := os.MkdirAll(app.UserDataDir, 0700); err != nil {
-			return nil, err
-		}
 		args := []string{"--user-data-dir=" + app.UserDataDir, "--no-first-run", "--no-default-browser-check", "--disable-background-mode", "about:blank"}
-		var err error
-		res, err = cdp.Launch(ctx, app, opts, app.UserDataDir, args, nil)
-		if err != nil {
-			return nil, err
-		}
+		return cdp.LaunchBrowser(ctx, app, opts, app.UserDataDir, args)
 	}
 	if opts.URL != "" || opts.Tab != "" {
 		if err := cdp.SelectTab(ctx, res, opts, false); err != nil {

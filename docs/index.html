@@ -16,7 +16,7 @@
   <header class="wrap mast">
     <a class="brand" href="#main"><img width="30" height="30" src="assets/mark.svg" alt="" />Voodoo</a>
     <nav aria-label="Main">
-      <a href="#architecture">Architecture</a><a href="#studio">Studio</a><a href="#showcase">Showcase</a><a href="#compare">Compare</a>
+      <a href="#architecture">Architecture</a><a href="#studio">Studio</a><a href="#showcase">Showcase</a><a href="#compare">Reference</a>
     </nav>
     <a class="repo" href="https://github.com/datphalm/Voodoo">GitHub <span aria-hidden="true">↗</span></a>
   </header>
@@ -24,7 +24,7 @@
   <main id="main">
     <section class="wrap hero" id="architecture" aria-labelledby="title">
       <div class="intro">
-        <p class="eyebrow"><span class="status-dot"></span> Voodoo v1.0.0 <span class="slash">/</span> Runtime tools</p>
+        <p class="eyebrow"><span class="status-dot"></span> Voodoo <span class="slash">/</span> Runtime tools</p>
         <h1 id="title">The runtime<br /><em>is yours.</em></h1>
         <p class="lead">Inspect a running app, wire its events to actions, and undo a single mod while the others keep running.</p>
         <div class="actions">
@@ -130,8 +130,8 @@
       <div class="wrap setup">
         <div>
           <p class="eyebrow">01 <span class="slash">/</span> Quickstart</p>
-          <h2 id="start-heading">Start in <br />30 seconds.</h2>
-          <p id="setup-note">From a fresh checkout with Go 1.27, run these commands in PowerShell to build Voodoo and verify your first package.</p>
+          <h2 id="start-heading">Build and<br />verify.</h2>
+          <p id="setup-note">From a checkout with Go 1.27, use PowerShell to build and verify your first package in a new pulse directory.</p>
         </div>
         <div class="terminal">
           <div class="bar">
@@ -206,8 +206,8 @@ args = '{"topic":"frame.slow"}'</code></pre>
       <div class="wrap section">
         <p class="eyebrow">03 <span class="slash">/</span> Showcase</p>
         <div class="section-head">
-          <h2 id="showcase-heading">Four live demos.</h2>
-          <p>Run a launcher from the repository root in PowerShell on Windows. The browser demos need Chrome.</p>
+          <h2 id="showcase-heading">Four local demos.</h2>
+          <p>Run a launcher from the repository root on Windows with PowerShell 7 and a local voodoo.exe build. Browser demos need Chrome.</p>
         </div>
         <div class="gallery">
           <article>
@@ -332,17 +332,17 @@ args = '{"topic":"frame.slow"}'</code></pre>
     </section>
 
     <section id="compare" class="wrap section" aria-labelledby="compare-heading">
-      <p class="eyebrow">04 <span class="slash">/</span> Comparison</p>
-      <h2 id="compare-heading">Choose by task.</h2>
+      <p class="eyebrow">04 <span class="slash">/</span> Reference</p>
+      <h2 id="compare-heading">Explore the project.</h2>
       <table>
-        <caption>Each project links to its own documentation.</caption>
-        <thead><tr><th>Project</th><th>What you work with</th><th>Typical task</th></tr></thead>
+        <caption>Each link opens a reference or example in the repository.</caption>
+        <thead><tr><th>Reference</th><th>What it covers</th><th>Start here</th></tr></thead>
         <tbody>
-          <tr><th scope="row"><a href="https://github.com/microsoft/playwright-mcp">Playwright MCP ↗</a></th><td>Browser pages and accessibility snapshots</td><td>Exercise a form or navigation flow.</td></tr>
-          <tr><th scope="row"><a href="https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md">Chrome DevTools MCP ↗</a></th><td>Chrome debugging tools</td><td>Inspect a request or record a performance trace.</td></tr>
-          <tr><th scope="row"><a href="https://windhawk.net/">Windhawk ↗</a></th><td>Windows programs and source-visible mods</td><td>Customize the behavior of the taskbar.</td></tr>
-          <tr><th scope="row"><a href="https://universal-modder.dev/">universal-modder ↗</a></th><td>PC games, agent skills, and engine playbooks</td><td>Build a game-specific mod with an agent.</td></tr>
-          <tr><th scope="row"><a href="https://github.com/datphalm/Voodoo">Voodoo ↗</a></th><td>Browser pages, native controls, and driver state</td><td>Connect events across apps and roll back a mod.</td></tr>
+          <tr><th scope="row"><a href="https://github.com/datphalm/Voodoo#get-started">Quickstart ↗</a></th><td>Installation and readiness</td><td>Run <code>voodoo doctor</code>.</td></tr>
+          <tr><th scope="row"><a href="https://github.com/datphalm/Voodoo/blob/main/mcp.json">MCP tools ↗</a></th><td>Tools for coding agents</td><td>Ask for a <code>doctor_report</code>.</td></tr>
+          <tr><th scope="row"><a href="VDP_V1_SPEC.md">VDP v1 ↗</a></th><td>Driver protocol and framing</td><td>Read the handshake example.</td></tr>
+          <tr><th scope="row"><a href="https://github.com/datphalm/Voodoo/blob/main/benchmarks/RESULTS.md">Benchmarks ↗</a></th><td>Local operations and timings</td><td>Check what each measurement includes.</td></tr>
+          <tr><th scope="row"><a href="https://github.com/datphalm/Voodoo/blob/main/DISCLAIMER.md">Recovery ↗</a></th><td>Scope and rollback limits</td><td>Review which effects can persist.</td></tr>
         </tbody>
       </table>
     </section>

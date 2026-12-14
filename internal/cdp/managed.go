@@ -100,6 +100,7 @@ func NewManaged(ctx context.Context, s target.Session, req InstallRequest, sc *s
 		return nil, err
 	}
 	s.KeeperClaim = id
+	ls.owner = id
 	if err := s.RegisterKeeper(); err != nil {
 		_ = ls.Close()
 		return nil, errors.Join(err, finishClaim(id, false))
@@ -223,10 +224,10 @@ func (m *Managed) Intercepts(ctx context.Context, action, name string) ([]Interc
 }
 
 func (m *Managed) Close() (int, error) {
-	m.owner.ClearKeeper()
 	expected := len(m.live.clonePages())
 	n := m.live.finish(true)
-	return n, finishClaim(m.claim, n < expected || expected == 0 && len(m.stack) > 0)
+	m.owner.ClearKeeper()
+	return n, finishClaim(m.claim, m.live.partial.Load() || n < expected || expected == 0 && len(m.stack) > 0)
 }
 
 func managedIntercepts(ctx context.Context, s target.Session, action, name string) ([]InterceptStatus, error) {

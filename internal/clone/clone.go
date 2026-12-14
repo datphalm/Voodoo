@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"voodoo/internal/sandbox"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
 )
@@ -354,53 +355,9 @@ func stripDOMNode(n *target.DOMNode) *target.DOMNode {
 	return out
 }
 
-func redactURL(raw string) string {
-	if raw == "" || !strings.ContainsAny(raw, "?#") {
-		return raw
-	}
-	mainPart, frag, hasFrag := strings.Cut(raw, "#")
-	if base, q, hasQ := strings.Cut(mainPart, "?"); hasQ {
-		mainPart = base + "?" + redactPairs(q)
-	}
-	if hasFrag && strings.Contains(frag, "=") {
-		frag = redactPairs(frag)
-	}
-	if hasFrag {
-		return mainPart + "#" + frag
-	}
-	return mainPart
-}
+func redactURL(raw string) string { return sandbox.RedactURL(raw) }
 
-func redactPairs(rawQuery string) string {
-	parts := strings.Split(rawQuery, "&")
-	changed := false
-	for i, part := range parts {
-		k, v, hasEq := strings.Cut(part, "=")
-		if !hasEq {
-			continue
-		}
-		dk, err := url.QueryUnescape(k)
-		if err != nil {
-			dk = k
-		}
-		lower := strings.ToLower(strings.TrimSpace(dk))
-		sensitive := false
-		for _, word := range []string{"token", "secret", "key", "auth", "pass", "sig", "ticket", "code", "session", "nonce", "jwt", "bearer"} {
-			if strings.Contains(lower, word) {
-				sensitive = true
-				break
-			}
-		}
-		if sensitive || (len(v) > 48 && !strings.Contains(v, " ")) {
-			parts[i] = k + "=<redacted>"
-			changed = true
-		}
-	}
-	if !changed {
-		return rawQuery
-	}
-	return strings.Join(parts, "&")
-}
+func redactPairs(query string) string { return sandbox.RedactQuery(query) }
 
 func renderHTML(bp Blueprint, compactJSON string) string {
 	safeJSON := strings.ReplaceAll(compactJSON, "</", "<\\/")
@@ -486,7 +443,7 @@ func renderHTML(bp Blueprint, compactJSON string) string {
     </div>
     <div class="conn">
       <input id="sc-url" type="text" placeholder="http://127.0.0.1:17890" aria-label="Sidecar URL" />
-      <input id="sc-token" type="password" placeholder="Sidecar token (sessionStorage)" aria-label="Sidecar token" />
+      <input id="sc-token" type="password" placeholder="Sidecar token" autocomplete="off" aria-label="Sidecar token" />
       <button id="sc-connect" type="button">Ping Sidecar</button>
       <span id="sc-status" class="pill">disconnected</span>
     </div>
@@ -649,7 +606,8 @@ const cloneAppJS = `(async function () {
   document.getElementById("app-meta").textContent = (bp.viewport ? bp.viewport.join("x") : "") + " · " + (bp.endpoints ? bp.endpoints.length : 0) + " endpoints";
 
   urlInput.value = sessionStorage.getItem("voodoo.sidecar.url") || bp.sidecarUrl || "http://127.0.0.1:17890";
-  tokInput.value = sessionStorage.getItem("voodoo.sidecar.token") || "";
+  sessionStorage.removeItem("voodoo.sidecar.token");
+  tokInput.value = "";
 
   const stage = document.getElementById("layout-stage");
   for (const r of (bp.regions || [])) {
@@ -707,19 +665,24 @@ const cloneAppJS = `(async function () {
   function scCfg() {
     const u = urlInput.value.trim().replace(/\/+$/, "");
     const t = tokInput.value.trim();
+    const local = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(u);
+    if (!local || Number(local[1]) > 65535) {
+      statusPill.textContent = "Use the http://127.0.0.1:port from Sidecar status";
+      return { url: "", token: "" };
+    }
     sessionStorage.setItem("voodoo.sidecar.url", u);
-    if (t) sessionStorage.setItem("voodoo.sidecar.token", t);
-    else sessionStorage.removeItem("voodoo.sidecar.token");
     return { url: u, token: t };
   }
+
+  const localFetch = (url, options) => fetch(url, { ...options, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
 
   let busWS = null;
   function connectBus() {
     const cfg = scCfg();
     if (!cfg.url || !cfg.token) return;
     if (busWS) { try { busWS.close(); } catch (_) {} }
-    const wsURL = cfg.url.replace(/^http/i, "ws") + "/ws/bus?token=" + encodeURIComponent(cfg.token) + "&app=" + encodeURIComponent("clone-" + appId);
-    busWS = new WebSocket(wsURL);
+    const wsURL = cfg.url.replace(/^http/i, "ws") + "/ws/bus?app=" + encodeURIComponent("clone-" + appId);
+    busWS = new WebSocket(wsURL, ["voodoo.v1", "token." + cfg.token]);
     busWS.addEventListener("open", function () {
       const topic = document.getElementById("bus-topic").value.trim() || "*";
       busWS.send(JSON.stringify({ type: "subscribe", topic: topic }));
@@ -733,11 +696,11 @@ const cloneAppJS = `(async function () {
   async function pingSidecar() {
     const cfg = scCfg();
     if (!cfg.token) {
-      statusPill.textContent = "token required";
+      if (cfg.url) statusPill.textContent = "token required";
       return;
     }
     try {
-      const resp = await fetch(cfg.url + "/api/status", { headers: { "X-Voodoo-Token": cfg.token } });
+      const resp = await localFetch(cfg.url + "/api/status", { headers: { "X-Voodoo-Token": cfg.token } });
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || ("http " + resp.status));
       statusPill.textContent = "connected (rooms:" + data.rooms + " bus:" + data.busPeers + ")";
@@ -755,7 +718,7 @@ const cloneAppJS = `(async function () {
     if (!cfg.token) { out.textContent = "Enter Sidecar token in top bar first."; return; }
     out.textContent = "Relaying via sidecar...";
     try {
-      const resp = await fetch(cfg.url + "/api/relay", {
+      const resp = await localFetch(cfg.url + "/api/relay", {
         method: "POST",
         headers: { "X-Voodoo-Token": cfg.token, "Content-Type": "application/json" },
         body: JSON.stringify({ method: relayMethod.value, url: relayUrl.value.trim() })
@@ -779,7 +742,7 @@ const cloneAppJS = `(async function () {
   document.getElementById("state-save").addEventListener("click", async function () {
     const cfg = scCfg();
     if (!cfg.token) return;
-    const resp = await fetch(cfg.url + "/api/state/" + encodeURIComponent(appId) + "/clone-shell", {
+    const resp = await localFetch(cfg.url + "/api/state/" + encodeURIComponent(appId) + "/clone-shell", {
       method: "PUT",
       headers: { "X-Voodoo-Token": cfg.token, "Content-Type": "application/json" },
       body: JSON.stringify({ data: { relayUrl: relayUrl.value, savedAt: new Date().toISOString() } })
@@ -791,7 +754,7 @@ const cloneAppJS = `(async function () {
   document.getElementById("state-load").addEventListener("click", async function () {
     const cfg = scCfg();
     if (!cfg.token) return;
-    const resp = await fetch(cfg.url + "/api/state/" + encodeURIComponent(appId) + "/clone-shell", {
+    const resp = await localFetch(cfg.url + "/api/state/" + encodeURIComponent(appId) + "/clone-shell", {
       headers: { "X-Voodoo-Token": cfg.token }
     });
     if (!resp.ok) { stateRev.textContent = "none"; return; }

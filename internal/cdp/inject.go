@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -44,6 +45,7 @@ type attachedPage struct {
 
 type liveSession struct {
 	appID, tabID, navURL string
+	owner                string
 	browser              bool
 	managed              bool
 	isolatedChrome       bool
@@ -94,16 +96,29 @@ func startLiveSession(ctx context.Context, k keeperConfig, bundle string, sc *si
 	return ls, nil
 }
 
-func (ls *liveSession) Close() error {
+// Stop admitting page attachments and reloads before taking the final page
+// snapshot. In-flight workers still need the connection to unwind.
+func (ls *liveSession) stopWorkers() bool {
 	ls.mu.Lock()
 	if ls.closed {
 		ls.mu.Unlock()
-		return nil
+		return false
 	}
 	ls.closed = true
 	ls.mu.Unlock()
 	ls.cancel()
 	ls.wg.Wait()
+	return true
+}
+
+func (ls *liveSession) Close() error {
+	if !ls.stopWorkers() {
+		return nil
+	}
+	return ls.closeConnection()
+}
+
+func (ls *liveSession) closeConnection() error {
 	if ls.fetch != nil {
 		ls.fetch.close()
 	}
@@ -180,8 +195,18 @@ func (ls *liveSession) removeDocScript(ctx context.Context, sessionID, scriptID 
 
 func (ls *liveSession) Reload(ctx context.Context, newBundle string) (int, error) {
 	ls.mu.Lock()
+	if ls.closed {
+		ls.mu.Unlock()
+		return 0, errors.New("page session is closing")
+	}
+	ls.wg.Add(1)
 	ls.bundle = newBundle
 	ls.mu.Unlock()
+	defer ls.wg.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(ls.ctx, cancel)
+	defer stop()
 
 	var firstErr error
 	okCount := 0
@@ -210,18 +235,21 @@ func (ls *liveSession) Reload(ctx context.Context, newBundle string) (int, error
 }
 
 func (ls *liveSession) finish(undo bool) int {
+	if !ls.stopWorkers() {
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	restored := 0
 	for _, p := range ls.clonePages() {
 		ls.removeDocScript(ctx, p.SessionID, p.ScriptID)
-		if !undo || evalScript(ctx, ls.client, p.SessionID, teardownExpr, nil) == nil {
+		if !undo || evalScript(ctx, ls.client, p.SessionID, ownedTeardown(ls.owner), nil) == nil {
 			restored++
 		} else {
 			ls.partial.Store(true)
 		}
 	}
-	_ = ls.Close()
+	_ = ls.closeConnection()
 	return restored
 }
 
@@ -323,12 +351,20 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 	}
 
 	attached := false
+	var scriptID string
 	defer func() {
 		if attached {
 			return
 		}
 		cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 		defer stop()
+		if scriptID != "" {
+			// Evaluation may have succeeded even when the reply was lost.
+			ls.removeDocScript(cleanup, sid, scriptID)
+			if err := evalScript(cleanup, ls.client, sid, ownedTeardown(ls.owner), nil); err != nil {
+				ls.partial.Store(true)
+			}
+		}
 		if ls.fetch != nil {
 			ls.fetch.sessions.Delete(sid)
 			_ = ls.client.Call(cleanup, sid, "Fetch.disable", nil, nil)
@@ -365,7 +401,7 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 		}
 	}
 
-	scriptID, err := ls.addDocScript(callCtx, sid, bundle)
+	scriptID, err = ls.addDocScript(callCtx, sid, bundle)
 	if err != nil {
 		ls.failed(err)
 		return
@@ -385,8 +421,6 @@ func (ls *liveSession) attachTarget(info target.CDPTarget, bundle string) {
 		_ = evalScript(callCtx, ls.client, sid, "delete window.__voodooDinoHost", nil)
 	}
 	if err != nil {
-		ls.removeDocScript(callCtx, sid, scriptID)
-
 		ls.failed(err)
 		return
 	}
@@ -495,6 +529,30 @@ func directCDPTeardown(ctx context.Context, res *target.AttachResult, tabID, cla
 	return restored, failure
 }
 
+func keeperRequestAllowed(r *http.Request, addr, token string) bool {
+	if r.Method != http.MethodPost || r.Host != addr || r.URL.IsAbs() || r.URL.Host != "" ||
+		r.ContentLength != 0 || r.URL.ForceQuery {
+		return false
+	}
+	for name := range r.Header {
+		if name == "Origin" || strings.HasPrefix(name, "Sec-Fetch-") {
+			return false
+		}
+	}
+	values := r.Header.Values("X-Voodoo-Token")
+	if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(token)) != 1 {
+		return false
+	}
+	// Native intercept management uses only action and name as query keys.
+	if r.URL.RawQuery != "" {
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if r.URL.Path != "/intercepts" || err != nil || len(q) != 2 || len(q["action"]) != 1 || len(q["name"]) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
 func startKeeperServer(ls *liveSession) (string, string, func(), <-chan struct{}, *atomic.Bool, error) {
 	var rawTok [16]byte
 	if _, err := rand.Read(rawTok[:]); err != nil {
@@ -512,8 +570,12 @@ func startKeeperServer(ls *liveSession) (string, string, func(), <-chan struct{}
 
 	srv := &http.Server{
 		ReadHeaderTimeout: time.Second,
+		ReadTimeout:       2 * time.Second,
+		WriteTimeout:      8 * time.Second,
+		IdleTimeout:       10 * time.Second,
+		MaxHeaderBytes:    8 << 10,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || r.Header.Get("X-Voodoo-Token") != token {
+			if !keeperRequestAllowed(r, ln.Addr().String(), token) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}

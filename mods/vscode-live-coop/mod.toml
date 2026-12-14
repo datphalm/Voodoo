@@ -1,0 +1,12 @@
+[mod]
+id = "vscode-live-coop"
+name = "VS Code Live Co-op"
+version = "1.0.0"
+description = "Co-edit a temporary scratchpad in two VS Code workbenches over a local relay. No files are read or changed."
+entry = "mod.js"
+targets = ["code"]
+capabilities = ["room"]
+
+[anchors]
+selectors = ["body"]
+globals = ["WebSocket"]

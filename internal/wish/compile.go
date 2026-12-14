@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -35,6 +35,9 @@ type Spec struct {
 }
 
 type Bundle struct{ Manifest []byte }
+
+// Applying a compiled package must check its lock even without --lock.
+const lockRequirement = "\n[lock]\nrequired = true\n"
 
 type arguments struct {
 	Node  graph.NodeID    `json:"node,omitempty"`
@@ -101,6 +104,17 @@ func (spec Spec) selectNode(ctx context.Context, p graph.GraphProvider) (graph.N
 }
 
 func Compile(ctx context.Context, spec Spec, p graph.GraphProvider) (*Bundle, error) {
+	b, err := render(ctx, spec, p)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := modpkg.ParseManifest(b.Manifest); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func render(ctx context.Context, spec Spec, p graph.GraphProvider) (*Bundle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -165,11 +179,8 @@ action = %s
 		fmt.Fprintf(&out, "selector = %s\n", quote(spec.Selector))
 	}
 	fmt.Fprintf(&out, "args = %s\n", quote(string(data)))
-	manifest := []byte(out.String())
-	if _, err := modpkg.ParseManifest(manifest); err != nil {
-		return nil, err
-	}
-	return &Bundle{Manifest: manifest}, nil
+	out.WriteString(lockRequirement)
+	return &Bundle{Manifest: []byte(out.String())}, nil
 }
 
 func validate(s *Spec) error {
@@ -183,7 +194,7 @@ func validate(s *Spec) error {
 	}
 	switch s.Action {
 	case "bus.publish":
-		if s.Topic == "" || len(s.Topic) > 128 || s.Name != "" || s.Selector != "" || s.Value == nil || s.Expect != nil || s.Args != nil {
+		if s.Topic == "" || len(s.Topic) > 128 || strings.ContainsAny(s.Topic, "*\r\n") || s.Name != "" || s.Selector != "" || s.Value == nil || s.Expect != nil || s.Args != nil {
 			return errors.New("publish requires topic and value")
 		}
 	case "graph.invoke":
@@ -196,6 +207,13 @@ func validate(s *Spec) error {
 		}
 	default:
 		return errors.New("unsupported wish action")
+	}
+	if s.Selector != "" {
+		// A preselected snapshot can contain only the leaf of a selector.
+		// Check syntax even when Compile doesn't need to query a provider.
+		if _, err := graph.Filter(nil, graph.Selector{CSS: s.Selector}); err != nil {
+			return err
+		}
 	}
 	for _, field := range []*json.RawMessage{&s.Value, &s.Args, &s.Expect} {
 		if *field == nil {
@@ -253,13 +271,13 @@ func safePayload(v any, depth int) bool {
 }
 
 func canonicalJSON(raw []byte) ([]byte, error) {
-	if len(raw) > 64<<10 || !utf8.Valid(raw) {
-		return nil, errors.New("invalid JSON payload size or encoding")
+	if len(raw) > 64<<10 || !jsontext.Value(raw).IsValid() {
+		return nil, errors.New("invalid JSON payload size, encoding or duplicate key")
 	}
 	var value any
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if d.Decode(&value) != nil || d.Decode(new(any)) != io.EOF || !safePayload(value, 0) {
+	if d.Decode(&value) != nil || !safePayload(value, 0) {
 		return nil, errors.New("invalid or confidential JSON payload")
 	}
 	return json.Marshal(value)
@@ -297,14 +315,40 @@ func (b *Bundle) Write(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "mod.toml")
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	// The CLI hashes everything in this directory. Never bless an unrelated
+	// file, follow a destination link, or replace an existing lock.
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return errors.New("wish output must be a directory, not a link")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	d, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	_, err = d.ReadDir(1)
+	d.Close()
+	if err == nil {
+		// Preserve the exclusive create error for callers using os.IsExist.
+		return &os.PathError{Op: "write wish (output directory must be empty)", Path: dir, Err: os.ErrExist}
+	}
+	if !errors.Is(err, io.EOF) {
+		return err
+	}
+	f, err := root.OpenFile("mod.toml", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(b.Manifest)
 	if err = errors.Join(err, f.Close()); err != nil {
-		_ = os.Remove(path)
+		_ = root.Remove("mod.toml")
 	}
 	return err
 }

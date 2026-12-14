@@ -23,18 +23,21 @@ inline view get(const fields& f, view name) {
 }
 namespace detail {
 inline void check(bool ok) { if (!ok) throw invalid; }
-inline void utf8(view s) {
+inline void utf8(view s, bool method = false) {
     for (std::size_t i = 0; i < s.size();) {
         auto b = static_cast<unsigned char>(s[i++]);
-        if (b < 128) continue;
-        check(b >= 194 && b <= 244);
-        int n = b < 224 ? 1 : b < 240 ? 2 : 3;
-        unsigned cp = b & (0x7f >> (n+1));
-        for (int j = 0; j < n; j++) {
+        check(b < 128 || (b >= 194 && b <= 244));
+        unsigned n = b < 128 ? 0 : b < 224 ? 1 : b < 240 ? 2 : 3;
+        unsigned cp = n ? b & (0x7f >> (n+1)) : b;
+        for (unsigned j = 0; j < n; j++) {
             check(i < s.size() && (s[i] & 192) == 128);
             cp = (cp << 6) | (s[i++] & 63);
         }
         check((n < 2 || cp >= 2048) && (n < 3 || cp >= 65536) && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff));
+        if (method && (i == n+1 || i == s.size()))
+            check(!(cp == 32 || (cp >= 9 && cp <= 13) || cp == 0x85 || cp == 0xa0 || cp == 0x1680 ||
+                    (cp >= 0x2000 && cp <= 0x200a) || cp == 0x2028 || cp == 0x2029 ||
+                    cp == 0x202f || cp == 0x205f || cp == 0x3000));
     }
 }
 struct parser {
@@ -58,11 +61,9 @@ struct parser {
             if (!take("\\")) { out += s.front(); s.remove_prefix(1); continue; }
             check(!s.empty());
             if (!take("u")) {
-                auto i = view("\"\\/bfnrt").find(s.front());
-                check(i != view::npos);
+                auto i = view("\"\\/bfnrt").find(s.front()); check(i != view::npos);
                 out += "\"\\/\b\f\n\r\t"[i];
-                s.remove_prefix(1);
-                continue;
+                s.remove_prefix(1); continue;
             }
             auto cp = hex();
             if (cp >= 0xd800 && cp <= 0xdbff) {
@@ -85,12 +86,10 @@ struct parser {
         do {
             space(); auto key = str();
             check(punct(":") && f.size() < 4096);
-            space();
-            auto start = s; value(depth+1);
+            space(); auto start = s; value(depth+1);
             check(f.emplace(std::move(key), start.substr(0, start.size()-s.size())).second);
         } while (punct(","));
-        check(take("}"));
-        return f;
+        check(take("}")); return f;
     }
     void digits() {
         auto n = s.find_first_not_of("0123456789");
@@ -103,9 +102,8 @@ struct parser {
         if (s.starts_with('{')) { obj(depth); return; }
         if (take("[")) {
             if (punct("]")) return;
-            do { space(); value(depth+1); space(); } while (take(","));
-            check(take("]"));
-            return;
+            do { space(); value(depth+1); } while (punct(","));
+            check(take("]")); return;
         }
         if (take("true") || take("false") || take("null")) return;
         take("-"); if (!take("0")) digits();
@@ -114,20 +112,22 @@ struct parser {
     }
 };
 inline void send(view id, std::string result, int code = 0) {
+    if (!code) {
+        check(result.size() <= limit); utf8(result);
+        parser p{result}; p.space(); p.value(0); p.space(); check(p.s.empty());
+    }
     auto body = std::string(R"({"jsonrpc":"2.0","id":)") + std::string(id);
     if (id.empty()) body = R"({"jsonrpc":"2.0","method":"event.emit","params":)" + result + "}";
     else if (!code) body += R"(,"result":)" + result + "}";
     else body += R"(,"error":{"code":)" + std::to_string(code) + R"(,"message":")" + result + "\"}}";
     check(body.size() <= limit);
     for (int i = 0; i < 4; i++) std::cout.put(char(body.size() >> (8*i)));
-    std::cout << body << std::flush;
-    check(std::cout.good());
+    std::cout << body << std::flush; check(std::cout.good());
 }
 } // namespace detail
 inline fields object(view s) {
     detail::parser p{s}; auto f = p.obj(0);
-    p.space(); detail::check(p.s.empty());
-    return f;
+    p.space(); detail::check(p.s.empty()); return f;
 }
 inline void emit(view params) { object(params); detail::send({}, std::string(params)); }
 inline std::string text(view s) { return detail::parser{s}.str(); }
@@ -146,8 +146,7 @@ int serve(view driver, std::initializer_list<view> methods, Handler handle) {
               session.find_first_of("\r\n")==view::npos && token.find_first_of("\r\n")==view::npos);
         auto valid = [](view s) { return !s.empty() && s.size()<=128 && s!="." && s!=".." &&
             s.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")==view::npos; };
-        check(valid(driver));
-        std::string caps;
+        check(valid(driver)); std::string caps;
         for (auto m : methods) {
             check(valid(m));
             if (!caps.empty()) caps += ",";
@@ -161,10 +160,10 @@ int serve(view driver, std::initializer_list<view> methods, Handler handle) {
             std::string data(n, '\0');
             check(bool(std::cin.read(data.data(), n))); utf8(data);
             auto req = object(data), p = object(get(req,"params"));
-            auto method = text(get(req,"method"));
+            auto method = text(get(req,"method")); utf8(method, true);
             auto id = get(req,"id");
             check(req.size()==4 && text(get(req,"jsonrpc"))=="2.0" && !id.empty() && id.size()<=128 &&
-                !method.empty() && method.size()<=128 && method.front()>' ' && method.back()>' ');
+                !method.empty() && method.size()<=128);
             if (id.front()!='"') {
                 std::int64_t key{};
                 auto [end, ec] = std::from_chars(id.data(), id.data()+id.size(), key);
@@ -180,6 +179,7 @@ int serve(view driver, std::initializer_list<view> methods, Handler handle) {
                 send(id,R"({"version":1,"driver":")" + std::string(driver) + R"(","capabilities":[)" + caps + "]}");
                 continue;
             }
+            if (method=="vdp.close" && !p.empty()) { send(id,"invalid parameters",invalid); continue; }
             ready = method!="vdp.close";
             std::string result;
             try { result = handle(method,p); }
@@ -188,7 +188,7 @@ int serve(view driver, std::initializer_list<view> methods, Handler handle) {
                 if (!ready) return 1;
                 continue;
             }
-            send(id,result);
+            send(id,std::move(result));
             if (!ready) return 0;
         }
     } catch (...) {

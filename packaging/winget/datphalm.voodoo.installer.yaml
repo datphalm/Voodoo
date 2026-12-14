@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+
+PackageIdentifier: datphalm.voodoo
+PackageVersion: "@VERSION@"
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: voodoo.exe
+    PortableCommandAlias: voodoo
+  - RelativeFilePath: voodoo-driver-android.exe
+    PortableCommandAlias: voodoo-driver-android
+  - RelativeFilePath: voodoo-driver-audio.exe
+    PortableCommandAlias: voodoo-driver-audio
+  - RelativeFilePath: voodoo-driver-fsclip.exe
+    PortableCommandAlias: voodoo-driver-fsclip
+  - RelativeFilePath: voodoo-driver-sysmon.exe
+    PortableCommandAlias: voodoo-driver-sysmon
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/datphalm/Voodoo/releases/download/v@VERSION@/voodoo-windows-amd64.zip
+    InstallerSha256: "@WINDOWS_AMD64@"
+ManifestType: installer
+ManifestVersion: 1.10.0

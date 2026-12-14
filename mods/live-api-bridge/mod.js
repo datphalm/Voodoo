@@ -18,8 +18,20 @@ label.textContent = "QA BRIDGE";
 const status = document.createElement("span");
 status.id = id;
 status.setAttribute("role", "status");
+status.setAttribute("aria-live", "polite");
+status.setAttribute("aria-atomic", "true");
 status.style.cssText = "all:unset;max-width:48vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
 status.textContent = "Ready";
 panel.append(label, status);
 voodoo.mount(panel);
-document.body.prepend(panel); // Keep the status inside the graph's bounded DOM walk.
+// Keep one status in the graph's bounded walk even if a SPA replaces <body>.
+const ensurePanel = () => {
+  const existing = document.getElementById(id);
+  if (document.body && (!existing || existing === status) && panel.parentNode !== document.body) {
+    document.body.prepend(panel);
+  }
+};
+document.body.prepend(panel);
+const observer = new MutationObserver(ensurePanel);
+observer.observe(document.documentElement, { childList: true });
+voodoo.onCleanup(() => observer.disconnect());

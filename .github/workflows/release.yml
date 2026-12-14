@@ -1,7 +1,7 @@
 name: Release
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Cross-build CLI and VDP drivers
+      - name: Build CLI and drivers, verify archives and manifests
         shell: bash
         env:
           CGO_ENABLED: "0"
@@ -33,20 +33,42 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           go mod verify
           mkdir dist
-          for platform in windows/amd64 linux/amd64 darwin/arm64; do
-            export GOOS="${platform%/*}" GOARCH="${platform#*/}"
+          for platform in windows/amd64 linux/amd64 darwin/arm64 darwin/amd64; do
             suffix=
-            if [[ "$GOOS" == windows ]]; then suffix=.exe; fi
+            if [[ "$platform" == windows/* ]]; then suffix=.exe; fi
             for name in voodoo voodoo-driver-{android,audio,fsclip,sysmon}; do
-              go build -trimpath -buildvcs=false -o "dist/$name-$GOOS-$GOARCH$suffix" "./cmd/$name"
+              GOOS="${platform%/*}" GOARCH="${platform#*/}" go build -trimpath -buildvcs=false -ldflags='-s -w' \
+                -o "dist/$name-${platform%/*}-${platform#*/}$suffix" "./cmd/$name"
             done
           done
+          version=$(./dist/voodoo-linux-amd64 version --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::CLI $version does not match $GITHUB_REF_NAME"; exit 1; }
+          {
+            printf 'Go runtime and standard library\n\n'
+            cat "$(go env GOROOT)/LICENSE"
+            printf '\ngithub.com/coder/websocket\n\n'
+            cat "$(go list -m -f '{{.Dir}}' github.com/coder/websocket)/LICENSE.txt"
+          } > dist/THIRD_PARTY_NOTICES.txt
+          cp scripts/install.sh scripts/install.ps1 dist/
           git diff --exit-code -- go.mod go.sum
-          cd dist
-          sha256sum voodoo-* > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 15
-          sha256sum --check SHA256SUMS
+          python3 packaging/release.py "$GITHUB_REF_NAME" dist
+          (
+            cd dist
+            sha256sum voodoo-* > SHA256SUMS
+            # Protect existing direct-download URLs alongside the new bundles.
+            test "$(grep -Ec ' [ *]voodoo(-driver-(android|audio|fsclip|sysmon))?-(windows-amd64\.exe|linux-amd64|darwin-arm64)$' SHA256SUMS)" -eq 15
+            test "$(wc -l < SHA256SUMS)" -eq 24
+            sha256sum install.sh install.ps1 THIRD_PARTY_NOTICES.txt package-manifests.zip >> SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+          sh dist/install.sh --from "$PWD/dist" --bin-dir "$RUNNER_TEMP/voodoo-test"
+          "$RUNNER_TEMP/voodoo-test/voodoo" version
+          sh dist/install.sh --uninstall --bin-dir "$RUNNER_TEMP/voodoo-test"
       - name: Publish verified tag
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "voodoo $GITHUB_REF_NAME" \
+            --notes-file packaging/RELEASE.md --generate-notes dist/*

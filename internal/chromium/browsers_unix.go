@@ -15,9 +15,9 @@ func browserList() []browser {
 	return all
 }
 
-func installedBrowsers() []target.App {
+func installedBrowsers(browsers []browser) []target.App {
 	var apps []target.App
-	for _, b := range browserList() {
+	for _, b := range browsers {
 		if b.path != "" {
 			apps = append(apps, browserApp(b.id, b.name, b.path))
 		}

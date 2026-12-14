@@ -26,14 +26,16 @@ def handle(method, p):
             return state
     elif method == "state.write":
         expected = p.get("expected", revision)
-        if (p.get("cell") == cell and type(p.get("value")) is bool and
-                type(expected) is int and expected == revision and len(undo) < 4096):
+        if (p.keys() <= {"cell", "value", "expected"} and p.get("cell") == cell and type(p.get("value")) is bool and
+                type(expected) is int and expected == revision):
+            if len(undo) >= 4096:
+                raise Fault(-32000, "rollback journal full")
+            undo.append((str(revision + 1), power))
             revision += 1
-            undo.append((str(revision), power))
             power = p["value"]
             return dict(undoId=str(revision), value=power)
     elif method == "rollback":
-        if undo and p.get("undoId") == undo[-1][0]:
+        if undo and p == {"undoId": undo[-1][0]}:
             rollback()
             return dict(restored=True)
     else:

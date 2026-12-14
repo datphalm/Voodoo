@@ -5,7 +5,7 @@ fn main() -> std::io::Result<()> {
     let mut undo: Vec<(String, bool)> = Vec::new();
     let methods = ["graph.query", "state.read", "state.write", "rollback"];
     serve("demo", &methods, |method, p| {
-        let known = |f: &Fields| text(get(f,"node")).as_deref()==Ok("lamp") &&
+        let known = |f: &Fields| f.len()==2 && text(get(f,"node")).as_deref()==Ok("lamp") &&
             text(get(f,"name")).as_deref()==Ok("power");
         let state = format!(r#"{{"name":"power","value":{power},"writable":true,"revision":{rev}}}"#);
         match method {
@@ -13,16 +13,17 @@ fn main() -> std::io::Result<()> {
             "state.read" if known(p) => Ok(state),
             "state.write" => {
                 let value = get(p,"value").parse::<bool>().map_err(|_| INVALID)?;
-                if !known(&object(get(p,"cell"))?) || undo.len()>=4096 ||
+                if !known(&object(get(p,"cell"))?) || p.len() != 2 + usize::from(p.contains_key("expected")) ||
                     (p.contains_key("expected") && get(p,"expected")!=rev.to_string()) { return Err(INVALID); }
+                if undo.len()>=4096 { return Err(-32000); }
+                undo.push(((rev + 1).to_string(), power));
                 rev += 1;
-                undo.push((rev.to_string(), power));
                 power = value;
                 Ok(format!(r#"{{"undoId":"{rev}","value":{power}}}"#))
             }
             "rollback" => {
                 let id = text(get(p,"undoId"))?;
-                if undo.last().map(|r| &r.0)!=Some(&id) { return Err(INVALID); }
+                if p.len()!=1 || undo.last().map(|r| &r.0)!=Some(&id) { return Err(INVALID); }
                 power = undo.pop().unwrap().1;
                 rev += 1;
                 Ok(r#"{"restored":true}"#.into())

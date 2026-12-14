@@ -9,7 +9,14 @@
   const sc = rawSc && rawSc.url && rawSc.token
     ? { url: String(rawSc.url), wsUrl: String(rawSc.wsUrl || String(rawSc.url).replace(/^http/i, "ws")), token: String(rawSc.token) }
     : null;
-  const scSig = sc ? (sc.url + "|" + sc.token.slice(0, 8)) : "";
+  // Do not expose the page credential on the window or serialize it
+  // when a mod logs its configuration. Keep API access for trusted mods.
+  if (sc) {
+    Object.defineProperty(sc, "token", { enumerable: false });
+    Object.freeze(sc);
+  }
+  // A change detector for hot reload, never an authentication check.
+  const scSig = sc ? sc.url + "|" + Array.from(sc.token).reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) : "";
 
   const modID = cfg.mod || "";
   let root = window.__voodoo;
@@ -73,7 +80,7 @@
     script: SCRIPT_NAME,
     app: appId,
     sidecarSig: scSig,
-    sidecar: sc,
+    sidecar: sc && { url: sc.url, wsUrl: sc.wsUrl },
     doc: document,
     active: true,
     onCancelDeferred: null,
@@ -187,7 +194,7 @@
     if (!NativeWS) throw new Error("WebSocket unavailable");
     if (busWS && busWS.readyState <= 1) return busWS;
 
-    const ws = new NativeWS(info.wsUrl + "/ws/bus?token=" + encodeURIComponent(info.token) + "&app=" + encodeURIComponent(appId));
+    const ws = new NativeWS(info.wsUrl + "/ws/bus?app=" + encodeURIComponent(appId), ["voodoo.v1", "token." + info.token]);
     busWS = ws;
     sockets.add(ws);
 
@@ -219,6 +226,7 @@
     if (!NativeFetch) throw new Error("fetch unavailable");
     const init = {
       method: method,
+      redirect: "error", credentials: "omit", referrerPolicy: "no-referrer",
       headers: { "X-Voodoo-Token": info.token, "Content-Type": "application/json" },
       signal: ac.signal
     };
@@ -306,11 +314,11 @@
       const info = requireSidecar();
       if (!NativeWS) throw new Error("WebSocket unavailable");
       const o = opts && typeof opts === "object" ? opts : {};
-      const qs = ["token=" + encodeURIComponent(info.token), "app=" + encodeURIComponent(String(o.app || appId || ""))];
+      const qs = ["app=" + encodeURIComponent(String(o.app || appId || ""))];
       if (o.name) qs.push("name=" + encodeURIComponent(String(o.name)));
       if (o.peer) qs.push("peer=" + encodeURIComponent(String(o.peer)));
 
-      const ws = new NativeWS(info.wsUrl + "/ws/room/" + encodeURIComponent(String(roomId || "")) + "?" + qs.join("&"));
+      const ws = new NativeWS(info.wsUrl + "/ws/room/" + encodeURIComponent(String(roomId || "")) + "?" + qs.join("&"), ["voodoo.v1", "token." + info.token]);
       sockets.add(ws);
 
       const peersMap = new Map();
@@ -462,6 +470,7 @@
 
         const resp = await NativeFetch(info.url + "/api/relay", {
           method: "POST",
+          redirect: "error", credentials: "omit", referrerPolicy: "no-referrer",
           headers: { "X-Voodoo-Token": info.token, "Content-Type": "application/json" },
           body: JSON.stringify({ url: absUrl, method: method, headers: hdrs, body: bodyText, bodyBase64: bodyBase64 }),
           signal: (init && init.signal) || ac.signal

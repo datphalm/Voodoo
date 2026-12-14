@@ -11,7 +11,7 @@ function rollback() {
 function handle(method: string, p: Params) {
   const state = { name: "power", value: power, writable: true, revision };
   const ref = (method === "state.write" ? p.cell : p) as Params;
-  const known = ref?.node === "lamp" && ref?.name === "power";
+  const known = ref?.node === "lamp" && ref?.name === "power" && Object.keys(ref).length === 2;
   switch (method) {
     case "graph.query":
       return [{ id: "lamp", provider: "demo", kind: "vdp", name: "Lamp",
@@ -20,16 +20,19 @@ function handle(method: string, p: Params) {
       if (known) return state;
       break;
     case "state.write":
-      if (known && typeof p.value === "boolean" && undo.length < 4096 &&
+      if (known && typeof p.value === "boolean" &&
+          Object.keys(p).length === (p.expected === undefined ? 2 : 3) &&
           (p.expected === undefined || p.expected === revision)) {
-        const id = String(++revision);
+        if (undo.length >= 4096) throw new Fault(-32000, "rollback journal full");
+        const id = String(revision + 1);
         undo.push({ id, before: power });
+        revision++;
         power = p.value;
         return { undoId: id, value: power };
       }
       break;
     case "rollback":
-      if (undo.length && p.undoId === undo.at(-1)!.id) {
+      if (undo.length && Object.keys(p).length === 1 && p.undoId === undo.at(-1)!.id) {
         rollback();
         return { restored: true };
       }

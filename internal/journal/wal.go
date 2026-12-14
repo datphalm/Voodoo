@@ -126,14 +126,18 @@ func (l *ledger) syncMetadata() error {
 	return dir.Sync()
 }
 
-func privateFile(root *os.Root, name string) (*os.File, error) {
+func privateFile(root *os.Root, name string, readOnly bool) (*os.File, error) {
 	for attempt := range 8 {
 		st, err := root.Lstat(name)
 		if err == nil {
 			if !st.Mode().IsRegular() {
 				return nil, fmt.Errorf("journal: unsafe file %q", name)
 			}
-			f, err := root.OpenFile(name, os.O_RDWR, 0600)
+			flags := os.O_RDWR
+			if readOnly {
+				flags = os.O_RDONLY
+			}
+			f, err := root.OpenFile(name, flags, 0600)
 			if err == nil {
 				if err = checkPrivate(f); err != nil {
 					f.Close()
@@ -146,7 +150,7 @@ func privateFile(root *os.Root, name string) (*os.File, error) {
 			}
 			return nil, err
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if readOnly || !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
 		f, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
@@ -165,11 +169,11 @@ func privateFile(root *os.Root, name string) (*os.File, error) {
 	return nil, fmt.Errorf("journal: could not open private file %q", name)
 }
 
-func (l *ledger) loadOrCreateKey() ([]byte, error) {
+func (l *ledger) loadOrCreateKey(readOnly bool) ([]byte, error) {
 	var buf [sha256.Size + 1]byte
 	key := buf[:sha256.Size]
 	n, err := l.key.ReadAt(buf[:], 0)
-	if err != io.EOF || n > len(key) || n < len(key) && l.size != 0 {
+	if err != io.EOF || n > len(key) || n < len(key) && (readOnly || l.size != 0) {
 		return nil, errors.New("journal: missing or invalid authentication key")
 	}
 	if n < len(key) {
@@ -185,11 +189,17 @@ func (l *ledger) loadOrCreateKey() ([]byte, error) {
 }
 
 func (s WALStore) open(ctx context.Context) (*ledger, error) {
+	return s.openLedger(ctx, false)
+}
+
+func (s WALStore) openLedger(ctx context.Context, readOnly bool) (*ledger, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(s.Dir, 0700); err != nil {
-		return nil, err
+	if !readOnly {
+		if err := os.MkdirAll(s.Dir, 0700); err != nil {
+			return nil, err
+		}
 	}
 	unlock, err := lockDir(ctx, s.Dir)
 	if err != nil {
@@ -215,8 +225,13 @@ func (s WALStore) open(ctx context.Context) (*ledger, error) {
 	}
 	l.root = root
 	// The key file stays in place across WAL rotations and serializes all writers.
-	l.key, err = privateFile(root, keyName)
+	l.key, err = privateFile(root, keyName, readOnly)
 	if err != nil {
+		if readOnly && errors.Is(err, os.ErrNotExist) {
+			if _, logErr := root.Lstat(logName); !errors.Is(logErr, os.ErrNotExist) {
+				return nil, errors.New("journal: missing authentication key")
+			}
+		}
 		return nil, err
 	}
 	for delay := time.Millisecond; ; delay = min(delay*2, 50*time.Millisecond) {
@@ -236,8 +251,11 @@ func (s WALStore) open(ctx context.Context) (*ledger, error) {
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	l.log, err = privateFile(root, logName)
+	l.log, err = privateFile(root, logName, readOnly)
 	if err != nil {
+		if readOnly && errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("journal: missing WAL")
+		}
 		return nil, err
 	}
 	st, err := l.log.Stat()
@@ -248,11 +266,11 @@ func (s WALStore) open(ctx context.Context) (*ledger, error) {
 	if l.size > maxLog {
 		return nil, errors.New("journal: WAL exceeds size limit")
 	}
-	key, err := l.loadOrCreateKey()
+	key, err := l.loadOrCreateKey(readOnly)
 	if err != nil {
 		return nil, err
 	}
-	if l.size == 0 {
+	if l.size == 0 && !readOnly {
 		if err = l.syncMetadata(); err != nil {
 			return nil, err
 		}
@@ -366,7 +384,7 @@ func (l *ledger) pending(ctx context.Context) ([]WALEntry, int, error) {
 
 func (l *ledger) rotate(entries []WALEntry) error {
 	// A left-over next file was never committed. The current log remains authoritative.
-	next, err := privateFile(l.root, nextName)
+	next, err := privateFile(l.root, nextName, false)
 	if err != nil {
 		return err
 	}
@@ -472,6 +490,54 @@ func (s WALStore) Release(ctx context.Context, id string) error {
 	return s.append(ctx, Release, ResourceClaim{ID: id})
 }
 
+// LockPatches serializes offline installation changes across CLI processes.
+// The WAL lock alone covers individual records, not the file replacements
+// between them. Close the returned handle after publishing or rolling back.
+func (s WALStore) LockPatches(ctx context.Context) (*os.File, error) {
+	l, err := s.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer l.close()
+	return l.lockPatches()
+}
+
+func (l *ledger) lockPatches() (*os.File, error) {
+	f, err := privateFile(l.root, "journal.patches", false)
+	if err != nil {
+		return nil, err
+	}
+	// Never wait while holding the WAL. A patch writer needs it to commit.
+	locked, err := tryLock(f)
+	if !locked {
+		f.Close()
+		if err == nil {
+			err = errors.New("journal: installation change in progress")
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+// Verify checks a stable snapshot without creating, repairing or replaying
+// anything. An unused store returns an error matching os.ErrNotExist. A store
+// with only one of the log/key pair is incomplete, not unused.
+func (s WALStore) Verify(ctx context.Context) error {
+	l, err := s.openLedger(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer l.close()
+	_, corrupt, err := l.pending(ctx)
+	if err != nil {
+		return err
+	}
+	if corrupt != 0 {
+		return fmt.Errorf("journal: %d corrupt record(s)", corrupt)
+	}
+	return nil
+}
+
 func (s WALStore) Pending(ctx context.Context) ([]ResourceClaim, error) {
 	l, err := s.open(ctx)
 	if err != nil {
@@ -503,13 +569,20 @@ func (s WALStore) Recover(ctx context.Context) (RecoveryReport, error) {
 	if err != nil || l.size == 0 {
 		return report, err
 	}
-	// An orphan may be running its own EOF rollback. Quiesce verified
-	// children before replaying any of their native or file receipts.
-	for _, entry := range entries {
-		if c := entry.Resource; c.Kind == "driver" {
+	if slices.ContainsFunc(entries, func(e WALEntry) bool { return e.Resource.Kind == "asar" }) {
+		lock, err := l.lockPatches()
+		if err != nil {
+			return report, err
+		}
+		defer lock.Close()
+	}
+	// An orphaned driver may be running its own EOF rollback, and a keeper
+	// may still install scripts. Stop both before replaying their receipts.
+	for _, entry := range slices.Backward(entries) {
+		if c := entry.Resource; c.Kind == "driver" || c.Kind == "keeper" {
 			if err := stopProcess(ctx, c); err != nil {
 				report.Failed = map[string]string{c.ID: err.Error()}
-				return report, fmt.Errorf("journal: stop driver %s: %w", c.ID, err)
+				return report, fmt.Errorf("journal: stop %s %s: %w", c.Kind, c.ID, err)
 			}
 		}
 	}
@@ -520,7 +593,7 @@ func (s WALStore) Recover(ctx context.Context) (RecoveryReport, error) {
 		}
 		c := entries[i].Resource
 		switch {
-		case c.Kind == "driver":
+		case c.Kind == "driver" || c.Kind == "keeper":
 			err = nil
 		case processKind(c.Kind):
 			err = stopProcess(ctx, c)

@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -34,21 +36,26 @@ func unixAddress(s string) (string, error) {
 		if !ok {
 			continue
 		}
+		var endpoint string
 		for pair := range strings.SplitSeq(args, ",") {
 			key, raw, ok := strings.Cut(pair, "=")
 			if !ok || (key != "path" && key != "abstract") {
 				continue
 			}
 			value, err := url.PathUnescape(raw)
-			if err != nil || value == "" || strings.ContainsRune(value, 0) {
+			if err != nil || value == "" || strings.ContainsRune(value, 0) || endpoint != "" {
 				return "", errWire
 			}
 			if key == "abstract" {
-				return "@" + value, nil
+				endpoint = "@" + value
+			} else if path.IsAbs(value) {
+				endpoint = value
+			} else {
+				return "", errWire
 			}
-			if value[0] == '/' {
-				return value, nil
-			}
+		}
+		if endpoint != "" {
+			return endpoint, nil
 		}
 	}
 	return "", errors.New("D-Bus requires a local Unix socket address")
@@ -67,7 +74,12 @@ func Dial(ctx context.Context, session, accessibility string, uid int) (*Bus, er
 func dial(ctx context.Context, session, accessibility string, uid int, open dialUnixFunc) (*Bus, error) {
 	if accessibility == "" {
 		if session == "" {
-			session = fmt.Sprintf("unix:path=/run/user/%d/bus", uid)
+			dir := os.Getenv("XDG_RUNTIME_DIR")
+			if !path.IsAbs(dir) {
+				dir = fmt.Sprintf("/run/user/%d", uid)
+			}
+			// A path can itself contain D-Bus address delimiters.
+			session = "unix:path=" + url.PathEscape(path.Join(dir, "bus"))
 		}
 		b, err := connect(ctx, session, uid, open)
 		if err != nil {
@@ -190,10 +202,18 @@ func (b *Bus) call(ctx context.Context, to, path, iface, member string, args ...
 		if reply.header(5).number != m.Serial {
 			continue
 		}
+		sender := reply.header(7).text
+		// The bus itself can report a vanished destination. A different
+		// application cannot report errors for a unique destination.
+		known := to == busName || strings.HasPrefix(to, ":")
+		busError := reply.Type == failure && sender == busName
+		if sender == "" || known && sender != to && !busError {
+			return Message{}, errWire
+		}
 		if reply.Type == failure {
 			return Message{}, remoteError(reply.header(4).text)
 		}
-		if reply.Type != returned || (to == busName || strings.HasPrefix(to, ":")) && reply.header(7).text != to {
+		if reply.Type != returned {
 			return Message{}, errWire
 		}
 		return reply, nil

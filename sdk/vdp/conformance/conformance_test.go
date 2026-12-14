@@ -85,7 +85,7 @@ type shortReply struct{ writes int }
 
 func (w *shortReply) Write(p []byte) (int, error) {
 	w.writes++
-	if w.writes > 2 {
+	if w.writes > 1 { // The welcome and each reply are single framed writes.
 		return 0, nil
 	}
 	return len(p), nil
@@ -164,7 +164,7 @@ func tool(t *testing.T, names ...string) string {
 	return ""
 }
 
-func command(t *testing.T, language string) []string {
+func command(t *testing.T, language string, probe bool) []string {
 	t.Helper()
 	dir := t.TempDir()
 	suffix := ""
@@ -173,22 +173,33 @@ func command(t *testing.T, language string) []string {
 	}
 	bin := filepath.Join(dir, "lamp"+suffix)
 	var args []string
+	source := func(example, ext string) string {
+		if probe {
+			return "testdata/probe." + ext
+		}
+		return example
+	}
 	switch language {
 	case "Go":
 		args = []string{"go", "build", "-o", bin, "../go/example"}
 	case "Python":
+		file := source("../python/example.py", "py")
 		// The Windows Store can install a python3.exe alias without an interpreter.
 		if runtime.GOOS == "windows" {
-			return []string{tool(t, "python", "python3"), "-B", "../python/example.py"}
+			return []string{tool(t, "python", "python3"), "-B", "-E", "-S", file}
 		}
-		return []string{tool(t, "python3", "python"), "-B", "../python/example.py"}
+		return []string{tool(t, "python3", "python"), "-B", "-E", "-S", file}
 	case "TypeScript":
-		return []string{tool(t, "node"), "../ts/example.mts"}
+		return []string{tool(t, "node"), source("../ts/example.mts", "mts")}
 	case "Rust":
+		if probe {
+			args = []string{tool(t, "rustc"), "--edition=2021", "testdata/probe.rs", "-o", bin}
+			break
+		}
 		args = []string{tool(t, "cargo"), "build", "--offline", "--locked", "-j", "1", "--example", "lamp", "--manifest-path", "../rust/Cargo.toml", "--target-dir", dir}
 		bin = filepath.Join(dir, "debug", "examples", "lamp"+suffix)
 	case "C++20":
-		args = []string{tool(t, "g++", "clang++", "c++"), "-std=c++20", "-Wall", "-Wextra", "-pedantic-errors", "../cpp/example.cpp", "-o", bin}
+		args = []string{tool(t, "g++", "clang++", "c++"), "-std=c++20", "-Wall", "-Wextra", "-pedantic-errors", source("../cpp/example.cpp", "cpp"), "-o", bin}
 	default:
 		t.Fatal(language)
 	}
@@ -203,31 +214,45 @@ func command(t *testing.T, language string) []string {
 func TestSDKs(t *testing.T) {
 	for _, language := range []string{"Go", "Python", "TypeScript", "Rust", "C++20"} {
 		t.Run(language, func(t *testing.T) {
-			cmd := command(t, language)
+			cmd := command(t, language, false)
 			t.Run("wire", func(t *testing.T) { checkWire(t, cmd) })
+			t.Run("bounds", func(t *testing.T) { checkBounds(t, cmd) })
+			t.Run("pipeline", func(t *testing.T) { checkPipeline(t, cmd) })
+			t.Run("receipts", func(t *testing.T) { checkReceipts(t, cmd) })
 			t.Run("registry", func(t *testing.T) { checkRegistry(t, cmd) })
+			if language != "Go" { // Go callbacks run in-process in TestVectors and TestFailedRepliesRestore.
+				t.Run("callbacks", func(t *testing.T) { checkCallbacks(t, command(t, language, true)) })
+			}
 		})
 	}
+}
+
+func runSDK(t *testing.T, cmd []string, input io.Reader, success bool) *bytes.Buffer {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
+	c.Env = append(c.Environ(), "VOODOO_VDP_SESSION=demo", "VOODOO_VDP_TOKEN=0123456789abcdef")
+	c.Stdin = input
+	var out, logs bytes.Buffer
+	c.Stdout, c.Stderr = &out, &logs
+	err := c.Run()
+	if strings.Contains(logs.String(), "0123456789abcdef") || bytes.Contains(out.Bytes(), []byte("0123456789abcdef")) {
+		t.Fatal("driver leaked the session token")
+	}
+	if ctx.Err() != nil || (err == nil) != success || !success && (!errors.As(err, new(*exec.ExitError)) || c.ProcessState.ExitCode() != 1) {
+		t.Fatalf("process outcome %v (want success %t), stderr %s", err, success, &logs)
+	}
+	return &out
 }
 
 func checkWire(t *testing.T, cmd []string) {
 	run := func(input string, success bool) *bytes.Buffer {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
-		c.Env = append(c.Environ(), "VOODOO_VDP_SESSION=demo", "VOODOO_VDP_TOKEN=0123456789abcdef")
-		c.Stdin = strings.NewReader(input)
-		var out, logs bytes.Buffer
-		c.Stdout, c.Stderr = &out, &logs
-		err := c.Run()
-		if ctx.Err() != nil || (err == nil) != success || !success && !errors.As(err, new(*exec.ExitError)) {
-			t.Fatalf("process outcome %v (want success %t), stderr %s", err, success, &logs)
-		}
-		return &out
+		return runSDK(t, cmd, strings.NewReader(input), success)
 	}
 	nested := frame(`{"params":{"css":"button[title=\"{}\"]","attributes":{"x":[false,null,2.1e-4,{"s":"\ud83d\udca1"}]}},"method":"graph.query","id":9223372036854775807,"jsonrpc":"2.0"}`)
-	out := run(hello+query+nested+closeFrame, true)
+	out := runSDK(t, cmd, iotest.OneByteReader(strings.NewReader(hello+query+nested+closeFrame)), true)
 	for _, id := range []string{"1", `"☀"`, "9223372036854775807", "2"} {
 		f, err := host.ReadFrame(out)
 		if err != nil || string(f.ID) != id || f.Error != nil {
@@ -237,14 +262,15 @@ func checkWire(t *testing.T, cmd []string) {
 	if out.Len() != 0 {
 		t.Fatal("unexpected extra frames")
 	}
-	for _, bad := range []string{query, strings.Replace(hello, "abcdef", "ABCDEF", 1), strings.Replace(hello, `"demo"`, `"fake"`, 1)} {
+	for _, bad := range []string{query, frame(strings.Replace(hello[4:], `"version":1`, `"version":1.00000000000000001`, 1)),
+		strings.Replace(hello, "abcdef", "ABCDEF", 1), strings.Replace(hello, `"demo"`, `"fake"`, 1)} {
 		out = run(bad+query, false)
 		f, err := host.ReadFrame(out)
 		if err != nil || f.Error == nil || f.Error.Code != -32001 || out.Len() != 0 {
 			t.Fatal("authentication", f, err)
 		}
 	}
-	for _, bad := range []string{"\000\000\000\000", "\x01\x00\x10\x00", hello[:len(hello)-1],
+	for _, bad := range []string{"\000\000\000\000", hello[:len(hello)-1],
 		frame(strings.Replace(hello[4:], `"id":1`, `"id":1,"\u0069d":2`, 1)),
 		frame(strings.Replace(hello[4:], `"demo"`, "\"\xffemo\"", 1)),
 		frame(strings.Replace(hello[4:], `"id":1`, `"id":null`, 1)),
@@ -303,6 +329,7 @@ func checkRegistry(t *testing.T, cmd []string) {
 		}
 	}
 	read("false", 0)
+	t.Run("concurrent", func(t *testing.T) { checkConcurrent(t, d) })
 	zero := uint64(0)
 	change := graph.Write{Cell: ref, Value: json.RawMessage("true"), Expected: &zero}
 	a, err := reg.Write(ctx, change)

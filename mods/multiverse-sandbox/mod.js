@@ -2,7 +2,13 @@ const key = "voodoo.multiverse.service";
 if (!["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
   throw Error("Open a loopback test page for Multiverse Sandbox.");
 }
-if ("__voodooParcel" in window || localStorage.getItem(key) !== null) {
+function serviceName() {
+  try { return localStorage.getItem(key); }
+  catch { return undefined; }
+}
+const initial = serviceName();
+if (initial === undefined) throw Error("Allow local storage on this test page for Multiverse Sandbox.");
+if ("__voodooParcel" in window || initial !== null) {
   throw Error("This tab already has parcel state.");
 }
 const card = voodoo.mount(document.createElement("aside"));
@@ -33,28 +39,43 @@ price.setAttribute("aria-live", "polite");
 const detail = document.createElement("span");
 card.append(clear, title, price, detail);
 
-let previous;
+let previous, previousService, owned, ownedService;
 function render() {
-  const quote = window.__voodooParcel;
-  const service = localStorage.getItem(key);
+  if (voodoo.signal.aborted) return;
+  if (!card.isConnected) document.body?.append(card);
+  const quote = window.__voodooParcel, service = serviceName();
+  if (previous === quote && previousService === service) return;
   previous = quote;
+  previousService = service;
   clear.hidden = !quote;
   price.textContent = quote ? "$" + (quote.cents / 100).toFixed(2) : "No quote";
   detail.textContent = quote ? (service === "ground" ? "Ground" : "Express") + " · " + quote.days + " days" : "Choose a branch with a saved quote.";
+  if (service === undefined) detail.textContent = "Storage unavailable.";
 }
 voodoo.listen(card, "voodoo:quote", ({ detail: quote }) => {
   if (!quote || !["ground", "express"].includes(quote.service) ||
       !Number.isSafeInteger(quote.cents) || quote.cents < 0 ||
       !Number.isSafeInteger(quote.days) || quote.days < 1) return;
-  localStorage.setItem(key, quote.service);
-  window.__voodooParcel = { cents: quote.cents, days: quote.days };
+  try { localStorage.setItem(key, quote.service); }
+  catch { detail.textContent = "Unable to save quote to local storage."; return; }
+  ownedService = quote.service;
+  owned = window.__voodooParcel = { cents: quote.cents, days: quote.days };
   render();
 });
 voodoo.listen(clear, "click", () => {
-  localStorage.removeItem(key);
+  try { localStorage.removeItem(key); }
+  catch { detail.textContent = "Unable to clear local storage."; return; }
   delete window.__voodooParcel;
+  owned = null;
   render();
 });
-// Restoring a descriptor in this tab fires no storage event.
-voodoo.interval(() => { if (previous !== window.__voodooParcel) render(); }, 300);
+// A branch reset normally restores both fields before teardown. On direct
+// teardown, only remove a quote and service that still belong to this mod.
+voodoo.onCleanup(() => {
+  if (!owned || window.__voodooParcel !== owned) return;
+  delete window.__voodooParcel;
+  if (serviceName() === ownedService) localStorage.removeItem(key);
+});
+// Restoring a descriptor or localStorage in this tab fires no storage event.
+voodoo.interval(render, 300);
 render();

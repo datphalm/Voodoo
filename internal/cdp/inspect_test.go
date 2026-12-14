@@ -291,12 +291,12 @@ func TestIsEligiblePageTarget(t *testing.T) {
 	}{
 		{
 			name: "discord splash html",
-			t:    target.CDPTarget{Type: "page", Title: "Discord Updater", URL: "file:///C:/Users/letme/AppData/Local/Discord/app-1.0.9273/resources/app.asar/splash/index.html"},
+			t:    target.CDPTarget{Type: "page", Title: "Discord Updater", URL: "file:///apps/Discord/app-1.0.9273/resources/app.asar/splash/index.html"},
 			want: false,
 		},
 		{
 			name: "discord updater title file url",
-			t:    target.CDPTarget{Type: "page", Title: "Discord Updater", URL: "file:///C:/Users/letme/AppData/Local/Discord/index.html"},
+			t:    target.CDPTarget{Type: "page", Title: "Discord Updater", URL: "file:///apps/Discord/index.html"},
 			want: false,
 		},
 		{

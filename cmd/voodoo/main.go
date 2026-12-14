@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -25,68 +26,88 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(2)
+	os.Exit(runCLI(os.Args[1:]))
+}
+
+func runCLI(args []string) int {
+	if len(args) == 0 {
+		printUsage(os.Stderr)
+		return 2
+	}
+	cmd, args := args[0], args[1:]
+	if cmd == "help" && len(args) > 0 {
+		if len(args) > 2 || args[0] == "_keep" || args[0] == "help" || len(args) == 2 && !validOperation(args[0], args[1]) {
+			fmt.Fprintln(os.Stderr, "usage: voodoo help <command> [operation]")
+			return 2
+		}
+		cmd, args = args[0], append(args[1:], "--help")
+	}
+	if cmd == "--version" {
+		cmd = "version"
 	}
 
 	ctx := context.Background()
 	drv := drivers{target.KindElectron: electron.New(), target.KindChromium: chromium.New()}
 
 	var err error
-	switch os.Args[1] {
+	switch cmd {
 	case "top", "init", "pack", "verify", "pull", "bench", "version":
-		err = runTool(ctx, os.Args[1], os.Args[2:])
+		err = runTool(ctx, cmd, args)
 	case "trace", "shader", "vdp", "graph", "diff", "branch", "replay", "expose", "wish", "layer", "graft", "ghost", "uia", "relay", "studio", "doctor", "wasm", "proto":
-		err = runV3(ctx, os.Args[1], os.Args[2:])
+		err = runV3(ctx, cmd, args)
 	case "scan":
-		err = runScan(ctx, drv, os.Args[2:])
+		err = runScan(ctx, drv, args)
 	case "attach":
-		err = runAttach(ctx, drv, os.Args[2:])
+		err = runAttach(ctx, drv, args)
 	case "inject":
-		err = runInject(ctx, drv, os.Args[2:])
+		err = runInject(ctx, drv, args)
 	case "apply":
-		err = runApply(ctx, drv, os.Args[2:])
+		err = runApply(ctx, drv, args)
 	case "watch":
-		if supervisorArgs(os.Args[2:]) {
-			err = runSupervisor(ctx, os.Args[2:])
+		if supervisorArgs(args) {
+			err = runSupervisor(ctx, args)
 		} else {
-			err = runWatch(ctx, drv, os.Args[2:])
+			err = runWatch(ctx, drv, args)
 		}
 	case "undo":
-		err = runUndo(ctx, drv, os.Args[2:])
+		err = runUndo(ctx, drv, args)
 	case "inspect":
-		err = runInspect(ctx, drv, os.Args[2:])
+		err = runInspect(ctx, drv, args)
 	case "heal":
-		err = runHeal(ctx, drv, os.Args[2:])
+		err = runHeal(ctx, drv, args)
 	case "clone":
-		err = runClone(ctx, drv, os.Args[2:])
+		err = runClone(ctx, drv, args)
 	case "sidecar":
-		err = runSidecar(ctx, os.Args[2:])
+		err = runSidecar(ctx, args)
 	case "mcp":
-		if len(os.Args) == 3 && (os.Args[2] == "--help" || os.Args[2] == "-h") {
-			fmt.Println("Usage: voodoo mcp (JSON-RPC over stdio)")
-			return
+		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+			fmt.Println("Usage: voodoo mcp\nServe JSON-RPC over standard input and output. Diagnostics go to stderr.")
+			return 0
+		}
+		if len(args) != 0 {
+			fmt.Fprintln(os.Stderr, "usage: voodoo mcp")
+			return 2
 		}
 		err = runMCP(ctx, drv)
 	case "_keep":
 		err = cdp.RunKeeper()
 	case "-h", "--help", "help":
-		printUsage()
-		return
+		printUsage(os.Stdout)
+		return 0
 	default:
-		printUsage()
-		os.Exit(2)
+		fmt.Fprintf(os.Stderr, "voodoo: unknown command %q (see voodoo --help)\n", cmd)
+		return 2
 	}
 
 	if err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintf(os.Stderr, "voodoo: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
-func printUsage() {
-	fmt.Fprintln(os.Stderr, `voodoo — The runtime is yours.
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, `voodoo — The runtime is yours.
 
 Usage:
   voodoo scan [--json]
@@ -117,9 +138,9 @@ Runtime commands:
   voodoo shader install|inspect|patch|undo --app APP [--config JSON] [--reload]
   voodoo init DIR [--id ID]               voodoo pack DIR [--out FILE] [--refresh-lock]
   voodoo verify SOURCE [--sha256 HASH]     voodoo pull SOURCE DEST [--sha256 HASH]
-  voodoo top [--once]                     voodoo bench [--n N] [--out FILE]
-  voodoo doctor [--out report.json]        voodoo version
-  voodoo <command> --help
+  voodoo top [--once]                     voodoo bench [--n N] [--runs N] [--out FILE]
+  voodoo doctor [--json] [--out report.json]  voodoo version [--json]
+  voodoo <command> --help                  voodoo help <command> [operation]
 
 Chrome, Edge, Brave, Discord and Obsidian use dedicated profiles for live sessions.
 Select one page with --tab ID-or-substring. In Chromium, --url http(s)://... opens
@@ -129,15 +150,21 @@ a page after apply hooks are ready. CEF and WebView2 endpoints require --port.`)
 func runScan(ctx context.Context, drv target.Driver, args []string) error {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "output JSON")
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true})); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
+	if fs.NArg() != 0 {
+		return errors.New("usage: voodoo scan [--json]")
+	}
 	apps, err := drv.Scan(ctx)
 	if err != nil {
 		return err
 	}
 	if *jsonOut {
+		if apps == nil {
+			apps = []target.App{}
+		}
 		return writeJSON(apps)
 	}
 	if len(apps) == 0 {
@@ -196,10 +223,10 @@ func runAttach(ctx context.Context, drv target.Driver, args []string) error {
 	af := bindAttachFlags(fs, 15*time.Second)
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	if err := fs.Parse(reorderFlags(reordered, map[string]bool{"relaunch": true, "isolated": true, "json": true})); err != nil {
+	if err := parseFlags(fs, reordered); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: voodoo attach <app-or-path> [--port N] [--relaunch] [--isolated]")
 	}
 
@@ -259,14 +286,10 @@ func runInject(ctx context.Context, drv target.Driver, args []string) error {
 	dryRun := fs.Bool("dry-run", false, "validate target and print plan without modifying")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	bools := map[string]bool{
-		"watch": true, "sidecar": true, "asar": true, "dry-run": true,
-		"relaunch": true, "isolated": true, "json": true,
-	}
-	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+	if err := parseFlags(fs, reordered); err != nil {
 		return err
 	}
-	if fs.NArg() < 2 {
+	if fs.NArg() != 2 {
 		return errors.New("usage: voodoo inject <app-or-path> <script.js> [--watch] [--sidecar] [--asar] [--dry-run] [--port N] [--relaunch] [--isolated]")
 	}
 
@@ -354,14 +377,10 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 	dryRun := fs.Bool("dry-run", false, "validate target and mod without modifying")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	bools := map[string]bool{
-		"lock": true, "watch": true, "sidecar": true, "asar": true, "dry-run": true,
-		"relaunch": true, "isolated": true, "json": true,
-	}
-	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+	if err := parseFlags(fs, reordered); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() < 1 || fs.NArg() > 2 {
 		return errors.New("usage: voodoo apply <dir-or-toml-or-url> [app] [--watch] [--isolated] [--relaunch] [--asar] [--sidecar] [--dry-run] [--json]")
 	}
 
@@ -458,11 +477,10 @@ func runHeal(ctx context.Context, drv target.Driver, args []string) error {
 	targetSub := fs.String("target", "", "substring filter matching target ID, title, or URL")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	bools := map[string]bool{"deep": true, "prompt": true, "relaunch": true, "isolated": true, "json": true}
-	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+	if err := parseFlags(fs, reordered); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() < 1 || fs.NArg() > 2 {
 		return errors.New("usage: voodoo heal <mod-path-or-id> [app] [--prompt] [--duration 500ms] [--isolated] [--json]")
 	}
 
@@ -528,11 +546,10 @@ func runClone(ctx context.Context, drv target.Driver, args []string) error {
 	targetSub := fs.String("target", "", "substring filter matching target ID, title, or URL")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	bools := map[string]bool{"relaunch": true, "isolated": true, "json": true}
-	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+	if err := parseFlags(fs, reordered); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: voodoo clone <app-or-path> [--out dir] [--duration 5s] [--isolated] [--json]")
 	}
 
@@ -571,10 +588,10 @@ func runWatch(ctx context.Context, drv target.Driver, args []string) error {
 	af := bindAttachFlags(fs, 20*time.Second)
 	useSidecar := fs.Bool("sidecar", false, "auto-start and attach local sidecar superpower server")
 
-	if err := fs.Parse(reorderFlags(reordered, map[string]bool{"sidecar": true, "relaunch": true, "isolated": true})); err != nil {
+	if err := parseFlags(fs, reordered); err != nil {
 		return err
 	}
-	if fs.NArg() < 2 {
+	if fs.NArg() != 2 {
 		return errors.New("usage: voodoo watch <app-or-path> <script.js> [--sidecar] [--port N] [--relaunch] [--isolated]")
 	}
 
@@ -600,8 +617,11 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 	relaunch := fs.Bool("relaunch", false, "close running instance if needed to restore ASAR")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"recover": true, "isolated": true, "relaunch": true, "json": true})); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	if fs.NArg() == 1 && strings.TrimSpace(fs.Arg(0)) == "" {
+		return errors.New("empty undo target")
 	}
 	if *recoverWAL && (fs.NArg() != 0 || *mod != "") {
 		return errors.New("--recover operates on all journaled resources")
@@ -703,14 +723,10 @@ func runInspect(ctx context.Context, drv target.Driver, args []string) error {
 	targetSub := fs.String("target", "", "substring filter matching target ID, title, or URL")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	bools := map[string]bool{
-		"dom": true, "globals": true, "modules": true, "net": true, "console": true,
-		"relaunch": true, "isolated": true, "json": true,
-	}
-	if err := fs.Parse(reorderFlags(reordered, bools)); err != nil {
+	if err := parseFlags(fs, reordered); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: voodoo inspect <app-or-path> [--dom] [--selector CSS] [--depth N] [--globals] [--modules] [--net] [--console] [--duration 5s] [--json]")
 	}
 
@@ -746,10 +762,13 @@ func runSidecar(ctx context.Context, args []string) error {
 	foreground := fs.Bool("foreground", false, "run sidecar in foreground instead of detaching")
 	jsonOut := fs.Bool("json", false, "output JSON")
 
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"foreground": true, "json": true})); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
+	if fs.NArg() > 1 {
+		return errors.New("expected one sidecar operation")
+	}
 	sub := "status"
 	if *foreground {
 		sub = "start"
@@ -758,6 +777,9 @@ func runSidecar(ctx context.Context, args []string) error {
 		sub = strings.ToLower(strings.TrimSpace(fs.Arg(0)))
 	}
 
+	if sub != "start" && (*foreground || *port != 0) {
+		return errors.New("--port and --foreground require sidecar start")
+	}
 	switch sub {
 	case "start":
 		if *foreground {
@@ -1010,28 +1032,6 @@ func splitPassthrough(args []string) ([]string, []string) {
 		}
 	}
 	return args, nil
-}
-
-// reorderFlags hoists flags before positional args because flag.FlagSet stops at the first non-flag token.
-func reorderFlags(args []string, boolFlags map[string]bool) []string {
-	var flags, pos []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			pos = append(pos, a)
-			continue
-		}
-		flags = append(flags, a)
-		name := strings.TrimLeft(a, "-")
-		if strings.ContainsRune(name, '=') {
-			continue
-		}
-		if !boolFlags[name] && i+1 < len(args) {
-			i++
-			flags = append(flags, args[i])
-		}
-	}
-	return append(flags, pos...)
 }
 
 func formatFusesSummary(f target.FuseProfile) string {

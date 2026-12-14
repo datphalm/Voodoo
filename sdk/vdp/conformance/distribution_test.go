@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -61,7 +62,12 @@ func TestFootprint(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(source(t, "sdk/vdp/rust/Cargo.toml"), "[dependencies]") {
+	deps, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "../go/example").CombinedOutput()
+	if err != nil || strings.Join(strings.Fields(string(deps)), " ") != "voodoo/sdk/vdp/go voodoo/sdk/vdp/go/example" {
+		t.Errorf("non-standard Go dependencies: %s (%v)", deps, err)
+	}
+	if strings.Contains(source(t, "sdk/vdp/rust/Cargo.toml"), "[dependencies]") ||
+		strings.Count(source(t, "sdk/vdp/rust/Cargo.lock"), "[[package]]") != 1 {
 		t.Error("unexpected Rust dependencies")
 	}
 }
@@ -74,6 +80,14 @@ func TestWorkflows(t *testing.T) {
 	require(t, release, "tags:", "uses: ./.github/workflows/ci.yml", "needs: verify", "CGO_ENABLED: \"0\"",
 		"windows/amd64 linux/amd64 darwin/arm64", "voodoo voodoo-driver-{android,audio,fsclip,sysmon}",
 		"sha256sum voodoo-* > SHA256SUMS", "sha256sum --check SHA256SUMS", "-eq 15", "--verify-tag")
+	// The standalone download names stay available alongside the four bundles.
+	installers, err := filepath.Glob("../../../scripts/install.*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(installers) != 0 || strings.Contains(release, "packaging/release.py") {
+		require(t, release, "darwin/amd64", "packaging/release.py", "-eq 24", "install.sh", "install.ps1")
+	}
 	pin := regexp.MustCompile(`^actions/[a-z-]+@[a-f0-9]{40}$`)
 	for _, workflow := range []string{ci, release} {
 		require(t, workflow, "contents: read", "persist-credentials: false", "go-version-file: go.mod", "git diff --exit-code -- go.mod go.sum")

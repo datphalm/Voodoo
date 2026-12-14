@@ -265,6 +265,7 @@ func (k keeperConfig) run(ctx context.Context, watch bool) (exitErr error) {
 	if err != nil {
 		return err
 	}
+	ls.owner = pageID
 	defer func() {
 		_ = ls.Close()
 		uncertain = uncertain || ls.partial.Load()

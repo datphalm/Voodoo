@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	goruntime "runtime"
 	"strings"
 
 	"voodoo/internal/expose"
@@ -17,6 +18,13 @@ import (
 	"voodoo/internal/replay"
 	"voodoo/internal/runtime"
 )
+
+func requireWindowsDesktop() error {
+	if goruntime.GOOS != "windows" {
+		return fmt.Errorf("native window mods, overlays and Window Portal require Windows with Desktop Window Manager (DWM): %w", errors.ErrUnsupported)
+	}
+	return nil
+}
 
 type ReplayConfig struct {
 	Tape  replay.Tape   `json:"tape"`
@@ -36,6 +44,11 @@ type bridge struct {
 func (b *bridge) close() error { b.cancel(); err := b.client.Close(); <-b.done; return err }
 
 func (w *workspace) resource(ctx context.Context, op string, r Request) (any, error) {
+	if op == "layer.attach" || op == "graft.attach" {
+		if err := requireWindowsDesktop(); err != nil {
+			return nil, err
+		}
+	}
 	kind, verb, _ := strings.Cut(op, ".")
 	if owner := w.owners[kind]; owner != "" && (verb == "stop" || verb == "detach" || verb == "leave") {
 		return nil, fmt.Errorf("%s belongs to mod %q, undo that mod first", kind, owner)

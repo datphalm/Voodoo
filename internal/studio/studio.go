@@ -184,6 +184,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	defer s.handlers.Done()
 	if r.Method == http.MethodGet && r.URL.RawQuery == "" {
 		switch r.URL.Path {
+		case "/favicon.ico":
+			// Browsers request this automatically, before the user signs in.
+			w.WriteHeader(http.StatusNoContent)
+			return
 		case "/", "/studio.css", "/studio.js", "/labs.js":
 			name := strings.TrimPrefix(r.URL.Path, "/")
 			switch name {

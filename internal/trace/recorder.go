@@ -30,15 +30,15 @@ type entry struct {
 }
 
 type Recorder struct {
-	target, binding    string
-	filter             TraceFilter
-	mu                 sync.Mutex
-	ring               []entry
-	first, size, bytes int
-	next, dropped      uint64
-	done               chan struct{}
-	pageMu             sync.Mutex
-	page               *capture
+	target, binding           string
+	filter                    TraceFilter
+	mu                        sync.Mutex
+	ring                      []entry
+	first, size, bytes, hints int
+	next, dropped             uint64
+	done                      chan struct{}
+	pageMu                    sync.Mutex
+	page                      *capture
 }
 
 func New(target string, filter TraceFilter) (*Recorder, error) {
@@ -142,7 +142,7 @@ func (r *Recorder) add(e TraceEvent, h *WishTraceHint) uint64 {
 		e.At = time.Now().UTC()
 	}
 	n := len(r.ring)
-	if r.size != 0 && !isInput(e) {
+	if r.size != 0 && !isInput(&e) {
 		prev := &r.ring[(r.first+r.size-1)%n].event
 		delta := e.At.Sub(prev.At)
 		if delta >= 0 && delta <= min(r.filter.Window, 16*time.Millisecond) &&
@@ -157,6 +157,9 @@ func (r *Recorder) add(e TraceEvent, h *WishTraceHint) uint64 {
 		cost += 1024
 	}
 	for r.size == n || r.bytes+cost > maxBytes {
+		if r.ring[r.first].hint != nil {
+			r.hints--
+		}
 		r.bytes -= r.ring[r.first].bytes
 		r.ring[r.first] = entry{}
 		r.first = (r.first + 1) % n
@@ -167,6 +170,7 @@ func (r *Recorder) add(e TraceEvent, h *WishTraceHint) uint64 {
 	e.ID, e.Count = r.next, 1
 	if h != nil {
 		h.Event = e.ID
+		r.hints++
 	}
 	r.ring[(r.first+r.size)%n] = entry{e, h, cost}
 	r.bytes += cost
@@ -193,22 +197,40 @@ func (r *Recorder) Listen(ctx context.Context, in <-chan graph.Event) error {
 func (r *Recorder) Snapshot() TraceSession {
 	r.mu.Lock()
 	s := TraceSession{Target: r.target, Dropped: r.dropped, Events: make([]TraceEvent, r.size)}
+	if r.hints != 0 {
+		s.Hints = make([]WishTraceHint, 0, r.hints)
+	}
+	size := 0
 	for i := range s.Events {
 		item := &r.ring[(r.first+i)%len(r.ring)]
 		s.Events[i] = item.event
+		size += len(item.event.Data)
 		if item.hint != nil {
 			s.Hints = append(s.Hints, *item.hint)
+			size += len(item.hint.Value) + len(item.hint.Args)
 		}
 	}
 	r.mu.Unlock()
 	// Entries own immutable payloads. Copy nested data after releasing the
 	// ring lock so exporting a full timeline cannot stall concurrent producers.
+	// One bounded buffer per export. Cap every slice to keep appends isolated,
+	// including when a hint and an event share the same source payload.
+	data := make([]byte, size)
+	clone := func(src json.RawMessage) json.RawMessage {
+		if src == nil {
+			return nil
+		}
+		dst := data[:len(src):len(src)]
+		copy(dst, src)
+		data = data[len(src):]
+		return dst
+	}
 	for i := range s.Events {
-		s.Events[i].Data = bytes.Clone(s.Events[i].Data)
+		s.Events[i].Data = clone(s.Events[i].Data)
 	}
 	for i := range s.Hints {
 		h := &s.Hints[i]
-		h.Value, h.Args = bytes.Clone(h.Value), bytes.Clone(h.Args)
+		h.Value, h.Args = clone(h.Value), clone(h.Args)
 		h.Snapshot = slices.Clone(h.Snapshot)
 		if len(h.Snapshot) == 0 {
 			continue
@@ -226,7 +248,7 @@ func (r *Recorder) Snapshot() TraceSession {
 	return s
 }
 
-func isInput(e TraceEvent) bool {
+func isInput(e *TraceEvent) bool {
 	return e.Source == "input" || strings.HasPrefix(e.Topic, "input.")
 }
 
@@ -238,54 +260,50 @@ func (s *TraceSession) correlate(window time.Duration) {
 	}
 	var start, previous time.Time
 	var parent uint64
+	// Store parent IDs in the output buffer until the second pass consumes
+	// them. Zero marks each span boundary, so timestamps are compared once.
+	eventIDs := make([]uint64, len(s.Events))
 	spanCount := 0
-	for _, e := range s.Events {
+	for i := range s.Events {
+		e := &s.Events[i]
 		if parent == 0 || isInput(e) || e.At.Before(previous) || e.At.Sub(start) > window {
 			spanCount++
 			start = e.At
 			parent = 0
 		}
+		eventIDs[i] = parent
 		if !(e.Source == "wire" || strings.HasPrefix(e.Topic, "wire.")) || parent == 0 {
 			parent = e.ID
 		}
 		previous = e.At
 	}
 	s.Spans = make([]CausalSpan, 0, spanCount)
-	eventIDs := make([]uint64, len(s.Events))
 	edges := make([]CausalEdge, 0, len(s.Events)-spanCount)
-	start, previous, parent = time.Time{}, time.Time{}, 0
 	evStart, edStart := 0, 0
-	for i, e := range s.Events {
-		if parent == 0 || isInput(e) || e.At.Before(previous) || e.At.Sub(start) > window {
+	for i, from := range eventIDs {
+		e := &s.Events[i]
+		eventIDs[i] = e.ID
+		if from == 0 {
 			if len(s.Spans) > 0 {
 				last := &s.Spans[len(s.Spans)-1]
 				last.Events = eventIDs[evStart:i:i]
 				last.Edges = edges[edStart:len(edges):len(edges)]
 			}
 			s.Spans = append(s.Spans, CausalSpan{Root: e.ID})
-			start = e.At
-			parent = 0
 			evStart = i
 			edStart = len(edges)
+			continue
 		}
-		eventIDs[i] = e.ID
-		wire := e.Source == "wire" || strings.HasPrefix(e.Topic, "wire.")
-		if parent != 0 {
-			kind := "observed"
-			switch {
-			case wire:
-				kind = "wire"
-			case e.Source == "bus":
-				kind = "bus"
-			case e.Node != "" || strings.HasPrefix(e.Topic, "dom.") || strings.HasPrefix(e.Topic, "graph."):
-				kind = "state"
-			}
-			edges = append(edges, CausalEdge{parent, e.ID, kind})
+		kind := "observed"
+		switch {
+		case e.Source == "wire" || strings.HasPrefix(e.Topic, "wire."):
+			kind = "wire"
+		case e.Source == "bus":
+			kind = "bus"
+		case e.Node != "" || strings.HasPrefix(e.Topic, "dom.") || strings.HasPrefix(e.Topic, "graph."):
+			kind = "state"
 		}
-		if !wire || parent == 0 {
-			parent = e.ID
-		}
-		previous = e.At
+		edges = append(edges, CausalEdge{from, e.ID, kind})
 	}
 	last := &s.Spans[len(s.Spans)-1]
 	last.Events = eventIDs[evStart:len(s.Events):len(s.Events)]

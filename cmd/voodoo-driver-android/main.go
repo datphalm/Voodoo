@@ -37,10 +37,7 @@ func run() error {
 			caps = append(caps, vdp.Capability{Name: name, Version: 1})
 		}
 	}
-	if *pipe != "" {
-		return vdp.ServePipe(context.Background(), *pipe, h, d, caps)
-	}
-	return vdp.ServeStdio(context.Background(), h, d, caps)
+	return vdp.ServeDriver(context.Background(), *pipe, h, d, caps)
 }
 
 func main() {

@@ -259,3 +259,43 @@ func TestInterruptedStage(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryRespectsPermissionChanges(t *testing.T) {
+	wal := owned(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "note")
+	put(t, path, "original")
+	// On Unix the process umask must not narrow permissions silently.
+	if err := os.Chmod(path, 0660); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := info.Mode().Perm()
+	d := watchPath(t, path, true)
+	fx := mutate(t, d, "file/note", "edited")
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
+		t.Fatal("write changed file mode", info, err)
+	}
+	claim := pending(t, wal, 1)[0]
+	for _, candidate := range []string{path, filepath.Join(dir, ".voodoo-"+claim.ID+".prev")} {
+		if err := os.Chmod(candidate, 0444); err != nil {
+			t.Fatal(err)
+		}
+		err := Recover(t.Context(), claim.Receipt)
+		if resetErr := os.Chmod(candidate, mode); resetErr != nil {
+			t.Fatal(resetErr)
+		}
+		if !errors.Is(err, errChanged) {
+			t.Fatalf("accepted external permission change: %v", err)
+		}
+		checkFile(t, path, "edited")
+	}
+	if err := d.Rollback(t.Context(), fx.UndoID); err != nil {
+		t.Fatal(err)
+	}
+	pending(t, wal, 0)
+	checkFile(t, path, "original")
+}

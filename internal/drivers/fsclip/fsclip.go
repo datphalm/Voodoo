@@ -178,7 +178,10 @@ func (d *Driver) Write(ctx context.Context, w graph.Write) (graph.Effect, error)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var data *string
-	if !d.write || w.Cell.Name != "text" || !utf8.Valid(w.Value) || json.Unmarshal(w.Value, &data) != nil || data == nil || strings.IndexByte(*data, 0) >= 0 {
+	if !d.write {
+		return graph.Effect{}, graph.ErrUnsupported
+	}
+	if w.Cell.Name != "text" || !utf8.Valid(w.Value) || json.Unmarshal(w.Value, &data) != nil || data == nil || strings.IndexByte(*data, 0) >= 0 {
 		return graph.Effect{}, errors.New("fsclip: expected authorized text write")
 	}
 	if err := d.refresh(ctx); err != nil {

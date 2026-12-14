@@ -91,6 +91,7 @@ type binding struct {
 	width, height           int32
 	source, sourceHook      uintptr
 	sourceMoved, sourceGone bool
+	sourceReady             bool
 }
 
 // NewCallback slots are process-lifetime resources. Reuse the same trampoline
@@ -106,7 +107,12 @@ var onEvent = syscall.NewCallback(func(hook uintptr, event uint32, hwnd uintptr,
 	}
 	b := v.(*binding)
 	if hook == b.sourceHook {
-		if hwnd != b.source || event != eventLocation && event != eventDestroy {
+		if hwnd != b.source || b.sourceMoved && event != eventDestroy {
+			return 0
+		}
+		switch event {
+		case eventLocation, eventDestroy, eventShow, eventHide, eventMinimizeStart, eventMinimizeEnd:
+		default:
 			return 0
 		}
 		b.sourceMoved = true
@@ -330,18 +336,22 @@ func (b *binding) layout(opts Options) error {
 		return errors.New("overlay extent exceeds bounds")
 	}
 	flags := uintptr(noActivate)
+	var prev uintptr
 	vis, _, _ := visible.Call(b.target)
 	mini, _, _ := minimized.Call(b.target)
-	if vis != 0 && mini == 0 {
+	// Keep a portal off screen while a source is hidden, minimized, closed or
+	// has an empty client area. An ordinary text layer needs no source.
+	if vis != 0 && mini == 0 && (opts.Frame != "portal" || (b.sourceReady && r.right > r.left && r.bottom > r.top)) {
 		flags |= showWindow
+		// Insert immediately above the target without going globally topmost.
+		prev, _, _ = getWindow.Call(b.target, 3)
+		if prev == b.hwnd {
+			flags |= noZOrder
+		}
 	} else {
-		flags |= hideWindow
-	}
-	// Insert immediately above the target. A global topmost overlay would
-	// obscure other apps when the user switches windows.
-	prev, _, _ := getWindow.Call(b.target, 3)
-	if prev == b.hwnd {
-		flags |= noZOrder
+		// A hidden layer needs geometry only. Its host's Z-order predecessor
+		// can belong to another process or disappear before SetWindowPos.
+		flags |= hideWindow | noZOrder
 	}
 	x, y := r.left+opts.X, r.top+opts.Y
 	if opts.Dock == "bottom-right" {
@@ -355,6 +365,9 @@ func (b *binding) layout(opts Options) error {
 		return nil
 	}
 	b.width, b.height = width, height
+	if opts.Frame == "portal" && !b.sourceReady {
+		return nil
+	}
 	b.mu.Lock()
 	mirror := b.mirror
 	b.mu.Unlock()
@@ -412,6 +425,7 @@ func WindowForPID(pid int) (uintptr, error) {
 }
 
 func (b *binding) unwatchSource() error {
+	b.setSourceReady(false)
 	if b.sourceHook != 0 {
 		if ok, _, err := unhook.Call(b.sourceHook); ok == 0 {
 			return fmt.Errorf("release source hook: %w", err)
@@ -421,6 +435,13 @@ func (b *binding) unwatchSource() error {
 	b.sourceHook, b.source = 0, 0
 	b.sourceGone, b.sourceMoved = false, false
 	return nil
+}
+
+func (b *binding) setSourceReady(ready bool) {
+	if b.sourceReady != ready {
+		b.sourceReady = ready
+		b.moved = true
+	}
 }
 
 func (b *binding) syncSource() error {
@@ -439,7 +460,7 @@ func (b *binding) syncSource() error {
 		if thread == 0 || pid == 0 {
 			return m.Close()
 		}
-		hook, _, err := setHook.Call(eventDestroy, eventLocation, 0, onEvent, uintptr(pid), thread, 0)
+		hook, _, err := setHook.Call(eventMinimizeStart, eventLocation, 0, onEvent, uintptr(pid), thread, 0)
 		if hook == 0 {
 			return fmt.Errorf("thumbnail source hook: %w", err)
 		}
@@ -454,7 +475,20 @@ func (b *binding) syncSource() error {
 		return nil
 	}
 	b.sourceMoved = false
+	var client rect
+	vis, _, _ := visible.Call(src)
+	mini, _, _ := minimized.Call(src)
+	if ok, _, _ := getClientRect.Call(src, uintptr(unsafe.Pointer(&client))); ok == 0 {
+		return errors.Join(b.unwatchSource(), m.Close())
+	}
+	b.setSourceReady(vis != 0 && mini == 0 && client.right > 0 && client.bottom > 0)
+	if !b.sourceReady {
+		return nil
+	}
 	if err := m.Refresh(); err != nil && !errors.Is(err, os.ErrClosed) {
+		if thread, _, _ := getThread.Call(src, 0); thread == 0 {
+			return errors.Join(b.unwatchSource(), m.Close())
+		}
 		return err
 	}
 	return nil

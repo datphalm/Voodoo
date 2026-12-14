@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"image/png"
 	"io"
 	"net/url"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"voodoo/internal/graph"
 	"voodoo/internal/modpkg"
 	rt "voodoo/internal/runtime"
+	"voodoo/internal/trace"
 )
 
 const docs = "../../docs/"
@@ -124,6 +126,27 @@ func TestSiteScript(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), node, "--check", docs+"app.js").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
+	if out, err := exec.CommandContext(t.Context(), node, "--test", "../../site/site.test.js").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestPublishedTrace(t *testing.T) {
+	var recording trace.TraceSession
+	if err := json.Unmarshal([]byte(readSite(t, "../site/trace.json")), &recording); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := trace.Compile(t.Context(), recording, "", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := modpkg.ParseManifest(bundle.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Rules) != 1 || m.Rules[0].Action != "bus.publish" || !strings.Contains(m.Rules[0].Args, "demo.ready") {
+		t.Fatal("the walkthrough must produce one demo.ready rule")
+	}
 }
 
 func TestPublishedPreview(t *testing.T) {
@@ -176,5 +199,39 @@ func TestPublishedPreview(t *testing.T) {
 		if err := stack.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestBrandArtwork(t *testing.T) {
+	for _, name := range []string{"voodoo-logo-dark", "voodoo-logo-light", "social-preview"} {
+		svg := readSite(t, "assets/"+name+".svg")
+		dec := xml.NewDecoder(strings.NewReader(svg))
+		for {
+			token, err := dec.Token()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if tag, ok := token.(xml.StartElement); ok {
+				switch tag.Name.Local {
+				case "script", "foreignObject", "image", "animate", "animateTransform":
+					t.Fatalf("%s: unexpected %s", name, tag.Name.Local)
+				}
+				for _, attr := range tag.Attr {
+					if strings.HasPrefix(attr.Name.Local, "on") || attr.Name.Local == "href" && !strings.HasPrefix(attr.Value, "#") {
+						t.Fatalf("%s: unsafe attribute %s", name, attr.Name.Local)
+					}
+				}
+			}
+		}
+		if strings.HasPrefix(name, "voodoo-logo") && !strings.Contains(svg, "@media (prefers-reduced-motion: no-preference)") {
+			t.Errorf("%s must respect motion preferences", name)
+		}
+	}
+	cfg, err := png.DecodeConfig(strings.NewReader(readSite(t, "assets/social-preview.png")))
+	if err != nil || cfg.Width != 1280 || cfg.Height != 640 {
+		t.Fatalf("social preview %dx%d: %v", cfg.Width, cfg.Height, err)
 	}
 }

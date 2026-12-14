@@ -191,6 +191,7 @@ func TestPanelsAndResize(t *testing.T) {
 }
 
 func TestTerminalSession(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
 	var out bytes.Buffer
 	var calls, undos, restored int
 	c := TopController{Snapshot: func(context.Context) (DashboardSnapshot, error) {
@@ -218,6 +219,47 @@ func TestTerminalSession(t *testing.T) {
 	if calls < 2 || undos != 1 || restored != 1 || !strings.HasPrefix(out.String(), enter) || !strings.HasSuffix(out.String(), leave) ||
 		!strings.Contains(out.String(), "Removed shader") || !strings.Contains(out.String(), "Resize to") {
 		t.Fatalf("calls=%d undo=%d restore=%d, output=%q", calls, undos, restored, &out)
+	}
+}
+
+func TestMonochromeResizeAndInterrupt(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	steps := []int{80, 23, 90, 90}
+	restored := 0
+	term := terminal{
+		size: func() (int, int, error) { return steps[0], 15, nil },
+		key: func() (byte, error) {
+			steps = steps[1:]
+			if len(steps) == 0 {
+				return 3, nil // Ctrl+C in raw mode
+			}
+			return 0, nil
+		},
+		restore: func() error { restored++; return nil },
+	}
+	c := TopController{Snapshot: func(context.Context) (DashboardSnapshot, error) { return sample(), nil }}
+	if err := c.live(t.Context(), &out, &term); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if restored != 1 || !strings.HasPrefix(s, enter) || !strings.HasSuffix(s, restoreScreen) ||
+		strings.Count(s, "\x1b[2J") != 3 || strings.Count(s, "> dino") != 2 || !strings.Contains(s, "Resize") {
+		t.Fatalf("incomplete repaint or restore %q", s)
+	}
+	for _, sgr := range []string{title, heading, selected, muted, "\x1b[0m"} {
+		if strings.Contains(s, sgr) {
+			t.Fatalf("NO_COLOR leaked %q", sgr)
+		}
+	}
+}
+
+func TestShortEnterRestoresTerminal(t *testing.T) {
+	restored := false
+	term := terminal{restore: func() error { restored = true; return nil }}
+	err := (TopController{}).live(t.Context(), &limitedWriter{left: len(enter) - 1}, &term)
+	if !errors.Is(err, io.ErrShortWrite) || !restored {
+		t.Fatalf("short enter: err=%v restored=%t", err, restored)
 	}
 }
 

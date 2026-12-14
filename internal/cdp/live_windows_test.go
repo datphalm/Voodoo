@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -489,9 +490,19 @@ func TestFailedLaunchReapsIsolatedChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Avoid the predictable CDP port range used by concurrent browser
+	// launches. Launch checks that the requested port is free before spawn.
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
-	_, err = cdp.Launch(t.Context(), target.App{ID: "test", ExePath: exe}, target.AttachOptions{Isolated: true, Timeout: 1500 * time.Millisecond}, dir, nil, []string{"VOODOO_ATTACH_TEST_CHILD=" + pidFile})
+	_, err = cdp.Launch(t.Context(), target.App{ID: "test", ExePath: exe}, target.AttachOptions{Isolated: true, Port: port, Timeout: 1500 * time.Millisecond}, dir, nil, []string{"VOODOO_ATTACH_TEST_CHILD=" + pidFile})
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatal(err)
 	}

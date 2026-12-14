@@ -21,8 +21,9 @@ type stamp struct {
 }
 
 type recovery struct {
-	Key              string `json:"key"`
-	Path             string `json:"path,omitempty"`
+	Key              string      `json:"key"`
+	Path             string      `json:"path,omitempty"`
+	Mode             os.FileMode `json:"mode,omitempty"`
 	Original, Result stamp
 	Protected        []byte `json:"protected,omitempty"`
 }
@@ -46,6 +47,7 @@ func (d *Driver) prepare(ctx context.Context, id graph.NodeID, prev sample, data
 		}
 	} else {
 		r.Path = filepath.Join(d.files.root.Name(), strings.TrimPrefix(string(id), "file/"))
+		r.Mode = prev.mode
 		r.Original = prev.stamp
 		r.Result.SHA256 = digest([]byte(data))
 	}
@@ -120,6 +122,11 @@ func (r *recovery) restore(f *files) error {
 	prev, err := f.read(saved)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	// Older receipts do not carry a mode. For new claims neither a user
+	// permission change nor a modified backup may be overwritten.
+	if r.Mode != 0 && (current.mode != r.Mode || err == nil && prev.mode != r.Mode) {
+		return errChanged
 	}
 	if err == nil && prev.stamp != r.Original {
 		return errChanged

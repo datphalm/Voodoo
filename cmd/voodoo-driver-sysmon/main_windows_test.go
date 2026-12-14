@@ -86,7 +86,7 @@ func TestVDP(t *testing.T) {
 				}
 			}()
 			w := client.Welcome()
-			if w.Version != 1 || w.Driver != "sysmon" || len(w.Capabilities) != 3 {
+			if w.Version != 1 || w.Driver != "sysmon" || len(w.Capabilities) != 4 || w.Capabilities[3].Name != vdp.MethodUnsubscribe {
 				t.Fatal(w)
 			}
 			reg := graph.NewRegistry(nil)

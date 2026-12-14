@@ -2,9 +2,14 @@
 
 package graft
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
-func (*Thumbnail) register() error        { return errors.ErrUnsupported }
-func (*Thumbnail) resolve(*Options) error { return errors.ErrUnsupported }
-func (*Thumbnail) update(*[45]byte) error { return errors.ErrUnsupported }
-func (*Thumbnail) unregister() error      { return errors.ErrUnsupported }
+var errNoDWM = fmt.Errorf("window thumbnails require Windows with Desktop Window Manager (DWM): %w", errors.ErrUnsupported)
+
+func (*Thumbnail) register() error        { return errNoDWM }
+func (*Thumbnail) resolve(*Options) error { return errNoDWM }
+func (*Thumbnail) update(*[45]byte) error { return errNoDWM }
+func (*Thumbnail) unregister() error      { return errNoDWM }

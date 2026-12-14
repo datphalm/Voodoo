@@ -1,14 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- The release workflow builds the CLI and four drivers for Windows x64, Linux x64 and both Intel and Apple silicon Macs. It keeps the individual executable downloads and adds a ZIP or tar archive per platform.
+- The new [installers and package templates](packaging/README.md) verify release assets by SHA-256. Installers check each executable before replacing managed files and refuse to remove modified binaries.
+- Browser fixes keep the Dino demo active across focus changes and reduce WebGL2 state queries in the shader demo.
+
+These downloads require a new release. The existing `v1.0.0` tag predates the archive installers.
+
 ## v1.0.0
 
-- **Core observability & resilience**: Added Causal Trace correlation and Mermaid export (`internal/trace`), HMAC/CRC32 write-ahead journal with crash-safe `voodoo undo --recover` (`internal/journal`), target-generation `watch` supervisor (`internal/watch`), `voodoo top` TUI dashboard (`internal/tui`), and locked package lifecycle `init`/`pack`/`verify`/`pull` (`internal/pkgmgr`).
-- **Accessibility, shaders & cross-OS**: Added scoped Win32 UIA pattern execution with receipt-backed rollback (`internal/uia`), live WebGL/2D canvas shader inspection and reversible pass stacking (`internal/shader`), and Unix target discovery plus AT-SPI/AX/D-Bus wire bridges (`internal/platform`).
-- **VDP v1 ecosystem**: Shipped four standalone drivers (`voodoo-driver-android`, `voodoo-driver-audio`, `voodoo-driver-fsclip`, `voodoo-driver-sysmon`), five zero-dependency SDKs (`sdk/vdp/{go,ts,python,rust,cpp}`), conformance suite, and [`docs/VDP_V1_SPEC.md`](docs/VDP_V1_SPEC.md).
-- **Studio v2 & MCP**: Expanded Studio to 9 panels adding Blueprint visual node-graph export, Trace recording/Wish compilation, and Shader Lab; extended MCP to 24 tools while preserving the exact `v0.3.0` schema hash for tools 1–18.
-- **Hero showcase mods & demos**: Added `dino-multiverse`, `notepad-multiplayer`, `canvas-xray-shader`, and `window-portal` with five Windows PowerShell 5.1 / `pwsh` demo launchers in `scripts/demos/` (including `demo-studio-wish.ps1`).
-- **Verification & performance**: Completed 12-target parser fuzzing, 60s soak testing, full `-race` verification across all packages, hot-path zero-alloc optimization, 3-run median benchmark harness (`benchmarks/RESULTS.md`), and live Windows E2E with GDI/USER/handle/goroutine and COM ref-count checks.
-- **Zero new dependencies**: Kept `go.mod` and `go.sum` byte-identical (`github.com/coder/websocket` remains the sole external dependency).
+- Causal Trace correlates events and exports Mermaid diagrams. An HMAC and CRC32 journal lets `voodoo undo --recover` retry tracked rollbacks after an interruption. [Rollback limits](DISCLAIMER.md) still apply.
+- Added `voodoo watch`, `voodoo top` and the `init`, `pack`, `verify` and `pull` package commands.
+- Added scoped Windows UI Automation actions, WebGL and Canvas inspection, Unix target discovery and accessibility adapters.
+- Added four [VDP v1](docs/VDP_V1_SPEC.md) drivers for Android, audio, files and clipboard, and system metrics. The [SDKs](sdk/vdp/) cover Go, TypeScript, Python, Rust and C++.
+- Studio v2 added Blueprint export, Trace recording, Wish compilation and Shader Lab. MCP expanded to 24 tools.
+- The [demos](scripts/demos/) cover Dino, Notepad co-op, shader effects, window portals and Studio. The [benchmark harness](benchmarks/RESULTS.md) reports medians over repeated runs.
+- The CLI builds with `CGO_ENABLED=0`. Its only external Go module is [github.com/coder/websocket](go.mod).
 
 ## v0.3.0
 
