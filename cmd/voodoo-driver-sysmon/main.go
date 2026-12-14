@@ -32,11 +32,9 @@ func run() error {
 		{Name: vdp.MethodQuery, Version: 1},
 		{Name: vdp.MethodRead, Version: 1},
 		{Name: vdp.MethodSubscribe, Version: 1},
+		{Name: vdp.MethodUnsubscribe, Version: 1},
 	}
-	if *pipe != "" {
-		return vdp.ServePipe(context.Background(), *pipe, h, p, caps)
-	}
-	return vdp.ServeStdio(context.Background(), h, p, caps)
+	return vdp.ServeDriver(context.Background(), *pipe, h, p, caps)
 }
 
 func main() {

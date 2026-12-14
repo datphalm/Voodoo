@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"voodoo/internal/graph"
@@ -644,5 +645,54 @@ func TestInvalidArgumentsDoNotCloseOrMutate(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionDeadlines(t *testing.T) {
+	for _, mode := range []string{"hello", "blocked-reply", "partial", "idle"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := Hello{Version: Version, Session: "demo", Token: "0123456789abcdef"}
+				p := graph.NewRegistry(nil)
+				defer p.Close()
+				a, b := net.Pipe()
+				defer b.Close()
+				done := make(chan error, 1)
+				start := time.Now()
+				go func() { done <- serve(t.Context(), newStream(a, a), h, p, nil) }()
+				if mode != "hello" {
+					params, _ := json.Marshal(h)
+					if err := WriteFrame(b, Frame{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: MethodHello, Params: params}); err != nil {
+						t.Fatal(err)
+					}
+					if mode != "blocked-reply" {
+						if f, err := ReadFrame(b); err != nil || f.Error != nil {
+							t.Fatal(f.Error, err)
+						}
+					}
+				}
+				switch mode {
+				case "partial":
+					if _, err := b.Write([]byte{3}); err != nil {
+						t.Fatal(err)
+					}
+				case "idle":
+					time.Sleep(2 * timeout)
+					if err := WriteFrame(b, Frame{JSONRPC: "2.0", ID: json.RawMessage("2"), Method: MethodClose}); err != nil {
+						t.Fatal(err)
+					}
+					if f, err := ReadFrame(b); err != nil || f.Error != nil {
+						t.Fatal(f.Error, err)
+					}
+					if err := <-done; err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if err := <-done; err == nil || time.Since(start) != timeout {
+					t.Fatalf("expected timeout after %s, got %v after %s", timeout, err, time.Since(start))
+				}
+			})
+		})
 	}
 }

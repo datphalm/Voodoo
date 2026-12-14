@@ -7,19 +7,49 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"voodoo/internal/graph"
 )
 
-func ServeStdio(ctx context.Context, h Hello, p graph.GraphProvider, caps []Capability) error {
+// ServeDriver runs one standalone driver. SIGINT and SIGTERM use the same
+// cancellation and receipt restoration path as a host disconnect.
+func ServeDriver(parent context.Context, pipe string, h Hello, p graph.GraphProvider, caps []Capability) error {
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var err error
+	if pipe != "" {
+		err = ServePipe(ctx, pipe, h, p, caps)
+	} else {
+		err = ServeStdio(ctx, h, p, caps)
+	}
+	// Suppress only a clean signal shutdown, never a joined restoration error.
+	if err == context.Canceled && parent.Err() == nil {
+		return nil
+	}
+	return err
+}
+
+func closeProvider(p graph.GraphProvider, err *error) {
+	if closeErr := p.Close(); closeErr != nil {
+		*err = errors.Join(*err, closeErr)
+	}
+}
+
+func ServeStdio(ctx context.Context, h Hello, p graph.GraphProvider, caps []Capability) (err error) {
 	if p == nil {
 		return errors.New("vdp: missing provider")
 	}
-	err := serve(ctx, newStream(os.Stdin, os.Stdout), h, p, caps)
-	return errors.Join(err, p.Close())
+	defer closeProvider(p, &err)
+	conn, err := stdioStream()
+	if err != nil {
+		return err
+	}
+	return serve(ctx, conn, h, p, caps)
 }
 
 func (w Welcome) valid() bool {
@@ -67,8 +97,13 @@ func serve(parent context.Context, conn *stream, h Hello, p graph.GraphProvider,
 	defer stop()
 	timer := time.AfterFunc(timeout, conn.close)
 	f, err := conn.read()
-	timer.Stop()
+	if !timer.Stop() {
+		return context.DeadlineExceeded
+	}
 	if err != nil {
+		if parent.Err() != nil {
+			return parent.Err()
+		}
 		return err
 	}
 	var got Hello
@@ -86,7 +121,9 @@ func serve(parent context.Context, conn *stream, h Hello, p graph.GraphProvider,
 	defer func() {
 		cancel()
 		s.stopSubscriptions()
-		err = errors.Join(err, s.restore())
+		if restoreErr := s.restore(); restoreErr != nil {
+			err = errors.Join(err, restoreErr)
+		}
 	}()
 	for {
 		f, err := conn.read()
