@@ -336,7 +336,8 @@ func (b *Bundle) Write(dir string) error {
 	_, err = d.ReadDir(1)
 	d.Close()
 	if err == nil {
-		return errors.New("wish output directory must be empty")
+		// Preserve the exclusive create error for callers using os.IsExist.
+		return &os.PathError{Op: "write wish (output directory must be empty)", Path: dir, Err: os.ErrExist}
 	}
 	if !errors.Is(err, io.EOF) {
 		return err

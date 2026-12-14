@@ -14,20 +14,20 @@ import (
 
 func TestBundleOutputGuards(t *testing.T) {
 	b := Bundle{Manifest: []byte("[mod]\n")}
-	for _, name := range []string{"voodoo.lock", "unrelated.txt"} {
+	for _, name := range []string{"mod.toml", "voodoo.lock", "unrelated.txt"} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if b.Write(dir) == nil {
-			t.Fatal("accepted nonempty directory")
+		if err := b.Write(dir); !errors.Is(err, os.ErrExist) {
+			t.Fatalf("write with existing %s: got %v, want os.ErrExist", name, err)
 		}
 		if got, err := os.ReadFile(path); err != nil || string(got) != "keep" {
 			t.Fatal("replaced file", err)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "mod.toml")); !os.IsNotExist(err) {
-			t.Fatal("partial output", err)
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+			t.Fatalf("unexpected output alongside %s: %v, %v", name, entries, err)
 		}
 	}
 	t.Run("link", func(t *testing.T) {
