@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"flag"
 	"fmt"
@@ -75,10 +76,6 @@ func inputJSON(text string) (json.RawMessage, error) {
 
 func runV3(ctx context.Context, cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: voodoo %s [%s] [options]\n", cmd, strings.ReplaceAll(operations[cmd], " ", "|"))
-		fs.PrintDefaults()
-	}
 	var r session.Request
 	var app, config, scope, value, attrs, kind, pipe, command, out, format, encoding, path, addr, cert, key, code, room, url, method, text string
 	var pid, hwnd, source, event uint64
@@ -180,10 +177,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		fs.StringVar(&config, "config", "", "JSON options or @file")
 	}
 	mainArgs, extra := splitPassthrough(args)
-	if err := fs.Parse(reorderFlags(mainArgs, map[string]bool{"values": true, "reload": true, "json": true, "isolated": true, "credentials": true, "all": true, "help": true, "h": true})); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+	if err := parseFlags(fs, mainArgs); err != nil {
 		return err
 	}
 	if cmd == "doctor" {
@@ -196,7 +190,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	if sub == "" && (cmd == "studio" || cmd == "expose") {
 		sub = "start"
 	}
-	if sub == "" || strings.ContainsAny(sub, " \t\n") || !strings.Contains(" "+operations[cmd]+" ", " "+sub+" ") {
+	if !validOperation(cmd, sub) {
 		return fmt.Errorf("usage: voodoo %s <%s> [options]", cmd, strings.ReplaceAll(operations[cmd], " ", "|"))
 	}
 	op := cmd + "." + sub
@@ -209,8 +203,8 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		}
 		return binaryFile(op, fs.Arg(1), out, format, encoding, path, value, r.Name, index, all)
 	}
-	if r.Port < 0 || r.Port > 65535 || pid > 1<<32-1 || hwnd > 1<<32-1 || source > 1<<32-1 {
-		return errors.New("invalid port, PID or HWND")
+	if pid > 1<<32-1 || hwnd > 1<<32-1 || source > 1<<32-1 {
+		return errors.New("invalid PID or HWND")
 	}
 	r.Target = session.TargetKey(app, isolated)
 	r.PID, r.HWND, r.Source = uint32(pid), uintptr(hwnd), uintptr(source)
@@ -231,6 +225,9 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		data, err := readBounded(fromTrace, 32<<20)
 		if err != nil {
 			return err
+		}
+		if !jsontext.Value(data).IsValid() {
+			return errors.New("trace must be valid UTF-8 JSON with unique field names")
 		}
 		var recording trace.TraceSession
 		if err = json.Unmarshal(data, &recording); err != nil {
@@ -314,8 +311,14 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	}
 	switch op {
 	case "graph.read", "graph.write", "graph.invoke":
+		if op == "graph.write" && len(r.Value) == 0 {
+			return errors.New("graph write requires --value JSON")
+		}
 		r.Node, r.Name = graph.NodeID(fs.Arg(1)), fs.Arg(2)
 	case "graph.watch":
+		if duration < time.Millisecond || duration > 30*time.Second {
+			return errors.New("graph watch duration must be 1ms..30s")
+		}
 		r.DurationMS = int(duration.Milliseconds())
 	case "branch.diff", "diff.compare":
 		r.From, r.To = fs.Arg(1), fs.Arg(2)
@@ -333,6 +336,9 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		}
 		r.Config = marshal(map[string]any{"Depth": depth})
 	case "vdp.connect":
+		if (pipe == "") == (command == "") || (pipe != "" && len(extra) > 0) {
+			return errors.New("vdp connect requires --command <driver> [-- args...] or --pipe <path>")
+		}
 		d := session.DriverRequest{Pipe: pipe, Command: command, Args: extra}
 		if pipe != "" {
 			if d.Hello, err = vdp.SessionFromEnv(); err != nil {
@@ -412,8 +418,8 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		if !json.Valid(b) {
-			return errors.New("invalid wish JSON")
+		if !jsontext.Value(b).IsValid() {
+			return errors.New("wish must be valid UTF-8 JSON with unique field names")
 		}
 		r.Config = b
 	case "wish.verify":
@@ -435,7 +441,16 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 			}
 			graph := recording.Mermaid()
 			if out != "" {
-				return target.AtomicWriteFile(out, []byte(graph), 0600)
+				if err := target.AtomicWriteFile(out, []byte(graph), 0600); err != nil {
+					return err
+				}
+				if *asJSON {
+					return writeJSON(map[string]string{"file": out})
+				}
+				return nil
+			}
+			if *asJSON {
+				return writeJSON(map[string]string{"mermaid": graph})
 			}
 			_, err := fmt.Println(graph)
 			return err

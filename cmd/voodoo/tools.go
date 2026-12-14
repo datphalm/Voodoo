@@ -43,7 +43,7 @@ func runTool(ctx context.Context, cmd string, args []string) error {
 	case "pull", "verify":
 		fs.StringVar(&digest, "sha256", "", "pin the source digest")
 	}
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true, "once": true, "refresh-lock": true, "help": true, "h": true})); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	want := 0
@@ -121,7 +121,7 @@ func runSupervisor(ctx context.Context, args []string) error {
 	fs.StringVar(&rule.Tab, "tab", "", "unique title or URL fragment stable across restarts")
 	fs.IntVar(&rule.PID, "pid", 0, "restrict watch to one PID")
 	fs.IntVar(&rule.Port, "port", 0, "explicit loopback debugging port")
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"isolated": true, "json": true, "lock": true})); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	r := session.Request{Target: session.TargetKey(fs.Arg(1), *isolated)}
@@ -162,8 +162,16 @@ func runSupervisor(ctx context.Context, args []string) error {
 }
 
 func supervisorArgs(args []string) bool {
-	for _, s := range args {
+	for i := 0; i < len(args); i++ {
+		s := args[i]
+		if s == "--" {
+			return false
+		}
 		if strings.HasPrefix(s, "-") {
+			switch strings.TrimLeft(s, "-") {
+			case "tab", "url", "pid", "port", "timeout":
+				i++
+			}
 			continue
 		}
 		return s == "start" || s == "stop" || s == "status" || s == "remove"
