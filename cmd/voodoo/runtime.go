@@ -88,7 +88,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	var x, y, depth int
 	var duration time.Duration
 	var isolated, credentials, all bool
-	fs.Bool("json", false, "write structured JSON output (default)")
+	asJSON := fs.Bool("json", false, "write structured JSON output")
 	if cmd != "doctor" && cmd != "wasm" && cmd != "proto" && cmd != "studio" {
 		fs.StringVar(&app, "app", "", "attached app ID (default local providers)")
 		fs.StringVar(&r.Tab, "tab", "", "unique page ID or title/URL fragment")
@@ -187,20 +187,10 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		return err
 	}
 	if cmd == "doctor" {
-		if fs.NArg() != 0 {
-			return errors.New("usage: voodoo doctor [--out report.json]")
+		if fs.NArg() != 0 || len(extra) != 0 {
+			return errors.New("usage: voodoo doctor [--json] [--out report.json]")
 		}
-		data, err := session.Doctor(ctx)
-		if err != nil {
-			return err
-		}
-		if out != "" {
-			if err := target.AtomicWriteFile(out, data, 0600); err != nil {
-				return err
-			}
-			return writeJSON(map[string]string{"report": out})
-		}
-		return writeJSON(data)
+		return runDoctor(ctx, *asJSON, out)
 	}
 	sub := fs.Arg(0)
 	if sub == "" && (cmd == "studio" || cmd == "expose") {
