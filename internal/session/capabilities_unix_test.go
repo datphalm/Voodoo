@@ -39,9 +39,15 @@ func TestWindowsCapabilitiesUnavailable(t *testing.T) {
 	check("layer.Attach", "DWM", err)
 	_, err = graft.Attach(1234, 5678, graft.Options{})
 	check("graft.Attach", "DWM", err)
-	for _, opts := range []uia.Options{{PID: 42, ReadValues: true}, {PID: 42, AllowWrite: true}} {
-		_, err = uia.New(t.Context(), opts)
-		check("uia.New", "UIA", err)
+	_, err = uia.New(t.Context(), uia.Options{PID: 42, AllowWrite: true})
+	check("uia.New", "UIA", err)
+	// ReadValues is best-effort. AT-SPI and AX can still inspect names.
+	reader, err := uia.New(t.Context(), uia.Options{PID: 42, ReadValues: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
 	}
 	check("uia.Recover", "UIA", uia.Recover(t.Context(), uia.Receipt{}))
 }

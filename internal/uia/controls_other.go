@@ -10,10 +10,10 @@ import (
 	"voodoo/internal/graph"
 )
 
-var errNoPatterns = fmt.Errorf("UIA control patterns require Windows. For read-only inspection, omit --values (%w)", errors.ErrUnsupported)
+var errNoPatterns = fmt.Errorf("UIA control actions require Windows. Use read-only inspection on this platform (%w)", errors.ErrUnsupported)
 
 func connect(opts Options) (backend, error) {
-	if opts.AllowWrite || opts.ReadValues {
+	if opts.AllowWrite {
 		return backend{}, errNoPatterns
 	}
 	snapshot, release, err := open(opts)
