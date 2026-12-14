@@ -1,0 +1,36 @@
+# VM VDP v1 fixture driver
+
+Build from the checkout root on Windows x64. Each backend is compiled and exercised in its own child process. The Go bridge never accepts a PID, executable name, native address, class name, or library path from VDP.
+
+```powershell
+& ./drivers/vm/build.ps1
+foreach ($b in 'jvm','python','dotnet','unreal','unity') {
+    go run -mod=readonly ./.swarm/waves/demo vm $b
+}
+go test -mod=readonly -count=1 -v ./drivers/vm
+```
+
+For a single backend pass `-Backend python` or another name to build.ps1 and `-backend python` to the executable. JVM is the default. Keep the built executable next to its `testdata/fixture` directory. Build requirements are in [the preflight](../../.swarm/waves/wave-0-preflight.md).
+
+| Backend | Observable state | How identity is checked |
+| --- | --- | --- |
+| jvm | JDK 17 class and instance fields via a startup JVMTI agent and JNI | Re-resolve the tagged Player on every call and compare the object with Java's own reference. Require a GarbageCollectionFinish event. |
+| python | CPython 3.14 module and instance attributes via dynamically resolved C API | Check the original weak reference, native and Python reads, full GC count and GIL state before, during and after the native call. |
+| dotnet | Reflected static and instance fields under CoreCLR | Normal GCHandle, a separate weak reference, collection counters and the runtime EventListener GC-stop callback. The local Framework64 C# compiler emits IL. dotnet hosts it on an installed CoreCLR 10 or 8 runtime. |
+| unreal | Reduced ABI conformance harness with two object chunks, FNamePool, UObject, UClass and linked FProperty tables | Resolve field class and offset against typed C++ storage. Validate the exact baseline on exit. |
+| unity | Reduced ABI conformance harness with independent Mono and IL2CPP scenes | Traverse each assembly, class and field table and the GameObject, Transform and Component hierarchy. Compare the two layouts' logical trees and mirror each typed write. |
+
+The ABI fixtures establish behavior for their declared layouts only. There is no retail engine compatibility claim. The CLR uses in-process diagnostics, without profiler attachment. The GC checks establish object continuity through actual collections. They do not measure physical relocation.
+
+## Session operations
+
+Use `graph.query` to list the live nodes. `root` exposes read-only `pid`, `backend`, `evidence` and `collections`, plus writable `level` (initially 7). `player` exposes writable `score` (initially 100). Both integers are signed 32-bit. The engine harnesses also expose booleans and binary32 transform coordinates. Each node has a stable path. Call `state.write` with an optional expected revision. Changes are journaled by path and typed value. Undo verifies the live postimage, then restores and reads back the original. Roll back newest first.
+
+Invoke these actions on the local `root` node. Registry clients use `vm/root`.
+
+| Action | Example arguments | Result |
+| --- | --- | --- |
+| lookup | `{"path":"/root/player/score"}` | Node, field, type, writability and current value |
+| gc | `{}` | Updated runtime evidence, on the three managed targets only |
+| recipe.export | `{"path":"/root/player/score","value":325}` | Deterministic schema-3 mod.toml for the selected backend |
+| recipe.apply | `{"toml":"..."}` | Re-resolve the field in the current child and return an undo receipt. Also accepts direct path and value from the apply rule. |

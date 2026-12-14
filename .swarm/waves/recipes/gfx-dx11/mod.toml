@@ -1,0 +1,17 @@
+[mod]
+id = "gfx-dx11"
+name = "gfx-dx11"
+version = "1.0.0"
+schema = 3
+targets = ["local"]
+capabilities = ["vdp"]
+
+[drivers.gfx]
+transport = "stdio"
+command = "voodoo-driver-gfx.exe"
+args = ["-backend","dx11"]
+
+[rules.replay]
+trigger = "apply"
+action = "vdp.invoke"
+args = '{"args":{"source":"float4 main() : SV_Target { return float4(0,1,0,1); }"},"driver":"gfx","name":"recipe.apply","node":"pipeline"}'

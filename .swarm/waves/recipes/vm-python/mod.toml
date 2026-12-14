@@ -1,0 +1,17 @@
+[mod]
+id = "vm-python"
+name = "vm-python"
+version = "1.0.0"
+schema = 3
+targets = ["local"]
+capabilities = ["vdp"]
+
+[drivers.vm]
+transport = "stdio"
+command = "voodoo-driver-vm.exe"
+args = ["-backend","python"]
+
+[rules.replay]
+trigger = "apply"
+action = "vdp.invoke"
+args = '{"args":{"path":"/root/player/score","value":325},"driver":"vm","name":"recipe.apply","node":"root"}'

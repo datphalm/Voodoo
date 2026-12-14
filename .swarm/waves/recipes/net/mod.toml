@@ -1,0 +1,16 @@
+[mod]
+id = "net-loopback"
+name = "net-loopback"
+version = "1.0.0"
+schema = 3
+targets = ["local"]
+capabilities = ["vdp"]
+
+[drivers.net]
+transport = "stdio"
+command = "voodoo-driver-net.exe"
+
+[rules.replay]
+trigger = "apply"
+action = "vdp.invoke"
+args = '{"args":{"rules":[{"field":"message","from":"hello","scope":"both","to":"hello from VDP"}]},"driver":"net","name":"recipe.apply","node":"loopback"}'
