@@ -19,6 +19,10 @@ func browserList() []browser { return browsers }
 func installedBrowsers(browsers []browser) []target.App {
 	var apps []target.App
 	for _, b := range browsers {
+		if filepath.IsAbs(b.path) {
+			apps = append(apps, browserApp(b.id, b.name, b.path))
+			continue
+		}
 		for _, v := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
 			root := os.Getenv(v)
 			if !filepath.IsAbs(root) {

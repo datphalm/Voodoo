@@ -28,10 +28,13 @@ func browserApp(id, name, path string) target.App {
 }
 
 func (*Driver) Scan(ctx context.Context) ([]target.App, error) {
+	return scan(ctx, browserList())
+}
+
+func scan(ctx context.Context, browsers []browser) ([]target.App, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	browsers := browserList()
 	apps := installedBrowsers(browsers)
 	listeners := cdp.Listeners()
 	owners := make(map[int]bool, len(listeners))
@@ -115,16 +118,15 @@ func samePath(a, b string) bool {
 
 func Resolve(ctx context.Context, q string) (target.App, bool, error) {
 	id := browserID(q)
-	for _, b := range browserList() {
+	catalog := browserList()
+	for _, b := range catalog {
 		if !strings.EqualFold(q, b.id) && !strings.EqualFold(q, b.name) && id != b.id && !(b.id == "edge" && strings.EqualFold(q, "msedge")) {
 			continue
 		}
-		var path string
 		// Bare names use installed browser discovery. Require an explicit
 		// directory to select an executable from the working directory.
 		if id == b.id && q != filepath.Base(q) {
-			var err error
-			path, err = filepath.Abs(q)
+			path, err := filepath.Abs(q)
 			if err != nil {
 				return target.App{}, true, err
 			}
@@ -132,18 +134,19 @@ func Resolve(ctx context.Context, q string) (target.App, bool, error) {
 			if err != nil || !fi.Mode().IsRegular() || runtime.GOOS != "windows" && fi.Mode().Perm()&0111 == 0 {
 				return target.App{}, true, fmt.Errorf("invalid browser executable %q", q)
 			}
+			// Scope process discovery to this installation, including
+			// browsers outside PATH and the standard application folders.
+			b.path = path
+			catalog = []browser{b}
 		}
-		apps, err := New().Scan(ctx)
+		apps, err := scan(ctx, catalog)
 		if err != nil {
 			return target.App{}, true, err
 		}
 		for _, app := range apps {
-			if app.ID == b.id && (path == "" || samePath(path, app.ExePath)) {
+			if app.ID == b.id {
 				return app, true, nil
 			}
-		}
-		if path != "" {
-			return browserApp(b.id, b.name, path), true, nil
 		}
 		return target.App{}, true, fmt.Errorf("%s is not installed", b.name)
 	}

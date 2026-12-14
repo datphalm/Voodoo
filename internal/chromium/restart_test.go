@@ -102,7 +102,23 @@ func TestInitialTabFailureReapsOnlyNewBrowser(t *testing.T) {
 	if err != nil || res.Reused || len(res.Targets) != 1 || res.Targets[0].ID != "second" {
 		t.Fatalf("retry: %+v %v", res, err)
 	}
-	app.Running = []target.ProcInfo{{PID: res.PID, CDPPort: port, Isolated: true, IsMain: true}}
+	// A subsequent command must rediscover the explicitly selected binary,
+	// even if a different installation wins normal browser discovery.
+	t.Setenv("PATH", "")
+	if runtime.GOOS == "windows" {
+		t.Setenv("ProgramFiles", root)
+		other := filepath.Join(root, "Google", "Chrome", "Application", "chrome.exe")
+		if err := os.MkdirAll(filepath.Dir(other), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(other, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app, matched, err := Resolve(t.Context(), path)
+	if err != nil || !matched || cdp.IndexOfPID(app.Running, res.PID) < 0 {
+		t.Fatalf("missing running browser at an explicit path: %+v %v", app.Running, err)
+	}
 	opts.Tab = "missing"
 	miss()
 	if cdp.ListenerPID(port) != res.PID {
