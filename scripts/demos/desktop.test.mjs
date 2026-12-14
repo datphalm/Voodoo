@@ -187,6 +187,19 @@ test("VS Code rejects invalid anchors without applying foreign text", async t =>
   assert.equal(a.input.value, before);
 });
 
+test("VS Code does not truncate an invalid peer clock to a valid 32-bit anchor", async t => {
+  const [a, b] = await pair(t);
+  a.edit(0, 0, "left");
+  b.edit(0, 0, "right");
+  const change = p => p.room.outbox.find(m => m.data.type === "edit").data;
+  const [sender, recipient] = change(a).first % 2 === 0 ? [a, b] : [b, a];
+  const before = recipient.input.value;
+  const op = change(sender);
+  recipient.room.emit("pad", { ...op, first: op.first - 2 ** 32 });
+  assert.equal(recipient.room.closed, true);
+  assert.equal(recipient.input.value, before);
+});
+
 test("Cursor party bounds reaction bursts and handles resize, departures and cleanup", async () => {
   const { document, room, tasks, undo } = await mount("cursor-party");
   const [overlay, hud] = document.body.children;

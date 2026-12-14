@@ -145,7 +145,7 @@ function receive(d) {
     return;
   }
   if (d.type !== "edit") return;
-  if (d.seq !== incoming + 1 || !Number.isSafeInteger(d.first) || d.first > 65536 ||
+  if (d.seq !== incoming + 1 || !Number.isSafeInteger(d.first) || d.first < 2 || d.first > 65536 ||
       d.first % 2 !== 1 - author || (d.first >> 1) <= remoteClock || !nodes.has(d.left) ||
       !Array.isArray(d.remove) || d.remove.length > input.maxLength || !d.remove.every(id => id && nodes.has(id)) ||
       typeof d.text !== "string" || d.text.length > input.maxLength || d.text.includes("\r") ||
