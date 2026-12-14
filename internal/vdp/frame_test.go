@@ -43,6 +43,7 @@ func TestFrames(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{
+		`{"jsonrpc":"1.0","id":1,"method":"ping"}`, `{"id":1,"result":true}`,
 		"", "{}", "[]", `{"jsonrpc":"2.0","id":1}`,
 		`{"jsonrpc":"2.0","method":""}`,
 		`{"jsonrpc":"2.0","id":1,"error":null}`,
@@ -87,5 +88,30 @@ func BenchmarkFrame(b *testing.B) {
 		if _, err := ReadFrame(bytes.NewReader(data)); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+type shortWriter struct{}
+
+func (shortWriter) Write(b []byte) (int, error) { return len(b) - 1, nil }
+
+func TestOutboundFrameBounds(t *testing.T) {
+	f := Frame{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: MethodQuery}
+	if err := WriteFrame(shortWriter{}, f); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatal(err)
+	}
+	if err := WriteFrame(io.Discard, Frame{}); !errors.Is(err, errFrame) {
+		t.Fatal(err)
+	}
+	f.Params = json.RawMessage("{")
+	if err := WriteFrame(io.Discard, f); err == nil {
+		t.Fatal("malformed payload")
+	}
+	f.Params = json.RawMessage(`["` + strings.Repeat("x", MaxFrameBytes-6) + `"]`)
+	if err := WriteFrame(io.Discard, f); !errors.Is(err, errFrame) {
+		t.Fatal("envelope exceeded frame limit", err)
+	}
+	if _, err := DecodeFrame([]byte(`{"jsonrpc":"2.0",?`)); !errors.Is(err, errFrame) {
+		t.Fatal(err)
 	}
 }

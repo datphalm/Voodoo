@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"voodoo/internal/graph"
+	"voodoo/internal/journal"
 )
 
 // VDP uses the existing event notification for a provider-initiated end
@@ -61,6 +62,20 @@ func (c *Client) Welcome() Welcome {
 
 // Start owns the driver until Close. ctx bounds startup and negotiation.
 func Start(ctx context.Context, command string, args ...string) (*Client, error) {
+	return start(ctx, nil, command, args...)
+}
+
+func StartOwned(ctx context.Context, wal journal.WALStore, command string, args ...string) (*Client, error) {
+	return start(ctx, &wal, command, args...)
+}
+
+type child struct {
+	*exec.Cmd
+	wal   *journal.WALStore
+	claim string
+}
+
+func start(ctx context.Context, wal *journal.WALStore, command string, args ...string) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -70,6 +85,9 @@ func Start(ctx context.Context, command string, args ...string) (*Client, error)
 	}
 	cmd := exec.Command(command, args...)
 	cmd.Env = append(cmd.Environ(), envSession+"="+hello.Session, envToken+"="+hello.Token)
+	if wal != nil {
+		cmd.Env = append(cmd.Env, "VOODOO_VDP_OWNED=1")
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -82,10 +100,19 @@ func Start(ctx context.Context, command string, args ...string) (*Client, error)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return connect(ctx, newStream(out, in), hello, cmd)
+	owner := &child{Cmd: cmd, wal: wal}
+	if wal != nil {
+		owner.claim, err = wal.TrackProcess(ctx, "driver", cmd.Process)
+		if err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return nil, err
+		}
+	}
+	return connect(ctx, newStream(out, in), hello, owner)
 }
 
-func connect(ctx context.Context, s *stream, h Hello, cmd *exec.Cmd) (*Client, error) {
+func connect(ctx context.Context, s *stream, h Hello, cmd *child) (*Client, error) {
 	c := &Client{conn: s, done: make(chan struct{}), calls: make(map[uint64]chan response), subs: make(map[string]*clientSub)}
 	go c.listen(cmd)
 	err := c.call(ctx, MethodHello, h, &c.welcome)
@@ -100,7 +127,7 @@ func connect(ctx context.Context, s *stream, h Hello, cmd *exec.Cmd) (*Client, e
 	return c, nil
 }
 
-func (c *Client) listen(cmd *exec.Cmd) {
+func (c *Client) listen(cmd *child) {
 	var err error
 	for {
 		var f Frame
@@ -162,6 +189,9 @@ func (c *Client) listen(cmd *exec.Cmd) {
 		timer := time.AfterFunc(2*time.Second, func() { _ = cmd.Process.Kill() })
 		c.waitErr = cmd.Wait()
 		timer.Stop()
+		if cmd.wal != nil {
+			c.waitErr = errors.Join(c.waitErr, cmd.wal.Release(context.Background(), cmd.claim))
+		}
 	}
 	close(c.done)
 }

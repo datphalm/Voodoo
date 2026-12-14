@@ -1,5 +1,3 @@
-//go:build windows
-
 package vdp
 
 import (
@@ -7,15 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"voodoo/internal/graph"
+	"voodoo/internal/journal"
 )
 
 func TestExternalDriver(t *testing.T) {
@@ -23,6 +24,43 @@ func TestExternalDriver(t *testing.T) {
 	if b, err := exec.CommandContext(t.Context(), "go", "build", "-o", exe, "./testdata/driver").CombinedOutput(); err != nil {
 		t.Fatalf("build driver: %v: %s", err, b)
 	}
+	t.Run("owned", func(t *testing.T) {
+		wal := journal.WALStore{Dir: t.TempDir()}
+		ctx := t.Context()
+		c, err := StartOwned(ctx, wal, exe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		pending, err := wal.Pending(ctx)
+		if err != nil || len(pending) != 1 || pending[0].Kind != "driver" || pending[0].PID <= 1 || pending[0].Identity == "" {
+			t.Fatal(pending, err)
+		}
+		testDriverBridge(t, c)
+		if _, err = c.Invoke(ctx, Invoke{Node: "workspace/counter", Name: "increment"}); err != nil {
+			t.Fatal(err)
+		}
+		if err = c.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if pending, err = wal.Pending(ctx); err != nil || len(pending) != 0 {
+			t.Fatal(pending, err)
+		}
+		if _, err = c.Query(ctx, Query{}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+		if _, err = c.Subscribe(ctx, graph.Subscription{}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+		if c, err := StartOwned(ctx, journal.WALStore{Dir: exe}, exe); err == nil {
+			c.Close()
+			t.Fatal("proceeded without journal")
+		}
+		if c, err := Start(ctx, exe+".missing"); err == nil {
+			c.Close()
+			t.Fatal("started missing driver")
+		}
+	})
 	for _, name := range []string{"pipe", "stdio", "bad-auth", "abrupt-disconnect"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -61,14 +99,7 @@ func TestExternalDriver(t *testing.T) {
 						<-done
 						t.Error("driver failed to exit")
 					}
-					path, _ := pipePath(pipe)
-					handle, openErr := syscall.CreateFile(path, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_OVERLAPPED, 0)
-					if openErr == nil {
-						syscall.CloseHandle(handle)
-					}
-					if !errors.Is(openErr, syscall.ERROR_FILE_NOT_FOUND) {
-						t.Errorf("pipe still exists: %v", openErr)
-					}
+					assertPipeGone(t, pipe)
 				}()
 				if name == "bad-auth" {
 					h.Token = strings.Repeat("x", 64)
@@ -194,10 +225,10 @@ func TestPipeCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pipePath(PipePrefix + "unsafe/remote"); err == nil {
+	if _, err := DialPipe(t.Context(), PipePrefix+"unsafe/remote", h); err == nil {
 		t.Fatal("accepted a path")
 	}
-	if _, err := pipePath("\\\\remote\\pipe\\voodoo-vdp-abc"); err == nil {
+	if _, err := DialPipe(t.Context(), "\\\\remote\\pipe\\voodoo-vdp-abc", h); err == nil {
 		t.Fatal("accepted remote pipe")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
@@ -258,5 +289,277 @@ func TestPipeReopenAndConcurrentClose(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+	}
+}
+
+func TestDispatchRejectsInvalidRequestsBeforeMutation(t *testing.T) {
+	r := graph.NewRegistry(nil)
+	defer r.Close()
+	s := server{ctx: t.Context(), p: r, undo: []string{"kept"}}
+	for _, method := range []string{MethodQuery, MethodRead, MethodWrite, MethodInvoke, MethodRollback, MethodSubscribe, MethodUnsubscribe} {
+		var rpc *RPCError
+		if _, err := s.dispatch(Frame{Method: method, Params: json.RawMessage(`{"unknown":true}`)}); !errors.As(err, &rpc) || rpc.Code != -32602 || !strings.Contains(rpc.Error(), "invalid parameters") {
+			t.Errorf("%s: %v", method, err)
+		}
+	}
+	if _, err := s.dispatch(Frame{Method: "unsupported"}); !errors.Is(err, graph.ErrUnsupported) {
+		t.Fatal(err)
+	}
+	if _, err := s.dispatch(Frame{Method: MethodRollback, Params: json.RawMessage(`{"undoId":"kept"}`)}); err == nil || len(s.undo) != 1 || s.undo[0] != "kept" {
+		t.Fatal("dropped failed receipt", err)
+	}
+	s.undo = make([]string, 4096)
+	if _, err := s.dispatch(Frame{Method: MethodInvoke, Params: json.RawMessage(`{"node":"x","name":"run"}`)}); err == nil || !strings.Contains(err.Error(), "journal full") {
+		t.Fatal(err)
+	}
+}
+
+func TestHelloBindsVersionSessionAndToken(t *testing.T) {
+	h, err := NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, invalid := range map[string]Hello{
+		"session": {Version, other.Session, h.Token},
+		"version": {Version + 1, h.Session, h.Token},
+		"token":   {Version, h.Session, other.Token},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer b.Close()
+			if err := b.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			p := graph.NewRegistry(nil)
+			defer p.Close()
+			done := make(chan error, 1)
+			go func() { done <- serve(t.Context(), newStream(a, a), h, p, nil) }()
+			params, _ := json.Marshal(invalid)
+			if err := WriteFrame(b, Frame{JSONRPC: "2.0", ID: json.RawMessage("7"), Method: MethodHello, Params: params}); err != nil {
+				t.Fatal(err)
+			}
+			reply, err := ReadFrame(b)
+			b.Close()
+			if serveErr := <-done; serveErr == nil || err != nil || reply.Error == nil || reply.Error.Code != -32001 || string(reply.ID) != "7" {
+				t.Fatalf("expected unauthorized reply, got %v (read %v, serve %v)", reply.Error, err, serveErr)
+			}
+		})
+	}
+}
+
+func TestTransportPreflightAndBounds(t *testing.T) {
+	h, err := NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	pipe := PipePrefix + h.Session
+	if _, err := Start(ctx, "missing"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := DialPipe(ctx, pipe, h); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := DialPipe(t.Context(), pipe, Hello{}); err == nil {
+		t.Fatal("accepted invalid session")
+	}
+	if ServePipe(ctx, pipe, h, nil, nil) == nil || ServeStdio(ctx, h, nil, nil) == nil || ServePipe(t.Context(), pipe, Hello{}, graph.NewRegistry(nil), nil) == nil || ServePipe(t.Context(), "invalid/pipe", h, graph.NewRegistry(nil), nil) == nil {
+		t.Fatal("invalid server")
+	}
+	c := Client{calls: make(map[uint64]chan response), subs: make(map[string]*clientSub)}
+	for i := range 128 {
+		c.calls[uint64(i)] = nil
+	}
+	for i := range maxSubscriptions {
+		c.subs[strconv.Itoa(i)] = nil
+	}
+	if _, err := c.Subscribe(t.Context(), graph.Subscription{}); err == nil {
+		t.Fatal("unbounded subscriptions")
+	}
+	if _, err := c.Query(t.Context(), Query{}); err == nil {
+		t.Fatal("unbounded calls")
+	}
+	if _, err := c.Query(ctx, Query{}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := c.Invoke(t.Context(), Invoke{Args: json.RawMessage("{")}); err == nil {
+		t.Fatal("sent invalid arguments")
+	}
+}
+
+func TestInterruptedSession(t *testing.T) {
+	h, err := NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []string{"version", "invalid-event", "invalid-id", "partial", "cancel-write", "rollback-declined"} {
+		t.Run(tc, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			deadline, _ := ctx.Deadline()
+			if err := b.SetDeadline(deadline); err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			call, stop := context.WithCancel(ctx)
+			defer stop()
+			go func() {
+				c, err := connect(ctx, newStream(a, a), h, nil)
+				if err == nil {
+					switch tc {
+					case "cancel-write":
+						_, err = c.Write(call, Write{Value: json.RawMessage("1")})
+					case "rollback-declined":
+						err = c.Rollback(ctx, "receipt")
+					default:
+						_, err = c.Query(ctx, Query{})
+					}
+					if tc == "rollback-declined" {
+						c.conn.close()
+					}
+					<-c.Done()
+				}
+				result <- err
+			}()
+			hello, err := ReadFrame(b)
+			if err != nil || hello.Method != MethodHello {
+				t.Fatal(err)
+			}
+			version := Version
+			if tc == "version" {
+				version++
+			}
+			welcome, _ := json.Marshal(Welcome{Version: version, Driver: "test"})
+			if err := WriteFrame(b, Frame{JSONRPC: "2.0", ID: hello.ID, Result: welcome}); err != nil {
+				t.Fatal(err)
+			}
+			if tc != "version" {
+				req, err := ReadFrame(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch tc {
+				case "invalid-event":
+					err = WriteFrame(b, Frame{JSONRPC: "2.0", Method: MethodEvent, Params: json.RawMessage("{}")})
+				case "invalid-id":
+					err = WriteFrame(b, Frame{JSONRPC: "2.0", ID: json.RawMessage(`"wrong"`), Result: json.RawMessage("1")})
+				case "partial":
+					_, err = b.Write([]byte{4, 0})
+					b.Close()
+				case "cancel-write":
+					stop()
+				case "rollback-declined":
+					err = WriteFrame(b, Frame{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(`{"restored":false}`)})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case err := <-result:
+				if err == nil || errors.Is(err, context.DeadlineExceeded) {
+					t.Fatal(err)
+				}
+				if tc == "cancel-write" && !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+				if strings.HasPrefix(tc, "invalid-") && !errors.Is(err, errFrame) {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("connection failed to shut down")
+			}
+		})
+	}
+}
+
+func testDriverBridge(t *testing.T, driver *Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	h, err := NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envSession, h.Session)
+	t.Setenv(envToken, "")
+	if _, err := SessionFromEnv(); err == nil {
+		t.Fatal("empty token")
+	}
+	t.Setenv(envToken, h.Token)
+	if got, err := SessionFromEnv(); err != nil || got != h {
+		t.Fatal(got.Session, err)
+	}
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, newStream(b, b), h, driver, nil) }()
+	c, err := connect(ctx, newStream(a, a), h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ns, err := c.Query(ctx, Query{})
+	if err != nil || len(ns) != 1 {
+		t.Fatal(ns, err)
+	}
+	ref := graph.CellRef{Node: ns[0].ID, Name: "count"}
+	events, err := c.Subscribe(ctx, graph.Subscription{Cells: []graph.CellRef{ref}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.call(ctx, "unsupported", struct{}{}, nil); !errors.Is(err, graph.ErrUnsupported) {
+		t.Fatal(err)
+	}
+	if err := c.Rollback(ctx, "unknown"); err == nil {
+		t.Fatal("unknown receipt")
+	}
+	if _, err := c.Read(ctx, Read{Node: ref.Node, Name: "missing"}); err == nil {
+		t.Fatal("unknown cell")
+	}
+	effect, err := c.Write(ctx, Write{Cell: ref, Value: json.RawMessage("7")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		if string(ev.Data) != "7" {
+			t.Fatal(ev)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := c.Rollback(ctx, effect.UndoID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := c.Invoke(ctx, Invoke{Node: ref.Node, Name: "increment"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Close()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	<-c.Done()
+	for range events {
+	}
+	cell, err := driver.Read(ctx, ref)
+	if err != nil || string(cell.Value) != "0" {
+		t.Fatalf("lost rollback on abrupt bridge disconnect: %+v %v", cell, err)
 	}
 }

@@ -1,0 +1,12 @@
+[package]
+name = "voodoo-vdp"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "vdp.rs"
+
+[[example]]
+name = "lamp"
+path = "example.rs"
