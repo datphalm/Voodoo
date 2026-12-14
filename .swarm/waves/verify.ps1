@@ -15,6 +15,29 @@ function Invoke-WaveGo {
     if ($LASTEXITCODE) { throw "go $($Arguments -join ' ') failed ($LASTEXITCODE)" }
 }
 
+# go test can succeed when a toolchain check skips the live tests. Check
+# named test events separately from packages with no test files.
+function Test-WaveSuites {
+    param([string[]]$Packages, [string[]]$Required)
+    $lines = & go test -json -race -count=1 @Packages
+    $exitCode = $LASTEXITCODE
+    $events = @($lines | ForEach-Object { ConvertFrom-Json -InputObject $_ })
+    if ($exitCode) {
+        $events | Where-Object { $_.Output } | ForEach-Object { $_.Output.TrimEnd() }
+        throw "go test $Packages failed ($exitCode)"
+    }
+    $skipped = @($events | Where-Object { $_.Action -eq 'skip' -and $_.Test })
+    if ($skipped.Count) { throw "Skipped tests $($skipped.Test -join ', ')" }
+    $passed = @($events | Where-Object { $_.Action -eq 'pass' -and $_.Test })
+    foreach ($test in $Required) {
+        if ($test -cnotin $passed.Test) { throw "Missing test result for $test" }
+    }
+    $events | Where-Object { $_.Action -eq 'pass' -and !$_.Test } | ForEach-Object {
+        Write-Output "PASS $($_.Package) $($_.Elapsed)s"
+    }
+    Write-Output "$($passed.Count) passing test and subtest events, zero skipped tests."
+}
+
 Push-Location -LiteralPath $root
 try {
     $env:GOPROXY = 'off'
@@ -30,12 +53,26 @@ try {
     Invoke-WaveGo -Arguments @('vet','./drivers/net/testdata/fixture/server.go')
     # All five reference SDKs must be present. Their example builds use the
     # flags expected by the frozen suite, independently of our child builds.
-    Invoke-WaveGo -Arguments @('test','-race','-count=1','./sdk/vdp/conformance')
+    Test-WaveSuites -Packages './sdk/vdp/conformance' -Required @(
+        'TestSDKs/Go','TestSDKs/Python','TestSDKs/TypeScript','TestSDKs/Rust','TestSDKs/C++20'
+    )
     if ($RaceChildren) {
         $env:GOFLAGS = '-race -mod=readonly'
         $env:GORACE = 'atexit_sleep_ms=0 halt_on_error=1'
     }
-    Invoke-WaveGo -Arguments @('test','-race','-count=1','./drivers/...','./.swarm/waves/...')
+    $contracts = @(
+        'TestNativeContract','TestNetE2E','TestGfxE2E/dx11','TestGfxE2E/vulkan','TestGfxE2E/opengl',
+        'TestVME2E/jvm','TestVME2E/python','TestVME2E/dotnet','TestVME2E/unreal','TestVME2E/unity'
+    )
+    $required = @(
+        'TestNativeE2E/scannerMCP','TestNativeE2E/fixtureEOF','TestNativeE2E/recovery',
+        'TestNativeE2E/clock','TestNativeE2E/window','TestNativeE2E/recipe',
+        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost'
+    )
+    foreach ($contract in $contracts) {
+        $required += @("$contract/wire/brokenReply","$contract/registry")
+    }
+    Test-WaveSuites -Packages @('./drivers/...','./.swarm/waves/...') -Required $required
     $env:GOFLAGS = '-mod=readonly'
     $cases = @('native','gfx-dx11','gfx-vulkan','gfx-opengl','vm-jvm','vm-python','vm-dotnet','vm-unreal','vm-unity','net')
     foreach ($case in $cases) {
