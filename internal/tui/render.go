@@ -31,6 +31,7 @@ type painter struct {
 	buf, row      []byte
 	width, height int
 	visible       bool
+	noColor       bool
 }
 
 // Bound even wide glyphs to one row. Terminal controls and bidi overrides from
@@ -250,9 +251,14 @@ func (p *painter) flush(out io.Writer, w, h int) error {
 		buf = append(buf, "\x1b["...)
 		buf = strconv.AppendInt(buf, int64(i+1), 10)
 		buf = append(buf, ";1H"...)
-		buf = append(buf, l.style...)
+		if !p.noColor {
+			buf = append(buf, l.style...)
+		}
 		buf = append(buf, l.text...)
-		buf = append(buf, "\x1b[0m\x1b[K"...)
+		if !p.noColor {
+			buf = append(buf, "\x1b[0m"...)
+		}
+		buf = append(buf, "\x1b[K"...)
 	}
 	if len(buf) > 0 {
 		n, err := out.Write(buf)
