@@ -4,7 +4,7 @@
   if (globalThis !== top || globalThis[key]) return true;
 
   const contexts = new WeakMap(), programs = new WeakMap(), canvases = new Map();
-  const active = new Map(), hooks = [], nativeUse = new Map(), nativeClearColor = new Map();
+  const active = new Map(), hooks = [], nativeUse = new Map(), nativeGL = new Map();
   const epoch = crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
   let serial = 0, live = true, patches = 0;
   const id = prefix => prefix + (++serial) + "-" + epoch;
@@ -43,7 +43,10 @@
       globalThis.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext ? "webgl2" :
       globalThis.WebGLRenderingContext && gl instanceof WebGLRenderingContext ? "webgl" : "";
     if (!kind) return;
-    c = {id:id("c"), kind, gl, draws:0, programs:new Map(), current:null, pass:"", clearRgba:[0,0,0,0]};
+    c = {
+      id:id("c"), kind, gl, draws:0, programs:new Map(), current:null,
+      pass:"", clearRgba:[0,0,0,0], fbo:null, xrayActive:false, glState:null
+    };
     contexts.set(gl, c);
     remember(canvases,c);
     if (kind !== "2d") c.current = program(c, gl.getParameter(gl.CURRENT_PROGRAM));
@@ -210,67 +213,99 @@
     }
   }
 
-  function xrayState(gl) {
-    if (typeof gl.isEnabled !== "function" || typeof gl.blendColor !== "function" || typeof gl.getParameter !== "function") return null;
-    if (gl.FRAMEBUFFER_BINDING !== undefined && gl.getParameter(gl.FRAMEBUFFER_BINDING) !== null) return null;
-    const saved = {
-      depthTest: gl.isEnabled(gl.DEPTH_TEST),
-      depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
-      cull: gl.isEnabled(gl.CULL_FACE),
-      blend: gl.isEnabled(gl.BLEND),
+  function snapshotGLState(gl) {
+    if (typeof gl.isEnabled !== "function" || typeof gl.getParameter !== "function") return null;
+    const col = gl.getParameter(gl.BLEND_COLOR);
+    return {
+      depthTest: !!gl.isEnabled(gl.DEPTH_TEST),
+      depthMask: !!gl.getParameter(gl.DEPTH_WRITEMASK),
+      cull: !!gl.isEnabled(gl.CULL_FACE),
+      blend: !!gl.isEnabled(gl.BLEND),
       srcRGB: gl.getParameter(gl.BLEND_SRC_RGB),
       dstRGB: gl.getParameter(gl.BLEND_DST_RGB),
       srcA: gl.getParameter(gl.BLEND_SRC_ALPHA),
       dstA: gl.getParameter(gl.BLEND_DST_ALPHA),
       eqRGB: gl.getParameter(gl.BLEND_EQUATION_RGB),
       eqA: gl.getParameter(gl.BLEND_EQUATION_ALPHA),
-      color: gl.getParameter(gl.BLEND_COLOR)
+      color: col && col.length >= 4 ? [col[0], col[1], col[2], col[3]] : [0, 0, 0, 0]
     };
-    gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(false);
-    gl.disable(gl.CULL_FACE);
-    gl.enable(gl.BLEND);
-    gl.blendColor(0.08, 0.08, 0.08, 0.08);
-    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
-    gl.blendEquation(gl.FUNC_ADD);
-    return () => {
-      if (saved.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
-      gl.depthMask(!!saved.depthMask);
-      if (saved.cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
-      if (saved.blend) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
-      if (saved.srcRGB !== undefined && saved.dstRGB !== undefined) {
-        gl.blendFuncSeparate(saved.srcRGB, saved.dstRGB, saved.srcA ?? saved.srcRGB, saved.dstA ?? saved.dstRGB);
-      }
-      if (saved.eqRGB !== undefined) gl.blendEquationSeparate(saved.eqRGB, saved.eqA ?? saved.eqRGB);
-      if (saved.color && saved.color.length >= 4) gl.blendColor(saved.color[0], saved.color[1], saved.color[2], saved.color[3]);
-    };
+  }
+
+  function enterXray(c) {
+    if (c.xrayActive) return;
+    const gl = c.gl, nat = nativeGL.get(c.kind);
+    if (!nat || !nat.blendColor || !nat.disable || !nat.enable) return;
+    if (!c.glState) {
+      c.glState = snapshotGLState(gl);
+      if (!c.glState) return;
+    }
+    nat.disable.call(gl, gl.DEPTH_TEST);
+    if (nat.depthMask) nat.depthMask.call(gl, false);
+    nat.disable.call(gl, gl.CULL_FACE);
+    nat.enable.call(gl, gl.BLEND);
+    nat.blendColor.call(gl, 0.08, 0.08, 0.08, 0.08);
+    if (nat.blendFunc) nat.blendFunc.call(gl, gl.CONSTANT_ALPHA, gl.ONE);
+    if (nat.blendEquation) nat.blendEquation.call(gl, gl.FUNC_ADD);
+    c.xrayActive = true;
+  }
+
+  function leaveXray(c) {
+    if (!c || !c.xrayActive) return;
+    const gl = c.gl, nat = nativeGL.get(c.kind), s = c.glState;
+    c.xrayActive = false;
+    if (!nat || !s) return;
+    if (s.depthTest) nat.enable.call(gl, gl.DEPTH_TEST); else nat.disable.call(gl, gl.DEPTH_TEST);
+    if (nat.depthMask) nat.depthMask.call(gl, !!s.depthMask);
+    if (s.cull) nat.enable.call(gl, gl.CULL_FACE); else nat.disable.call(gl, gl.CULL_FACE);
+    if (s.blend) nat.enable.call(gl, gl.BLEND); else nat.disable.call(gl, gl.BLEND);
+    if (nat.blendFuncSeparate && s.srcRGB !== undefined && s.dstRGB !== undefined) {
+      nat.blendFuncSeparate.call(gl, s.srcRGB, s.dstRGB, s.srcA ?? s.srcRGB, s.dstA ?? s.dstRGB);
+    }
+    if (nat.blendEquationSeparate && s.eqRGB !== undefined) {
+      nat.blendEquationSeparate.call(gl, s.eqRGB, s.eqA ?? s.eqRGB);
+    }
+    if (nat.blendColor && s.color) {
+      nat.blendColor.call(gl, s.color[0], s.color[1], s.color[2], s.color[3]);
+    }
   }
 
   function draw(orig) {
     return function() {
       const c = context(this);
-      if (c) c.draws++;
-      const restoreXray = c && c.kind !== "2d" && c.pass === "xray" ? xrayState(this) : null;
-      try {
-        const p = c?.current;
-        if (!p || (!p.override && !p.edits.size) || this.getParameter(this.CURRENT_PROGRAM) !== p.handle) {
-          return orig.apply(this,arguments);
-        }
-        for (const [u,values] of p.edits) assign(this, u, values);
-        const alt = p.override;
-        if (!alt || feedback(this)) return orig.apply(this,arguments);
-        const use = nativeUse.get(c.kind);
-        use.call(this, alt.handle);
-        try {
-          for (const {from,to,t} of alt.copies) write(this,t,to,this.getUniform(p.handle,from));
-          for (const {from,to} of alt.blocks) {
-            this.uniformBlockBinding(alt.handle,to,this.getActiveUniformBlockParameter(p.handle,from,this.UNIFORM_BLOCK_BINDING));
+      let callArgs = arguments;
+      if (c) {
+        c.draws++;
+        if (c.kind !== "2d" && c.fbo === null) {
+          if (c.pass === "xray") {
+            if (!c.xrayActive) enterXray(c);
+          } else if (c.pass === "wireframe" && arguments.length > 0) {
+            const mode = arguments[0];
+            if (mode === this.TRIANGLES) {
+              callArgs = Array.prototype.slice.call(arguments);
+              callArgs[0] = this.LINES;
+            } else if (mode === this.TRIANGLE_STRIP || mode === this.TRIANGLE_FAN) {
+              callArgs = Array.prototype.slice.call(arguments);
+              callArgs[0] = this.LINE_STRIP;
+            }
           }
-          return orig.apply(this,arguments);
-        } finally { use.call(this,p.handle); }
-      } finally {
-        if (restoreXray) restoreXray();
+        }
       }
+      const p = c?.current;
+      if (!p || (!p.override && !p.edits.size) || this.getParameter(this.CURRENT_PROGRAM) !== p.handle) {
+        return orig.apply(this, callArgs);
+      }
+      for (const [u,values] of p.edits) assign(this, u, values);
+      const alt = p.override;
+      if (!alt || feedback(this)) return orig.apply(this, callArgs);
+      const use = nativeUse.get(c.kind);
+      use.call(this, alt.handle);
+      try {
+        for (const {from,to,t} of alt.copies) write(this,t,to,this.getUniform(p.handle,from));
+        for (const {from,to} of alt.blocks) {
+          this.uniformBlockBinding(alt.handle,to,this.getActiveUniformBlockParameter(p.handle,from,this.UNIFORM_BLOCK_BINDING));
+        }
+        return orig.apply(this, callArgs);
+      } finally { use.call(this,p.handle); }
     };
   }
 
@@ -285,7 +320,16 @@
     const f = svg(parent,"filter",{id:name,x:0,y:0,width:"100%",height:"100%","color-interpolation-filters":"sRGB"});
     const matrix = values => svg(f,"feColorMatrix",{type:"matrix",values:values+" 0 0 0 1 0"});
     switch (pass) {
-      case "wireframe": case "edge":
+      case "wireframe":
+        if (isWebGL) {
+          // GPU wireframe renders true gl.LINES geometry; use a fast GPU color matrix (zero feConvolveMatrix flicker).
+          matrix("0.10 0.24 0.08 0 0 0.45 0.98 0.35 0 0.02 0.58 1.18 0.56 0 0.05");
+        } else {
+          svg(f,"feConvolveMatrix",{order:3,kernelMatrix:"-1 -1 -1 -1 8 -1 -1 -1 -1",preserveAlpha:"true"});
+          matrix("0.2 0.4 0.1 0 0.02 1 2 1 0 0.06 1 2 1 0 0.1");
+        }
+        break;
+      case "edge":
         svg(f,"feConvolveMatrix",{order:3,kernelMatrix:"-1 -1 -1 -1 8 -1 -1 -1 -1",preserveAlpha:"true"});
         matrix("0.2 0.4 0.1 0 0.02 1 2 1 0 0.06 1 2 1 0 0.1");
         break;
@@ -353,6 +397,7 @@
     c.svg?.remove();
     c.svg = null;
     clearCrtOverlay(c);
+    leaveXray(c);
     c.pass = "";
     for (const attr of base.attrs) {
       if (!attr.owned) continue;
@@ -510,8 +555,111 @@
       const proto = cls.prototype;
       nativeUse.set(kind,proto.useProgram);
       nativeLink.set(kind,proto.linkProgram);
+      nativeGL.set(kind, {
+        enable: proto.enable,
+        disable: proto.disable,
+        depthMask: proto.depthMask,
+        blendFunc: proto.blendFunc,
+        blendFuncSeparate: proto.blendFuncSeparate,
+        blendEquation: proto.blendEquation,
+        blendEquationSeparate: proto.blendEquationSeparate,
+        blendColor: proto.blendColor,
+        clearColor: proto.clearColor
+      });
+      if (typeof proto.bindFramebuffer === "function") {
+        wrap(proto, "bindFramebuffer", orig => function(target, fb) {
+          const c = context(this);
+          if (c && (target === this.FRAMEBUFFER || target === this.DRAW_FRAMEBUFFER)) {
+            c.fbo = fb || null;
+            if (c.xrayActive && c.fbo !== null) leaveXray(c);
+          }
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.enable === "function") {
+        wrap(proto, "enable", orig => function(cap) {
+          const c = context(this);
+          if (c && c.glState) {
+            if (cap === this.DEPTH_TEST) { c.glState.depthTest = true; if (c.xrayActive) return; }
+            else if (cap === this.CULL_FACE) { c.glState.cull = true; if (c.xrayActive) return; }
+            else if (cap === this.BLEND) { c.glState.blend = true; if (c.xrayActive) return; }
+          }
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.disable === "function") {
+        wrap(proto, "disable", orig => function(cap) {
+          const c = context(this);
+          if (c && c.glState) {
+            if (cap === this.DEPTH_TEST) { c.glState.depthTest = false; if (c.xrayActive) return; }
+            else if (cap === this.CULL_FACE) { c.glState.cull = false; if (c.xrayActive) return; }
+            else if (cap === this.BLEND) { c.glState.blend = false; if (c.xrayActive) return; }
+          }
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.depthMask === "function") {
+        wrap(proto, "depthMask", orig => function(flag) {
+          const c = context(this);
+          if (c && c.glState) {
+            c.glState.depthMask = !!flag;
+            if (c.xrayActive) return;
+          }
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.blendFunc === "function") {
+        wrap(proto, "blendFunc", orig => function(s, d) {
+          const c = context(this);
+          if (c && c.glState) {
+            c.glState.srcRGB = c.glState.srcA = s;
+            c.glState.dstRGB = c.glState.dstA = d;
+            if (c.xrayActive) return;
+          }
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.blendFuncSeparate === "function") {
+        wrap(proto, "blendFuncSeparate", orig => function(sr, dr, sa, da) {
+          const c = context(this);
+          if (c && c.glState) {
+            c.glState.srcRGB = sr; c.glState.dstRGB = dr; c.glState.srcA = sa; c.glState.dstA = da;
+            if (c.xrayActive) return;
+          }
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.blendEquation === "function") {
+        wrap(proto, "blendEquation", orig => function(m) {
+          const c = context(this);
+          if (c && c.glState) {
+            c.glState.eqRGB = c.glState.eqA = m;
+            if (c.xrayActive) return;
+          }
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.blendEquationSeparate === "function") {
+        wrap(proto, "blendEquationSeparate", orig => function(mr, ma) {
+          const c = context(this);
+          if (c && c.glState) {
+            c.glState.eqRGB = mr; c.glState.eqA = ma;
+            if (c.xrayActive) return;
+          }
+          return orig.apply(this, arguments);
+        });
+      }
+      if (typeof proto.blendColor === "function") {
+        wrap(proto, "blendColor", orig => function(r, g, b, a) {
+          const c = context(this);
+          if (c && c.glState) {
+            c.glState.color = [r, g, b, a];
+            if (c.xrayActive) return;
+          }
+          return orig.apply(this, arguments);
+        });
+      }
       if (typeof proto.clearColor === "function") {
-        nativeClearColor.set(kind, proto.clearColor);
         wrap(proto, "clearColor", orig => function(r, g, b, a) {
           const c = context(this);
           if (c) c.clearRgba = [r, g, b, a];
@@ -521,11 +669,11 @@
       if (typeof proto.clear === "function") {
         wrap(proto, "clear", orig => function(mask) {
           const c = context(this);
-          if (c && c.pass === "xray" && typeof this.getParameter === "function" &&
-              (this.FRAMEBUFFER_BINDING === undefined || this.getParameter(this.FRAMEBUFFER_BINDING) === null)) {
-            const setClear = nativeClearColor.get(c.kind);
+          if (c && (c.pass === "xray" || c.pass === "wireframe") && c.fbo === null) {
+            const setClear = nativeGL.get(c.kind)?.clearColor;
             if (setClear) {
-              setClear.call(this, 0.02, 0.05, 0.11, 1.0);
+              if (c.pass === "xray") setClear.call(this, 0.02, 0.05, 0.11, 1.0);
+              else setClear.call(this, 0.015, 0.035, 0.07, 1.0);
               try { return orig.apply(this, arguments); }
               finally { setClear.apply(this, c.clearRgba); }
             }
