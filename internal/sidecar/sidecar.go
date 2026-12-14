@@ -381,7 +381,12 @@ func Stop(ctx context.Context) (*Status, error) {
 	dataDir := target.DataDir()
 	info, ok := loadInfo(dataDir)
 	if !ok {
-		return &Status{Running: false}, nil
+		// A missing lock needs no cleanup. Otherwise the foreground owner
+		// may have just unlinked metadata and still be releasing its WAL claim.
+		if _, err := os.Lstat(filepath.Join(dataDir, ".sidecar.lock")); errors.Is(err, os.ErrNotExist) {
+			return &Status{}, nil
+		}
+		return waitStopped(ctx, dataDir, Info{})
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.URL+"/api/stop", nil)
 	if err != nil {
@@ -403,7 +408,12 @@ func Stop(ctx context.Context) (*Status, error) {
 			return nil, fmt.Errorf("sidecar stop: HTTP %d", resp.StatusCode)
 		}
 	}
-	// The foreground owner removes metadata only after all managed resources close.
+	return waitStopped(ctx, dataDir, info)
+}
+
+// ServeForeground unlinks metadata, releases its WAL claim and then closes
+// the lifecycle lock. Observing only the unlink races immediate recovery.
+func waitStopped(ctx context.Context, dataDir string, info Info) (*Status, error) {
 	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	tick := time.NewTicker(25 * time.Millisecond)
@@ -412,15 +422,14 @@ func Stop(ctx context.Context) (*Status, error) {
 		// Polling with ReadFile denies FILE_SHARE_DELETE and can block the
 		// owner's unlink. Only touch metadata again under the startup lock.
 		if lock, lockErr := claimSidecar(dataDir); lockErr == nil {
-			err := removeInfoIfMatches(dataDir, info.PID, info.Token)
-			lock.Close()
-			if err != nil {
+			var err error
+			if info.PID != 0 {
+				err = removeInfoIfMatches(dataDir, info.PID, info.Token)
+			}
+			if err = errors.Join(err, lock.Close()); err != nil {
 				return nil, err
 			}
-			return &Status{Running: false, PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
-		}
-		if _, err := os.Stat(filepath.Join(dataDir, infoFile)); errors.Is(err, os.ErrNotExist) {
-			return &Status{Running: false, PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
+			return &Status{PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
 		}
 		select {
 		case <-ctx.Done():
