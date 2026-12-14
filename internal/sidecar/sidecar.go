@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,6 +70,7 @@ type Config struct {
 
 type Server struct {
 	control     Control
+	origins     map[string]bool
 	info        Info
 	ln          net.Listener
 	httpSrv     *http.Server
@@ -117,6 +116,7 @@ func StartServer(cfg Config) (*Server, error) {
 			StartedAt: time.Now().UTC(),
 		},
 		ln:          ln,
+		origins:     pageOrigins(os.Getenv("VOODOO_SIDECAR_ORIGINS")),
 		baseCancel:  baseCancel,
 		states:      &stateStore{root: filepath.Join(dataDir, "states")},
 		relayClient: newRelayClient(port),
@@ -174,7 +174,11 @@ func StartServer(cfg Config) (*Server, error) {
 		mux.HandleFunc("POST /api/stop", s.handleStop)
 	}
 	routes.Handle("/", s.withAuthAndCORS(mux))
-	s.httpSrv = &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, Handler: routes}
+	s.httpSrv = &http.Server{
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 50 * time.Second, IdleTimeout: 30 * time.Second,
+		MaxHeaderBytes: 16 << 10, Handler: s.localRequests(routes),
+	}
 	go func() { _ = s.httpSrv.Serve(s.ln) }()
 	return s, nil
 }
@@ -221,38 +225,6 @@ func (s *Server) Close() error {
 	return s.closeErr
 }
 
-func (s *Server) withAuthAndCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "Authorization, X-Voodoo-Token, Content-Type")
-		// Required by Chromium Private Network Access when https:// pages call http://127.0.0.1.
-		h.Set("Access-Control-Allow-Private-Network", "true")
-		h.Set("Access-Control-Max-Age", "86400")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		tok := extractToken(r)
-		if len(tok) != len(s.info.Token) || subtle.ConstantTimeCompare([]byte(tok), []byte(s.info.Token)) != 1 {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func extractToken(r *http.Request) string {
-	if tok := strings.TrimSpace(r.Header.Get("X-Voodoo-Token")); tok != "" {
-		return tok
-	}
-	if auth := r.Header.Get("Authorization"); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-		return strings.TrimSpace(auth[7:])
-	}
-	return r.URL.Query().Get("token")
-}
-
 func (s *Server) handleStop(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"stopped": true})
 	if fl, ok := w.(http.Flusher); ok {
@@ -269,13 +241,8 @@ func Active(ctx context.Context) (*Info, *Status) {
 	}
 	st, err := probeStatus(ctx, info)
 	if err != nil {
-		// Cancellation or a busy listener is not proof that the owner exited.
-		if ctx.Err() == nil && connectionRefused(err) {
-			if lock, lockErr := claim(filepath.Join(dataDir, ".sidecar.lock")); lockErr == nil {
-				removeInfoIfMatches(dataDir, info.PID, info.Token)
-				lock.Close()
-			}
-		}
+		// Probes, including doctor, must not unlink metadata. Stop and
+		// foreground startup own stale metadata under the lifecycle lock.
 		return nil, nil
 	}
 	return &info, st
@@ -327,11 +294,28 @@ func Ensure(ctx context.Context, port int) (*Info, *Status, error) {
 // Hold the startup lock for the whole recovery. A failed status probe
 // alone cannot distinguish a crashed Sidecar from a busy one.
 func LockStopped() (*os.File, error) {
-	f, err := claim(filepath.Join(target.DataDir(), ".sidecar.lock"))
+	f, err := claimSidecar(target.DataDir())
 	if err != nil {
 		return nil, fmt.Errorf("Sidecar lifecycle is busy: %w", err)
 	}
 	return f, nil
+}
+
+func claimSidecar(dataDir string) (*os.File, error) {
+	root, err := target.OpenPrivateDir(dataDir, ".", false)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	const name = ".sidecar.lock"
+	if info, err := root.Lstat(name); err == nil {
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("expected a regular Sidecar lock")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return claim(filepath.Join(dataDir, name))
 }
 
 func ServeForeground(ctx context.Context, port int, control func(*Server) Control) (exitErr error) {
@@ -347,10 +331,12 @@ func ServeForeground(ctx context.Context, port int, control func(*Server) Contro
 		bindPort = DefaultPort
 	}
 	dataDir := target.DataDir()
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
+	root, err := target.OpenPrivateDir(dataDir, ".", true)
+	if err != nil {
 		return err
 	}
-	lock, err := claim(filepath.Join(dataDir, ".sidecar.lock"))
+	defer root.Close()
+	lock, err := claimSidecar(dataDir)
 	if err != nil {
 		return fmt.Errorf("sidecar already starting or stopping: %w", err)
 	}
@@ -375,7 +361,7 @@ func ServeForeground(ctx context.Context, port int, control func(*Server) Contro
 	info := srv.Info()
 	raw, err := json.MarshalIndent(info, "", "  ")
 	if err == nil {
-		err = target.AtomicWriteFile(filepath.Join(dataDir, infoFile), raw, 0o600)
+		err = target.WritePrivate(root, infoFile, raw)
 	}
 	if err != nil {
 		_ = srv.Close()
@@ -395,7 +381,12 @@ func Stop(ctx context.Context) (*Status, error) {
 	dataDir := target.DataDir()
 	info, ok := loadInfo(dataDir)
 	if !ok {
-		return &Status{Running: false}, nil
+		// A missing lock needs no cleanup. Otherwise the foreground owner
+		// may have just unlinked metadata and still be releasing its WAL claim.
+		if _, err := os.Lstat(filepath.Join(dataDir, ".sidecar.lock")); errors.Is(err, os.ErrNotExist) {
+			return &Status{}, nil
+		}
+		return waitStopped(ctx, dataDir, Info{})
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.URL+"/api/stop", nil)
 	if err != nil {
@@ -417,7 +408,12 @@ func Stop(ctx context.Context) (*Status, error) {
 			return nil, fmt.Errorf("sidecar stop: HTTP %d", resp.StatusCode)
 		}
 	}
-	// The foreground owner removes metadata only after all managed resources close.
+	return waitStopped(ctx, dataDir, info)
+}
+
+// ServeForeground unlinks metadata, releases its WAL claim and then closes
+// the lifecycle lock. Observing only the unlink races immediate recovery.
+func waitStopped(ctx context.Context, dataDir string, info Info) (*Status, error) {
 	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	tick := time.NewTicker(25 * time.Millisecond)
@@ -425,16 +421,15 @@ func Stop(ctx context.Context) (*Status, error) {
 	for {
 		// Polling with ReadFile denies FILE_SHARE_DELETE and can block the
 		// owner's unlink. Only touch metadata again under the startup lock.
-		if lock, lockErr := claim(filepath.Join(dataDir, ".sidecar.lock")); lockErr == nil {
-			err := removeInfoIfMatches(dataDir, info.PID, info.Token)
-			lock.Close()
-			if err != nil {
+		if lock, lockErr := claimSidecar(dataDir); lockErr == nil {
+			var err error
+			if info.PID != 0 {
+				err = removeInfoIfMatches(dataDir, info.PID, info.Token)
+			}
+			if err = errors.Join(err, lock.Close()); err != nil {
 				return nil, err
 			}
-			return &Status{Running: false, PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
-		}
-		if _, err := os.Stat(filepath.Join(dataDir, infoFile)); errors.Is(err, os.ErrNotExist) {
-			return &Status{Running: false, PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
+			return &Status{PID: info.PID, Addr: info.Addr, Port: info.Port}, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -469,14 +464,19 @@ func probeStatus(ctx context.Context, info Info) (*Status, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&st); err != nil {
 		return nil, err
 	}
-	if !st.Running {
-		return nil, errors.New("sidecar reported not running")
+	if !st.Running || st.PID != info.PID || st.Addr != info.Addr || st.Port != info.Port || st.URL != info.URL || st.WSURL != info.WSURL {
+		return nil, errors.New("sidecar status does not match session")
 	}
 	return &st, nil
 }
 
 func loadInfo(dataDir string) (Info, bool) {
-	raw, err := os.ReadFile(filepath.Join(dataDir, infoFile))
+	root, err := target.OpenPrivateDir(dataDir, ".", false)
+	if err != nil {
+		return Info{}, false
+	}
+	defer root.Close()
+	raw, err := target.ReadPrivate(root, infoFile, 16<<10)
 	if err != nil || len(raw) == 0 {
 		return Info{}, false
 	}
@@ -635,7 +635,7 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst an
 		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return false
 	}
-	writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+	writeError(w, http.StatusBadRequest, "invalid json")
 	return false
 }
 

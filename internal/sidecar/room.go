@@ -121,7 +121,7 @@ func (h *roomHub) handleWS(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid room id")
 		return
 	}
-	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	conn, err := acceptPageSocket(w, req)
 	if err != nil {
 		return
 	}

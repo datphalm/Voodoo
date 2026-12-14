@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -45,7 +46,7 @@ func Join(ctx context.Context, baseURL, code, token string) (*Client, error) {
 	hello, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	welcome, err := client.Read(hello)
-	if err != nil || welcome.Type != "welcome" || !validPeer(welcome.PeerID) {
+	if err != nil {
 		client.Close()
 		return nil, errors.New("relay did not admit peer")
 	}
@@ -70,14 +71,15 @@ func (c *Client) Send(ctx context.Context, event string, data json.RawMessage) e
 }
 
 func (c *Client) SendTo(ctx context.Context, to, event string, data json.RawMessage) error {
-	if len(event) > 64 || len(to) > 64 || len(data) > MaxFrameBytes || !json.Valid(data) {
+	if len(event) > 64 || !utf8.ValidString(event) || to != "" && !validPeer(to) || len(data) > MaxFrameBytes || !utf8.Valid(data) || !json.Valid(data) {
 		return errors.New("invalid relay message")
 	}
 	out, err := json.Marshal(Frame{Type: "msg", To: to, Event: event, Data: data})
 	if err != nil {
 		return err
 	}
-	if len(out)+len(c.id)+len(c.room)+20 > MaxFrameBytes {
+	// The server inserts both these fields before forwarding.
+	if len(out)+len(c.id)+len(c.room)+len(`,"room":"","from":""`) > MaxFrameBytes {
 		return errors.New("relay message exceeds frame limit")
 	}
 	return write(ctx, c.conn, out)
@@ -86,11 +88,52 @@ func (c *Client) SendTo(ctx context.Context, to, event string, data json.RawMess
 func (c *Client) Read(ctx context.Context) (Frame, error) {
 	typ, b, err := c.conn.Read(ctx)
 	if err != nil {
-		return Frame{}, err
+		// A remote close reason is arbitrary text and can include the bearer.
+		if ctx.Err() != nil {
+			return Frame{}, ctx.Err()
+		}
+		if code := websocket.CloseStatus(err); code != -1 {
+			return Frame{}, websocket.CloseError{Code: code}
+		}
+		return Frame{}, errors.New("relay read failed")
 	}
+	if typ != websocket.MessageText {
+		return Frame{}, errFrame
+	}
+	return decodeFrame(b, c.room, c.id)
+}
+
+var errFrame = errors.New("invalid relay frame")
+
+// A remote server is untrusted even after a successful TLS handshake.
+// Bind replies to the joined room and accept the welcome exactly once.
+func decodeFrame(data []byte, room, peerID string) (Frame, error) {
 	var f Frame
-	if typ != websocket.MessageText || json.Unmarshal(b, &f) != nil || f.Room != c.room || f.Type == "msg" && (len(f.Event) > 64 || len(f.Data) == 0 || !validPeer(f.From)) {
-		return Frame{}, errors.New("invalid relay frame")
+	if len(data) > MaxFrameBytes || !utf8.Valid(data) || json.Unmarshal(data, &f) != nil || f.Room != room {
+		return Frame{}, errFrame
+	}
+	switch f.Type {
+	case "welcome":
+		if peerID != "" || !validPeer(f.PeerID) || len(f.Peers) > 255 {
+			return Frame{}, errFrame
+		}
+		seen := map[string]bool{f.PeerID: true}
+		for _, id := range f.Peers {
+			if !validPeer(id) || seen[id] {
+				return Frame{}, errFrame
+			}
+			seen[id] = true
+		}
+	case "join", "leave":
+		if peerID == "" || !validPeer(f.PeerID) || f.PeerID == peerID {
+			return Frame{}, errFrame
+		}
+	case "msg":
+		if peerID == "" || !validPeer(f.From) || f.From == peerID || f.To != "" && f.To != peerID || len(f.Event) > 64 || len(f.Data) == 0 {
+			return Frame{}, errFrame
+		}
+	default:
+		return Frame{}, errFrame
 	}
 	return f, nil
 }
@@ -149,7 +192,11 @@ func dial(ctx context.Context, base, path, token string, local bool) (*websocket
 		if resp != nil {
 			return nil, fmt.Errorf("relay handshake HTTP %d", resp.StatusCode)
 		}
-		return nil, fmt.Errorf("relay handshake: %w", err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// Transport errors can include the full request path or response headers.
+		return nil, errors.New("relay handshake failed, check address and TLS certificate")
 	}
 	c.SetReadLimit(MaxFrameBytes)
 	return c, nil
