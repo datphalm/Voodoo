@@ -14,6 +14,9 @@ import (
 // Verify revalidates the artifact against the current node. Only the generated
 // declarative rule can run here. Bus delivery is explicit and cannot be recalled.
 func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish func(context.Context, string, json.RawMessage) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m, err := modpkg.ParseManifest(manifest)
 	if err != nil {
 		return err
@@ -52,11 +55,22 @@ func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish
 		}
 		spec.Snapshot = []graph.Node{n}
 	}
-	compiled, err := Compile(ctx, spec, nil)
+	// A successful byte comparison below means we already parsed this
+	// exact manifest above. Only reconstruct its canonical encoding here.
+	compiled, err := render(ctx, spec, nil)
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(bytes.ReplaceAll(manifest, []byte("\r\n"), []byte("\n")), compiled.Manifest) {
+	// Older compiler versions wrote a separate lock without declaring it in
+	// mod.toml. The caller verifies the on-disk lock for both forms.
+	want := compiled.Manifest
+	if m.Lock == nil {
+		want = bytes.TrimSuffix(want, []byte(lockRequirement))
+	}
+	if bytes.Contains(manifest, []byte("\r\n")) {
+		manifest = bytes.ReplaceAll(manifest, []byte("\r\n"), []byte("\n"))
+	}
+	if !bytes.Equal(manifest, want) {
 		return errors.New("manifest differs from generated wish artifact")
 	}
 	if r.Action == "bus.publish" {

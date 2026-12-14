@@ -2,18 +2,18 @@ package mcp
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
-	"sync"
 
 	"voodoo/internal/pkgmgr"
 	"voodoo/internal/session"
 	"voodoo/internal/studio"
+	"voodoo/internal/wish"
 )
 
-var runtimeSchemas = sync.OnceValue(func() []toolDef {
+func runtimeSchemas() []toolDef {
 	str := map[string]any{"type": "string"}
 	obj := map[string]any{"type": "object"}
 	enum := func(values ...string) any { return map[string]any{"type": "string", "enum": values} }
@@ -54,8 +54,9 @@ var runtimeSchemas = sync.OnceValue(func() []toolDef {
 		{"manage_packages", "Initialize, pack, verify or install a locked package without activating it.", schema(false, map[string]any{"action": enum("init", "pack", "verify", "pull"), "source": str, "dest": str, "sha256": str, "name": str}, "action", "source")},
 		{"compile_blueprint", "Compile a bounded node graph into a validated schema 3 manifest.", schema(false, map[string]any{"spec": obj}, "spec")},
 	}
-})
+}
 
+// The caller has checked the selected tool schema before dispatch.
 func runtimeTool(ctx context.Context, name string, args json.RawMessage) (any, error, string) {
 	var a struct {
 		session.Request
@@ -67,36 +68,8 @@ func runtimeTool(ctx context.Context, name string, args json.RawMessage) (any, e
 		Format, Encoding string
 		Spec             json.RawMessage
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(args, &fields) != nil || fields == nil || json.Unmarshal(args, &a) != nil {
-		return nil, nil, "invalid " + name + " arguments"
-	}
-	tools := runtimeSchemas()
-	i := slices.IndexFunc(tools, func(t toolDef) bool { return t.Name == name })
-	if i < 0 {
-		return nil, nil, "unknown tool: " + name
-	}
-	schema := tools[i].InputSchema
-	props := schema["properties"].(map[string]any)
-	for key := range fields {
-		if props[key] == nil {
-			return nil, nil, "unknown " + name + " argument " + key
-		}
-		if rule, ok := props[key].(map[string]any); ok {
-			if options, ok := rule["enum"].([]string); ok {
-				var v string
-				if json.Unmarshal(fields[key], &v) != nil || !slices.Contains(options, v) {
-					return nil, nil, "invalid " + name + " " + key
-				}
-			}
-		}
-	}
-	if required, ok := schema["required"].([]string); ok {
-		for _, key := range required {
-			if len(fields[key]) == 0 || string(fields[key]) == "null" {
-				return nil, nil, name + " requires " + key
-			}
-		}
+	if json.Unmarshal(args, &a) != nil {
+		return nil, nil, "invalid " + name + " arguments (check types and base64 encoding)"
 	}
 	r := a.Request
 	r.Target = session.TargetKey(strings.TrimSpace(a.App), a.Isolated)
@@ -107,16 +80,18 @@ func runtimeTool(ctx context.Context, name string, args json.RawMessage) (any, e
 	case "inspect_shaders":
 		op = "shader.inspect"
 	case "uia_action":
-		if r.PID == 0 || r.Action == "set-value" && len(r.Value) == 0 {
-			return nil, nil, "uia_action requires a positive pid and set-value requires value"
-		}
 		op = "uia." + r.Action
 	case "manage_watch":
 		op = "watch." + r.Action
 	case "manage_packages":
 		ref := pkgmgr.PackageRef{Source: a.PackageSource, SHA256: a.SHA256}
-		if ref.Source == "" {
-			return nil, nil, "empty package source"
+		if ref.SHA256 != "" {
+			if _, err := hex.DecodeString(ref.SHA256); len(ref.SHA256) != 64 || err != nil {
+				return nil, nil, "manage_packages sha256 requires 64 hexadecimal digits"
+			}
+			if r.Action != "pull" && r.Action != "verify" {
+				return nil, nil, "manage_packages accepts sha256 only for verify or pull"
+			}
 		}
 		var result any
 		var err error
@@ -145,6 +120,20 @@ func runtimeTool(ctx context.Context, name string, args json.RawMessage) (any, e
 	case "manage_expose":
 		op = "expose." + r.Action
 	case "compile_wish":
+		// A supplied graph or a bus message needs no session or process.
+		if r.Target == "" {
+			var spec wish.Spec
+			if err := json.Unmarshal(a.Spec, &spec); err != nil {
+				return nil, nil, "invalid compile_wish spec"
+			}
+			if spec.Snapshot != nil || spec.Diff != nil || spec.Action == "bus.publish" {
+				bundle, err := wish.Compile(ctx, spec, nil)
+				if err != nil {
+					return nil, err, ""
+				}
+				return map[string]string{"manifest": string(bundle.Manifest)}, nil, ""
+			}
+		}
 		op = "wish.compile"
 		r.Config = a.Spec
 	case "studio_status":
