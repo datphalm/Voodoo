@@ -105,6 +105,7 @@ function setPass(name) {
   }
 }
 function refresh(next=false) {
+  if (voodoo.signal.aborted) return;
   const api = probe();
   try {
     if (!bar.isConnected) document.body?.append(bar);
@@ -115,12 +116,17 @@ function refresh(next=false) {
       index=(index+1)%inventory.length;
       pinned=true;
     } else if (index<0 || (!pinned && bar.dataset.mode==="original")) {
-      // Prefer the largest active WebGL2/WebGL canvas over auxiliary 2D widgets (e.g. FPS graphs).
-      let bestArea = -1;
+      // Prefer WebGL scenes, then the largest 2D canvas over auxiliary widgets.
+      let bestArea = -1, hasGL = false;
       for (let i = 0; i < inventory.length; i++) {
         const c = inventory[i];
         const area = (c.width || 0) * (c.height || 0);
-        if (c.kind !== "2d" && area > bestArea) { bestArea = area; index = i; }
+        const gl = c.kind !== "2d" && area > 0;
+        if ((gl && !hasGL) || (gl === hasGL && area > bestArea)) {
+          hasGL = gl;
+          bestArea = area;
+          index = i;
+        }
       }
       if (index < 0) index = 0;
     }

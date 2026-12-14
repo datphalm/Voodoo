@@ -238,10 +238,11 @@
       c.glState = snapshotGLState(gl);
       if (!c.glState) return;
     }
-    nat.disable.call(gl, gl.DEPTH_TEST);
-    if (nat.depthMask) nat.depthMask.call(gl, false);
-    nat.disable.call(gl, gl.CULL_FACE);
-    nat.enable.call(gl, gl.BLEND);
+    const s = c.glState;
+    if (s.depthTest) nat.disable.call(gl, gl.DEPTH_TEST);
+    if (s.depthMask && nat.depthMask) nat.depthMask.call(gl, false);
+    if (s.cull) nat.disable.call(gl, gl.CULL_FACE);
+    if (!s.blend) nat.enable.call(gl, gl.BLEND);
     nat.blendColor.call(gl, 0.08, 0.08, 0.08, 0.08);
     if (nat.blendFunc) nat.blendFunc.call(gl, gl.CONSTANT_ALPHA, gl.ONE);
     if (nat.blendEquation) nat.blendEquation.call(gl, gl.FUNC_ADD);
@@ -250,10 +251,10 @@
   function leaveXray(c) {
     const gl = c.gl, nat = nativeGL.get(c.kind), s = c.glState;
     if (!nat || !s) return;
-    if (s.depthTest) nat.enable.call(gl, gl.DEPTH_TEST); else nat.disable.call(gl, gl.DEPTH_TEST);
-    if (nat.depthMask) nat.depthMask.call(gl, !!s.depthMask);
-    if (s.cull) nat.enable.call(gl, gl.CULL_FACE); else nat.disable.call(gl, gl.CULL_FACE);
-    if (s.blend) nat.enable.call(gl, gl.BLEND); else nat.disable.call(gl, gl.BLEND);
+    if (s.depthTest) nat.enable.call(gl, gl.DEPTH_TEST);
+    if (s.depthMask && nat.depthMask) nat.depthMask.call(gl, true);
+    if (s.cull) nat.enable.call(gl, gl.CULL_FACE);
+    if (!s.blend) nat.disable.call(gl, gl.BLEND);
     if (nat.blendFuncSeparate && s.srcRGB !== undefined && s.dstRGB !== undefined) {
       nat.blendFuncSeparate.call(gl, s.srcRGB, s.dstRGB, s.srcA ?? s.srcRGB, s.dstA ?? s.dstRGB);
     }
@@ -368,6 +369,8 @@
     el.dataset.voodooCrt = c.id;
     let geometry;
     const sync = () => {
+      if (c.crtEl !== el) return;
+      if (!el.isConnected && c.gl.canvas.isConnected) (document.body || document.documentElement).append(el);
       const r = c.gl.canvas.getBoundingClientRect();
       // Both the DOMRect and the fixed overlay are in CSS pixels.
       const next = "left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px;";
@@ -377,10 +380,9 @@
         "background:repeating-linear-gradient(0deg,transparent 0 2px,rgba(0,0,0,.30) 2px 4px);" +
         "box-shadow:inset 0 0 72px rgba(0,18,12,.45);";
     };
-    sync();
-    (document.body || document.documentElement).append(el);
     c.crtEl = el;
     c.crtSync = sync;
+    sync();
     window.addEventListener("resize", sync);
     window.addEventListener("scroll", sync, true);
     if (typeof ResizeObserver === "function") {

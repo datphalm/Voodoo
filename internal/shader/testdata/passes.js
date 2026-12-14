@@ -2,15 +2,16 @@
 const assert = require("node:assert/strict");
 class Element extends EventTarget {
   children = new Set();
+  get isConnected() { return !!this.parent; }
   style = {};
   dataset = {};
   setAttribute(k, v) { this[k] = v; }
   append(child) { this.children.add(child); child.parent = this; }
-  remove() { this.parent?.children.delete(this); }
+  remove() { this.parent?.children.delete(this); this.parent = null; }
 }
 class Canvas extends Element {
   ownerDocument = document;
-  isConnected = true;
+  get isConnected() { return !this.detached; }
   rect = { left: 1, top: 5.5, width: 201.25, height: 130 };
   getBoundingClientRect() { return this.rect; }
   getRootNode() { return document; }
@@ -55,7 +56,10 @@ Object.assign(GL.prototype, {
 });
 class GL2 extends GL {}
 Object.defineProperties(GL2.prototype, Object.getOwnPropertyDescriptors(GL.prototype));
-Object.assign(GL2.prototype, { DRAW_FRAMEBUFFER:20, READ_FRAMEBUFFER:21, DRAW_FRAMEBUFFER_BINDING:9 });
+Object.assign(GL2.prototype, {
+  DRAW_FRAMEBUFFER:20, READ_FRAMEBUFFER:21, DRAW_FRAMEBUFFER_BINDING:9,
+  TRANSFORM_FEEDBACK_ACTIVE:22, TRANSFORM_FEEDBACK_PAUSED:23
+});
 const observers = new Set();
 globalThis.crypto ??= require("node:crypto").webcrypto;
 Object.assign(globalThis, {
@@ -118,7 +122,31 @@ for (const gl of [new GL(), new GL2()]) {
   check();
   gl.clear(gl.COLOR_BUFFER_BIT);
   assert.deepEqual(gl.snapshot(), baseline);
+  // Exercise changing host state, redraws and out-of-order stacked owners.
+  for (let i=0; i<128; i++) {
+    gl[i & 1 ? "disable" : "enable"](gl.DEPTH_TEST);
+    gl[i & 2 ? "disable" : "enable"](gl.CULL_FACE);
+    gl[i & 4 ? "disable" : "enable"](gl.BLEND);
+    gl.depthMask(!!(i & 8));
+    if (i & 16) gl.blendColor(.5, i / 128, .5, 1);
+    baseline = gl.snapshot();
+    check();
+    check();
+  }
+  gl.enable(gl.DEPTH_TEST);
+  baseline = gl.snapshot();
+  api.apply({mod:"other", canvas, pass:"tint"});
+  gl.drawArrays(gl.TRIANGLES);
+  assert.equal(gl.draw.depth,true);
+  api.undo("other");
+  check();
   pass("wireframe");
+  if (gl instanceof GL2) {
+    gl.state[gl.TRANSFORM_FEEDBACK_ACTIVE] = true;
+    gl.drawArrays(gl.TRIANGLES);
+    assert.equal(gl.draw.mode,gl.TRIANGLES,"active transform feedback requires the original primitive");
+    gl.state.length = 10;
+  }
   gl.drawArrays(gl.TRIANGLES);
   assert.equal(gl.draw.mode, gl.LINES);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -138,7 +166,10 @@ for (const gl of [new GL(), new GL2()]) {
   gl.canvas.rect.width = 895.5;
   for (const o of observers) o.fn();
   assert.match(overlay.style.cssText, /width:895\.5px/);
-  gl.canvas.isConnected = false;
+  overlay.remove();
+  api.inspect(true);
+  assert(overlay.isConnected, "a route remount may replace the overlay alone");
+  gl.canvas.detached = true;
   assert(!api.inspect(true).some(item => item.id === canvas));
   gl.canvas.style.setProperty("filter", "blur(1px)", "");
   api.undo("test");

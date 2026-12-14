@@ -57,6 +57,12 @@ test("HUD follows canvas replacement, respects input and releases the active pas
   page.undo();
   key("1");
   assert.equal(applied,undefined);
-  await page.apply();
+  list.length=0;
+  const again=await page.apply();
+  assert.equal(again.children[0].children[1].textContent,"Waiting");
+  list.push({id:"small",kind:"2d",width:16,height:16}, {id:"large",kind:"2d",width:800,height:600});
+  page.tick();
+  key("2");
+  assert.equal(applied.canvas,"large");
   page.undo();
 });
