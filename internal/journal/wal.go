@@ -540,13 +540,13 @@ func (s WALStore) Recover(ctx context.Context) (RecoveryReport, error) {
 	if err != nil || l.size == 0 {
 		return report, err
 	}
-	// An orphan may be running its own EOF rollback. Quiesce verified
-	// children before replaying any of their native or file receipts.
-	for _, entry := range entries {
-		if c := entry.Resource; c.Kind == "driver" {
+	// An orphaned driver may be running its own EOF rollback, and a keeper
+	// may still install scripts. Stop both before replaying their receipts.
+	for _, entry := range slices.Backward(entries) {
+		if c := entry.Resource; c.Kind == "driver" || c.Kind == "keeper" {
 			if err := stopProcess(ctx, c); err != nil {
 				report.Failed = map[string]string{c.ID: err.Error()}
-				return report, fmt.Errorf("journal: stop driver %s: %w", c.ID, err)
+				return report, fmt.Errorf("journal: stop %s %s: %w", c.Kind, c.ID, err)
 			}
 		}
 	}
@@ -557,7 +557,7 @@ func (s WALStore) Recover(ctx context.Context) (RecoveryReport, error) {
 		}
 		c := entries[i].Resource
 		switch {
-		case c.Kind == "driver":
+		case c.Kind == "driver" || c.Kind == "keeper":
 			err = nil
 		case processKind(c.Kind):
 			err = stopProcess(ctx, c)
