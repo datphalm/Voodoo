@@ -266,9 +266,7 @@ func TestSocketShutdownAndQueueBounds(t *testing.T) {
 }
 
 func TestRelayPayloadLimits(t *testing.T) {
-	for _, k := range []string{"LOCALAPPDATA", "XDG_CONFIG_HOME", "HOME"} {
-		t.Setenv(k, t.TempDir())
-	}
+	isolateStateDir(t)
 	s := startTestServer(t)
 	info := s.Info()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

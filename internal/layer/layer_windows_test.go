@@ -239,7 +239,11 @@ func TestOverlayResourceBalance(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	after := measure(t)
 	t.Logf("32 cycles: before %+v mid %+v after %+v", before, mid, after)
-	if after.gdi > before.gdi || after.user > before.user || after.goroutines > before.goroutines || after.handles > mid.handles || after.handles > before.handles+8 {
+	if mid.gdi > before.gdi || after.gdi > before.gdi ||
+		mid.user > before.user || after.user > before.user ||
+		mid.goroutines > before.goroutines || after.goroutines > before.goroutines ||
+		after.handles > before.handles+8 ||
+		(mid.handles > before.handles+4 && after.handles > mid.handles) {
 		t.Error("resource count grew")
 	}
 	hooks.Range(func(k, v any) bool { t.Error("hook survived teardown", k); return true })

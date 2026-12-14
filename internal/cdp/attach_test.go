@@ -21,9 +21,9 @@ import (
 func TestDiscoveryBoundaries(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	t.Setenv("LOCALAPPDATA", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Setenv("HOME", dir)
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"} {
+		t.Setenv(key, dir)
+	}
 	if ActivePort("") != 0 || ActivePort(dir) != 0 {
 		t.Fatal("found a phantom port")
 	}

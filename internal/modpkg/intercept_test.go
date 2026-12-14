@@ -14,6 +14,7 @@ import (
 )
 
 func TestInterceptManifest(t *testing.T) {
+	isolateStateDir(t)
 	const base = `[mod]
 id="scope"
 [intercept.mock]
@@ -62,10 +63,7 @@ url="https://*.example.test:*/api/*"
 }
 
 func TestCachedMockCannotReadLocalFile(t *testing.T) {
-	root := t.TempDir()
-	for _, key := range []string{"LOCALAPPDATA", "XDG_CONFIG_HOME", "HOME"} {
-		t.Setenv(key, root)
-	}
+	isolateStateDir(t)
 	dir := filepath.Join(target.DataDir(), "cache", "mods", "cached-fixture")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)

@@ -54,12 +54,22 @@ func unixAddress(s string) (string, error) {
 	return "", errors.New("D-Bus requires a local Unix socket address")
 }
 
+type dialUnixFunc func(ctx context.Context, path string) (net.Conn, error)
+
+func dialUnix(ctx context.Context, path string) (net.Conn, error) {
+	return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", path)
+}
+
 func Dial(ctx context.Context, session, accessibility string, uid int) (*Bus, error) {
+	return dial(ctx, session, accessibility, uid, dialUnix)
+}
+
+func dial(ctx context.Context, session, accessibility string, uid int, open dialUnixFunc) (*Bus, error) {
 	if accessibility == "" {
 		if session == "" {
 			session = fmt.Sprintf("unix:path=/run/user/%d/bus", uid)
 		}
-		b, err := connect(ctx, session, uid)
+		b, err := connect(ctx, session, uid, open)
 		if err != nil {
 			return nil, fmt.Errorf("session bus: %w", err)
 		}
@@ -72,15 +82,15 @@ func Dial(ctx context.Context, session, accessibility string, uid int) (*Bus, er
 			return nil, err
 		}
 	}
-	return connect(ctx, accessibility, uid)
+	return connect(ctx, accessibility, uid, open)
 }
 
-func connect(ctx context.Context, address string, uid int) (*Bus, error) {
+func connect(ctx context.Context, address string, uid int, open dialUnixFunc) (*Bus, error) {
 	path, err := unixAddress(address)
 	if err != nil {
 		return nil, err
 	}
-	c, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", path)
+	c, err := open(ctx, path)
 	if err != nil {
 		return nil, err
 	}

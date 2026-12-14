@@ -129,8 +129,16 @@ func TestManifestValidationAndCapabilities(t *testing.T) {
 	}
 }
 
+func isolateStateDir(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"} {
+		t.Setenv(key, dir)
+	}
+}
+
 func TestLoadLocalTraversalAndApplySidecarFlag(t *testing.T) {
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	isolateStateDir(t)
 
 	root := t.TempDir()
 	outside := filepath.Join(root, "secret.js")
@@ -178,7 +186,7 @@ func TestLoadLocalTraversalAndApplySidecarFlag(t *testing.T) {
 }
 
 func TestRemoteHTTPSFetchAndGuards(t *testing.T) {
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	isolateStateDir(t)
 
 	var httpDownURL string
 	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +242,7 @@ func TestRemoteHTTPSFetchAndGuards(t *testing.T) {
 }
 
 func TestHealHealthyAndBroken(t *testing.T) {
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	isolateStateDir(t)
 
 	modDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(modDir, "mod.toml"), []byte("[mod]\nid = \"probe-mod\"\ntargets = [\"discord\"]\n[anchors]\nselectors = [\"#app-mount\"]\nglobals = [\"webpackChunkdiscord_app\"]\nbridges = [\"DiscordNative\"]\n"), 0o644)
@@ -382,9 +390,7 @@ func TestDeepReferenceScopeAndAmbiguity(t *testing.T) {
 
 func TestResolveAndHealOnlyUnambiguousApplications(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
-	for _, key := range []string{"LOCALAPPDATA", "XDG_CONFIG_HOME", "HOME"} {
-		t.Setenv(key, t.TempDir())
-	}
+	isolateStateDir(t)
 	path := filepath.Join(dir, "mod.toml")
 	write := func(name, body string) {
 		t.Helper()

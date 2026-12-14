@@ -63,8 +63,16 @@ func (s *stubDriver) Eval(_ context.Context, app target.App, opts target.EvalOpt
 	return &target.EvalResult{AppID: app.ID, Port: 9222, Type: "string", Value: json.RawMessage(`"ok:"` + `""`)}, nil
 }
 
+func isolateStateDir(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"} {
+		t.Setenv(key, dir)
+	}
+}
+
 func TestServePipeRoundTrip(t *testing.T) {
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	isolateStateDir(t)
 
 	drv := &stubDriver{
 		apps: []target.App{
@@ -245,9 +253,7 @@ func TestServePipeRoundTrip(t *testing.T) {
 }
 
 func TestProtocolErrorsAndBoundaries(t *testing.T) {
-	for _, key := range []string{"HOME", "LOCALAPPDATA", "XDG_CONFIG_HOME"} {
-		t.Setenv(key, t.TempDir())
-	}
+	isolateStateDir(t)
 	ctx := t.Context()
 	drv := &stubDriver{}
 	resolve := func(context.Context, string) (target.App, error) { return target.App{ID: "test"}, nil }
@@ -302,9 +308,7 @@ func TestProtocolErrorsAndBoundaries(t *testing.T) {
 }
 
 func TestRuntimeToolsWithoutSidecar(t *testing.T) {
-	for _, key := range []string{"HOME", "LOCALAPPDATA", "XDG_CONFIG_HOME"} {
-		t.Setenv(key, t.TempDir())
-	}
+	isolateStateDir(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name, args string

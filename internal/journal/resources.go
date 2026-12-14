@@ -112,9 +112,17 @@ func (s WALStore) TrackFile(ctx context.Context, kind, path string) (string, err
 	if !fileKind(kind) {
 		return "", errors.New("journal: invalid file claim")
 	}
-	name, err := filepath.Rel(s.Dir, path)
+	cleanPath := filepath.Clean(path)
+	name, err := filepath.Rel(s.Dir, cleanPath)
 	if err != nil {
 		return "", err
+	}
+	if name != filepath.Base(name) {
+		if realDir, err1 := filepath.EvalSymlinks(s.Dir); err1 == nil {
+			if realParent, err2 := filepath.EvalSymlinks(filepath.Dir(cleanPath)); err2 == nil && realDir == realParent {
+				name = filepath.Base(cleanPath)
+			}
+		}
 	}
 	l, err := s.open(ctx)
 	if err != nil {

@@ -39,10 +39,12 @@ func (s *stubCloneDriver) Eval(context.Context, target.App, target.EvalOptions) 
 
 func TestCloneSanitizationAndNoTokenLeak(t *testing.T) {
 	tmpData := t.TempDir()
-	t.Setenv("LOCALAPPDATA", tmpData)
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"} {
+		t.Setenv(key, tmpData)
+	}
 
 	secretToken := "SUPERSECRET_256BIT_SIDECAR_TOKEN_DO_NOT_LEAK"
-	voodooDir := filepath.Join(tmpData, "voodoo")
+	voodooDir := target.DataDir()
 	_ = os.MkdirAll(voodooDir, 0o755)
 	_ = os.WriteFile(filepath.Join(voodooDir, "sidecar.json"), []byte(`{"pid":1,"addr":"127.0.0.1:17890","port":17890,"url":"http://127.0.0.1:17890","wsUrl":"ws://127.0.0.1:17890","token":"`+secretToken+`"}`), 0o600)
 

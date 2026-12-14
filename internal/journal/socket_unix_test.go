@@ -13,9 +13,15 @@ import (
 
 func TestUnixSocketRecovery(t *testing.T) {
 	ctx := t.Context()
-	dir, err := os.MkdirTemp("", "vwal-")
+	dir, err := os.MkdirTemp("/tmp", "vwal-")
+	if err != nil {
+		dir, err = os.MkdirTemp("", "vwal-")
+	}
 	must(t, err)
 	defer os.RemoveAll(dir)
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
 	s := WALStore{Dir: dir}
 	path := filepath.Join(dir, "vdp.sock")
 	socket, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: path})

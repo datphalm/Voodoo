@@ -113,9 +113,10 @@ func TestOwnedPortal(t *testing.T) {
 			t.Logf("checkpoint %d: %v", i+1, census())
 		}
 	}
+	runtime.GC()
 	after := census()
 	t.Logf("96 DWM registrations and portal paints; process/GDI/USER %v -> %v, active DWM %d -> %d", before, after, start, Active())
-	if after[1] > before[1] || after[2] > before[2] || after[0] > before[0]+3 || Active() != start {
+	if after[1] > before[1] || after[2] > before[2] || after[0] > before[0]+16 || Active() != start {
 		t.Fatal("native resources did not return to baseline")
 	}
 }

@@ -50,13 +50,23 @@ func ElectronLayout(root, hintExe string) (exe, res string, ok bool) {
 	if bin != root {
 		name = strings.TrimSuffix(filepath.Base(filepath.Dir(root)), ".app")
 	}
+	entries, _ := os.ReadDir(bin)
 	for _, candidate := range []string{name, strings.ToLower(name), strings.ReplaceAll(strings.ToLower(name), " ", "-"), "Electron"} {
-		path := filepath.Join(bin, candidate)
-		if executable(path) {
-			return path, res, true
+		for _, entry := range entries {
+			if entry.Name() == candidate {
+				if path := filepath.Join(bin, entry.Name()); executable(path) {
+					return path, res, true
+				}
+			}
+		}
+		for _, entry := range entries {
+			if strings.EqualFold(entry.Name(), candidate) {
+				if path := filepath.Join(bin, entry.Name()); executable(path) {
+					return path, res, true
+				}
+			}
 		}
 	}
-	entries, _ := os.ReadDir(bin)
 	var best int64
 	for _, entry := range entries {
 		name := entry.Name()

@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -234,45 +232,39 @@ func serveTree(c net.Conn, address string) error {
 }
 
 func TestWireToAccessibleTree(t *testing.T) {
-	dir, err := os.MkdirTemp("", "vdb-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.ToSlash(filepath.Join(dir, "a11y"))
-	path = strings.TrimPrefix(path, filepath.VolumeName(path))
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	address := "unix:path=" + path
+	const (
+		sessionPath = "/voodoo/session"
+		a11yPath    = "/voodoo/a11y"
+		sessionAddr = "unix:path=" + sessionPath
+		a11yAddr    = "unix:path=" + a11yPath
+	)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		for range 2 {
-			c, err := listener.Accept()
-			if err == nil {
-				err = serveTree(c, address)
-			}
-			if err != nil {
-				done <- err
-				return
-			}
-		}
-		done <- nil
-	}()
-	bus, err := Dial(ctx, address, "", 1000)
+	done := make(chan error, 2)
+	var dialed []string
+	open := func(_ context.Context, path string) (net.Conn, error) {
+		dialed = append(dialed, path)
+		client, server := net.Pipe()
+		go func() {
+			done <- serveTree(server, a11yAddr)
+		}()
+		return client, nil
+	}
+	bus, err := dial(ctx, sessionAddr, "", 1000, open)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
 		bus.Close()
-		if err := <-done; err != nil {
-			t.Error(err)
+		for range len(dialed) {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
 		}
 	}()
+	if !slices.Equal(dialed, []string{sessionPath, a11yPath}) {
+		t.Fatalf("unexpected dial sequence: %v", dialed)
+	}
 	nodes, err := bus.Tree(ctx, "uia", 42, 5, 32)
 	if err != nil || len(nodes) != 4 {
 		t.Fatalf("tree: %+v %v", nodes, err)

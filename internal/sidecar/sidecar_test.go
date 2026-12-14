@@ -361,8 +361,17 @@ func TestFusionBusWildcardsAndHTTPPublish(t *testing.T) {
 	t.Fatalf("leaked busPeers: %+v", s.Status())
 }
 
+func isolateStateDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"} {
+		t.Setenv(key, dir)
+	}
+	return dir
+}
+
 func TestRelayForwardingAndSSRFGuardrails(t *testing.T) {
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	isolateStateDir(t)
 	s := startTestServer(t)
 	info := s.Info()
 
@@ -429,10 +438,7 @@ func TestRelayForwardingAndSSRFGuardrails(t *testing.T) {
 }
 
 func TestSidecarLifecycleHelpers(t *testing.T) {
-	dataDir := t.TempDir()
-	t.Setenv("LOCALAPPDATA", dataDir)
-	t.Setenv("XDG_CONFIG_HOME", dataDir)
-	t.Setenv("HOME", dataDir)
+	dataDir := isolateStateDir(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -497,8 +503,7 @@ func TestSidecarLifecycleHelpers(t *testing.T) {
 }
 
 func TestStaleMetadataCleanup(t *testing.T) {
-	t.Setenv("LOCALAPPDATA", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateStateDir(t)
 	s, err := StartServer(Config{DataDir: target.DataDir()})
 	if err != nil {
 		t.Fatal(err)
