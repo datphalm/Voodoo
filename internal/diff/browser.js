@@ -72,22 +72,25 @@ async function (scope, target) {
     }
   }
 
-  const stores = new Set(scope.localStorage || []);
-  if (scope.allLocalStorage) {
-    if (localStorage.length > 1024) throw Error("too many localStorage keys");
-    for (let i = 0; i < localStorage.length; i++) stores.add(localStorage.key(i));
-    if (target) for (const key of Object.keys(target.localStorage || {})) stores.add(key);
-  }
-  for (const key of stores) {
-    if (!target) {
-      const value = localStorage.getItem(key);
-      if (value !== null) { charge(value.length); put("localStorage",key,value); }
-    } else if (Object.hasOwn(target.localStorage || {}, key)) {
-      const value = target.localStorage[key];
-      if (typeof value !== "string") throw Error("invalid localStorage value");
-      apply.push(() => localStorage.setItem(key, value));
-    } else {
-      apply.push(() => localStorage.removeItem(key));
+  const storage = typeof localStorage !== "undefined" ? localStorage : null;
+  if (storage) {
+    const stores = new Set(scope.localStorage || []);
+    if (scope.allLocalStorage) {
+      if (storage.length > 1024) throw Error("too many localStorage keys");
+      for (let i = 0; i < storage.length; i++) stores.add(storage.key(i));
+      if (target) for (const key of Object.keys(target.localStorage || {})) stores.add(key);
+    }
+    for (const key of stores) {
+      if (!target) {
+        const value = storage.getItem(key);
+        if (value !== null) { charge(value.length); put("localStorage",key,value); }
+      } else if (Object.hasOwn(target.localStorage || {}, key)) {
+        const value = target.localStorage[key];
+        if (typeof value !== "string") throw Error("invalid localStorage value");
+        apply.push(() => storage.setItem(key, value));
+      } else {
+        apply.push(() => storage.removeItem(key));
+      }
     }
   }
 

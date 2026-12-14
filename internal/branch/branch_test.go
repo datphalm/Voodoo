@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -32,8 +31,22 @@ func TestBrowserBranchGraph(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "--localstorage-file="+filepath.Join(t.TempDir(), "storage"), "--input-type=module", "-e", `
+	cmd := exec.CommandContext(ctx, node, "--input-type=module", "-e", `
         import {createInterface} from 'node:readline';
+        function makeStorage() {
+          const map = new Map();
+          return {
+            get length() { return map.size; },
+            key(i) { return [...map.keys()][i] ?? null; },
+            getItem(k) { const key = String(k); return map.has(key) ? map.get(key) : null; },
+            setItem(k, v) { map.set(String(k), String(v)); },
+            removeItem(k) { map.delete(String(k)); },
+            clear() { map.clear(); },
+          };
+        }
+        for (const name of ['localStorage', 'sessionStorage']) {
+          Object.defineProperty(globalThis, name, {value: makeStorage(), configurable: true, writable: true});
+        }
         for await (const line of createInterface({input:process.stdin})) {
           try { console.log(JSON.stringify({value: await eval(JSON.parse(line))})); }
           catch(e) { console.log(JSON.stringify({error:String(e)})); }
@@ -150,6 +163,10 @@ func TestBrowserBranchGraph(t *testing.T) {
 		if _, err := browser.Capture(ctx); err == nil {
 			t.Fatalf("lossy capture for %s", src)
 		}
+	}
+	run(`Object.defineProperty(globalThis,"flag",{value:{score:7},configurable:true,writable:true,enumerable:true}); delete globalThis.localStorage; true`)
+	if snap, err := browser.Capture(ctx); err != nil || len(snap[diff.LocalStorage]) != 0 {
+		t.Fatalf("capture without localStorage failed: %+v %v", snap, err)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -41,12 +42,58 @@ type frame struct {
 	MAC   []byte          `json:"mac"`
 }
 
+type dirLockEntry struct {
+	sem  chan struct{}
+	refs int
+}
+
+var (
+	dirLocksMu sync.Mutex
+	dirLocks   = make(map[string]*dirLockEntry)
+)
+
+func lockDir(ctx context.Context, dir string) (func(), error) {
+	key := filepath.Clean(dir)
+	if resolved, err := filepath.EvalSymlinks(key); err == nil {
+		key = resolved
+	}
+	dirLocksMu.Lock()
+	e := dirLocks[key]
+	if e == nil {
+		e = &dirLockEntry{sem: make(chan struct{}, 1)}
+		dirLocks[key] = e
+	}
+	e.refs++
+	dirLocksMu.Unlock()
+
+	releaseRef := func() {
+		dirLocksMu.Lock()
+		e.refs--
+		if e.refs == 0 {
+			delete(dirLocks, key)
+		}
+		dirLocksMu.Unlock()
+	}
+
+	select {
+	case e.sem <- struct{}{}:
+		return func() {
+			<-e.sem
+			releaseRef()
+		}, nil
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	}
+}
+
 type ledger struct {
 	root     *os.Root
 	key, log *os.File
 	mac      hash.Hash
 	digest   [sha256.Size]byte
 	size     int64
+	unlock   func()
 }
 
 func (l *ledger) close() {
@@ -56,7 +103,13 @@ func (l *ledger) close() {
 	if l.key != nil {
 		l.key.Close()
 	}
-	l.root.Close()
+	if l.root != nil {
+		l.root.Close()
+	}
+	if l.unlock != nil {
+		l.unlock()
+		l.unlock = nil
+	}
 }
 
 // Windows flushes file metadata with FlushFileBuffers. Unix needs a second
@@ -74,22 +127,61 @@ func (l *ledger) syncMetadata() error {
 }
 
 func privateFile(root *os.Root, name string) (*os.File, error) {
-	st, err := root.Lstat(name)
-	if err == nil && !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("journal: unsafe file %q", name)
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	for attempt := range 8 {
+		st, err := root.Lstat(name)
+		if err == nil {
+			if !st.Mode().IsRegular() {
+				return nil, fmt.Errorf("journal: unsafe file %q", name)
+			}
+			f, err := root.OpenFile(name, os.O_RDWR, 0600)
+			if err == nil {
+				if err = checkPrivate(f); err != nil {
+					f.Close()
+					return nil, err
+				}
+				return f, nil
+			}
+			if errors.Is(err, os.ErrNotExist) && attempt < 7 {
+				continue
+			}
+			return nil, err
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		f, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+		if err == nil {
+			if err = checkPrivate(f); err != nil {
+				f.Close()
+				return nil, err
+			}
+			return f, nil
+		}
+		if (errors.Is(err, os.ErrExist) || errors.Is(err, os.ErrNotExist)) && attempt < 7 {
+			continue
+		}
 		return nil, err
 	}
-	f, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE, 0600)
-	if err != nil {
-		return nil, err
+	return nil, fmt.Errorf("journal: could not open private file %q", name)
+}
+
+func (l *ledger) loadOrCreateKey() ([]byte, error) {
+	var buf [sha256.Size + 1]byte
+	key := buf[:sha256.Size]
+	n, err := l.key.ReadAt(buf[:], 0)
+	if err != io.EOF || n > len(key) || n < len(key) && l.size != 0 {
+		return nil, errors.New("journal: missing or invalid authentication key")
 	}
-	if err = checkPrivate(f); err != nil {
-		f.Close()
-		return nil, err
+	if n < len(key) {
+		rand.Read(key)
+		if _, err = l.key.WriteAt(key, 0); err != nil {
+			return nil, err
+		}
+		if err = l.key.Sync(); err != nil {
+			return nil, err
+		}
 	}
-	return f, nil
+	return key, nil
 }
 
 func (s WALStore) open(ctx context.Context) (*ledger, error) {
@@ -99,6 +191,17 @@ func (s WALStore) open(ctx context.Context) (*ledger, error) {
 	if err := os.MkdirAll(s.Dir, 0700); err != nil {
 		return nil, err
 	}
+	unlock, err := lockDir(ctx, s.Dir)
+	if err != nil {
+		return nil, err
+	}
+	l := &ledger{unlock: unlock}
+	success := false
+	defer func() {
+		if !success {
+			l.close()
+		}
+	}()
 	info, err := os.Lstat(s.Dir)
 	if err != nil {
 		return nil, err
@@ -110,13 +213,7 @@ func (s WALStore) open(ctx context.Context) (*ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &ledger{root: root}
-	success := false
-	defer func() {
-		if !success {
-			l.close()
-		}
-	}()
+	l.root = root
 	// The key file stays in place across WAL rotations and serializes all writers.
 	l.key, err = privateFile(root, keyName)
 	if err != nil {
@@ -151,20 +248,9 @@ func (s WALStore) open(ctx context.Context) (*ledger, error) {
 	if l.size > maxLog {
 		return nil, errors.New("journal: WAL exceeds size limit")
 	}
-	var buf [sha256.Size + 1]byte
-	key := buf[:sha256.Size]
-	n, err := l.key.ReadAt(buf[:], 0)
-	if err != io.EOF || n > len(key) || n < len(key) && l.size != 0 {
-		return nil, errors.New("journal: missing or invalid authentication key")
-	}
-	if n < len(key) {
-		rand.Read(key)
-		if _, err = l.key.WriteAt(key, 0); err != nil {
-			return nil, err
-		}
-		if err = l.key.Sync(); err != nil {
-			return nil, err
-		}
+	key, err := l.loadOrCreateKey()
+	if err != nil {
+		return nil, err
 	}
 	if l.size == 0 {
 		if err = l.syncMetadata(); err != nil {
