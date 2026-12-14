@@ -1,0 +1,17 @@
+[mod]
+id = "gfx-vulkan"
+name = "gfx-vulkan"
+version = "1.0.0"
+schema = 3
+targets = ["local"]
+capabilities = ["vdp"]
+
+[drivers.gfx]
+transport = "stdio"
+command = "voodoo-driver-gfx.exe"
+args = ["-backend","vulkan"]
+
+[rules.replay]
+trigger = "apply"
+action = "vdp.invoke"
+args = '{"args":{"source":"#version 450\nlayout(location=0) out vec4 color; void main(){color=vec4(0,1,0,1);}"},"driver":"gfx","name":"recipe.apply","node":"pipeline"}'

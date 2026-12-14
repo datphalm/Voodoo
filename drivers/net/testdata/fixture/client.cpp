@@ -88,6 +88,7 @@ size_t response_size(const string &bytes, bool websocket, bool upgrade) {
 }
 
 class Client {
+    Operations counts;
     std::unique_ptr<Transport> stream;
     unsigned short port = 0;
     bool ws = false, upgraded = false;
@@ -99,7 +100,7 @@ class Client {
         std::ostringstream out;
         out << "{\"pid\":" << GetCurrentProcessId() << ",\"handles\":" << handles
             << ",\"thumbprint\":" << quote(stream->thumbprint)
-            << ",\"reads\":" << stream->reads << ",\"writes\":" << stream->writes;
+            << ",\"reads\":" << counts.reads << ",\"writes\":" << counts.writes;
         return out.str();
     }
 
@@ -149,13 +150,14 @@ public:
             port = static_cast<unsigned short>(p);
             ws = protocol == "ws";
             try {
-                auto verified = connect_tls(port, pin);
-                if (!verified || verified->thumbprint != pin) throw Error("pin mismatch");
+                auto verified = connect_tls(port, pin, counts);
+                if (!verified || verified->thumbprint != pin) throw Error("unverified TLS transport");
                 stream = std::move(verified);
-            } catch (const Error &failure) {
-                if (string_view(failure.what()) != "pin mismatch") throw;
+            } catch (const PinMismatch &failure) {
                 return "{\"pid\":" + std::to_string(GetCurrentProcessId()) +
-                    ",\"rejected\":true,\"reason\":\"pin mismatch\",\"writes\":0}";
+                    ",\"rejected\":true,\"reason\":" + quote(failure.what()) +
+                    ",\"observed\":" + quote(failure.observed) +
+                    ",\"writes\":" + std::to_string(counts.writes) + "}";
             }
             return status() + '}';
         }

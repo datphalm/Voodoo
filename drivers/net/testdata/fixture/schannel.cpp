@@ -180,7 +180,7 @@ class Schannel final : public Transport {
         }
         unsigned diff = 0;
         for (size_t i = 0; i < thumbprint.size(); ++i) diff |= thumbprint[i] ^ expected[i];
-        if (diff) throw runtime_error("pin mismatch");
+        if (diff) throw PinMismatch(thumbprint);
     }
 
     void notifyClose() noexcept {
@@ -196,7 +196,7 @@ class Schannel final : public Transport {
     }
 
 public:
-    Schannel() {
+    explicit Schannel(Operations& counts) : Transport(counts) {
         SecInvalidateHandle(&cred);
         SecInvalidateHandle(&context);
     }
@@ -215,7 +215,7 @@ public:
     void open(unsigned short port, const string& expected) {
         if (expected.size() != 64 ||
             expected.find_first_not_of("0123456789abcdef") != string::npos)
-            throw runtime_error("pin mismatch");
+            throw runtime_error("invalid SHA-256 pin");
         dial(port);
         handshake();
         verify(expected);
@@ -238,8 +238,8 @@ public:
             };
             SecBufferDesc desc{SECBUFFER_VERSION, 4, parts};
             sent.append(plain, len); // EncryptMessage overwrites this exact buffer.
+            ++operations.writes;
             check(EncryptMessage(&context, 0, &desc, 0), "EncryptMessage");
-            ++writes;
             for (const auto& b : parts) transmit(b);
             pos += len;
         }
@@ -266,7 +266,7 @@ public:
                 if (b.BufferType == SECBUFFER_DATA && b.cbBuffer)
                     plain.append(static_cast<const char*>(b.pvBuffer), b.cbBuffer);
             received.append(plain); // Capture before dropping consumed ciphertext.
-            ++reads;
+            ++operations.reads;
             consume(parts);
             if (!plain.empty()) return plain;
         }
@@ -274,8 +274,8 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Transport> connect_tls(unsigned short port, const std::string& expected) {
-    auto client = std::make_unique<Schannel>();
+std::unique_ptr<Transport> connect_tls(unsigned short port, const std::string& expected, Operations& counts) {
+    auto client = std::make_unique<Schannel>(counts);
     client->open(port, expected);
     return client;
 }

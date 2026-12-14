@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -18,6 +19,13 @@ type object = kit.Object
 type native struct{ child *kit.Child }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--mcp" {
+		if err := runScannerMCP(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) != 1 {
 		os.Exit(2)
 	}
@@ -77,7 +85,7 @@ func (d *native) Snapshot() ([]kit.Node, error) {
 	}
 	return []kit.Node{{ID: "fixture", Name: "Native fixture", Role: "fixture", Cells: cells,
 		Writable:   []string{"patch", "score", "scale", "paused"},
-		Actions:    []string{"input", "sleep", "step", "fault", "scan", "signature", "recipe.export", "recipe.apply"},
+		Actions:    []string{"input", "sleep", "step", "fault", "scan", "scan.verify", "recipe.export", "recipe.apply"},
 		Reversible: []string{"recipe.apply"}}}, nil
 }
 
@@ -199,7 +207,7 @@ func (d *native) Invoke(s *kit.Session, node, name string, args object) (object,
 	switch name {
 	case "recipe.export", "recipe.apply":
 		return d.recipe(s, name, args)
-	case "signature":
+	case "scan.verify", "signature": // Original VDP spelling retained for Wave 1 callers.
 		if len(args) == 0 {
 			line = "signature"
 		}

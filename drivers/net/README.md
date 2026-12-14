@@ -18,7 +18,7 @@ Use the local node `loopback`, scoped to `net/loopback` in the host. Read `serve
 
 | Action | Example JSON arguments | Result |
 | --- | --- | --- |
-| pin.reject | `{"backend":"openssl"}` | A fresh child tests one incorrect digest and returns its rejection and application write count. |
+| pin.reject | `{"backend":"openssl"}` | A fresh child tests one incorrect digest and returns the actual observed leaf digest, rejection reason and application write count. |
 | exchange | `{"backend":"schannel","protocol":"http","body":"{\"message\":\"hello\"}"}` | Original, sent and received JSON strings plus byte counts, API counters and identity |
 | batch | `{"body":"{\"message\":\"hello\"}"}` | Concurrent echoes over all four connections |
 | rule.add | `{"field":"message","from":"hello","to":"new text","scope":"both"}` | Append a rule and return an undo receipt |

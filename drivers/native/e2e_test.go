@@ -190,6 +190,7 @@ func (s *nativeSession) undo(id string) {
 
 func TestNativeE2E(t *testing.T) {
 	driver := buildNativeE2E(t)
+	t.Run("scannerMCP", func(t *testing.T) { testScannerMCP(t, driver) })
 	t.Run("fixtureEOF", func(t *testing.T) {
 		// Truncated or overlong input must never execute a command prefix.
 		// Shut down at EOF with both a live patch and held key.
@@ -413,7 +414,7 @@ func TestNativeE2E(t *testing.T) {
 		sig := nativeJSON[struct {
 			Verified bool
 			Pattern  string
-		}](t, s.invoke("signature", map[string]any{}).Value)
+		}](t, s.invoke("scan.verify", map[string]any{}).Value)
 		if !sig.Verified || !strings.Contains(sig.Pattern, "?") {
 			t.Fatalf("bad signature %+v", sig)
 		}

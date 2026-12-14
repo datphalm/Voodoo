@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"voodoo/internal/graph"
@@ -16,16 +17,17 @@ import (
 )
 
 type client struct {
-	host *vdp.Client
-	ctx  context.Context
-	node graph.NodeID
+	host       *vdp.Client
+	ctx        context.Context
+	node       graph.NodeID
+	exportOnly bool
 }
 
 type args = map[string]any
 
 func (c client) read(name string) error {
 	cell, err := c.host.Read(c.ctx, graph.CellRef{Node: c.node, Name: name})
-	if err == nil {
+	if err == nil && !c.exportOnly {
 		fmt.Printf("%s.%s = %s (revision %d)\n", c.node, name, cell.Value, cell.Revision)
 	}
 	return err
@@ -40,7 +42,7 @@ func (c client) invoke(name string, params args) (graph.Effect, error) {
 		var document string
 		if name == "recipe.export" && json.Unmarshal(effect.Value, &document) == nil {
 			fmt.Print(document)
-		} else {
+		} else if !c.exportOnly {
 			fmt.Printf("%s %s\n", name, effect.Value)
 		}
 	}
@@ -60,7 +62,9 @@ func (c client) rollback(effect graph.Effect) error {
 	if err := c.host.Rollback(c.ctx, effect.UndoID); err != nil {
 		return err
 	}
-	fmt.Println("Rolled back", effect.UndoID)
+	if !c.exportOnly {
+		fmt.Println("Rolled back", effect.UndoID)
+	}
 	return nil
 }
 
@@ -112,8 +116,12 @@ func native(c client) error {
 }
 
 func run(argv []string) (err error) {
+	mode := "demo"
+	if len(argv) > 0 && (argv[0] == "-export" || argv[0] == "-replay") {
+		mode, argv = argv[0], argv[1:]
+	}
 	if len(argv) < 1 {
-		return errors.New("pass a driver name")
+		return errors.New("usage: demo [-export|-replay] native|net|gfx BACKEND|vm BACKEND")
 	}
 	name, node := argv[0], "fixture"
 	var options []string
@@ -166,7 +174,14 @@ func run(argv []string) (err error) {
 	if host.ID() != name {
 		return errors.New("unexpected provider")
 	}
-	return demo(client{host, ctx, graph.NodeID(node)})
+	c := client{host: host, ctx: ctx, node: graph.NodeID(node), exportOnly: mode == "-export"}
+	if mode == "-replay" {
+		// Only validated command-line identifiers choose the example and
+		// driver. No executable or flag is derived from the document.
+		path := filepath.Join(".swarm", "waves", "recipes", strings.Join(argv, "-"), "mod.toml")
+		return c.replay(name, path)
+	}
+	return demo(c)
 }
 
 func main() {

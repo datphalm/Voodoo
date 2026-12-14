@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,20 +23,42 @@ import (
 type object = kit.Object
 
 type graphics struct {
-	backend string
-	child   *kit.Child
+	backend       string
+	child         *kit.Child
+	explicitLayer bool
 }
 
 func main() {
 	backend := flag.String("backend", "dx11", "dx11, vulkan or opengl")
+	explicit := flag.Bool("vk-explicit", false, "activate the Vulkan layer by name on loaders without VK_IMPLICIT_LAYER_PATH")
 	flag.Parse()
-	if flag.NArg() != 0 || *backend != "dx11" && *backend != "vulkan" && *backend != "opengl" {
+	if flag.NArg() != 0 || *backend != "dx11" && *backend != "vulkan" && *backend != "opengl" || *explicit && *backend != "vulkan" {
 		os.Exit(2)
 	}
-	kit.Main("gfx", &graphics{backend: *backend}, false)
+	kit.Main("gfx", &graphics{backend: *backend, explicitLayer: *explicit}, false)
 }
 
 func (d *graphics) Close() error { return d.child.Close() }
+
+// Layer discovery is confined to the child's environment. In implicit mode
+// neither an explicit layer name nor an enabling flag is passed to the loader.
+func layerEnvironment(env []string, dir string, explicit bool) []string {
+	env = slices.DeleteFunc(env, func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(k) {
+		case "VK_LAYER_PATH", "VK_ADD_LAYER_PATH", "VK_INSTANCE_LAYERS",
+			"VK_IMPLICIT_LAYER_PATH", "VK_ADD_IMPLICIT_LAYER_PATH",
+			"VK_LOADER_LAYERS_ENABLE", "VK_LOADER_LAYERS_DISABLE", "VK_LOADER_LAYERS_ALLOW",
+			"VOODOO_FIXTURE_DISABLE":
+			return true
+		}
+		return false
+	})
+	if explicit {
+		return append(env, "VK_LAYER_PATH="+dir, "VK_INSTANCE_LAYERS=VK_LAYER_VOODOO_live")
+	}
+	return append(env, "VK_IMPLICIT_LAYER_PATH="+dir)
+}
 
 func (d *graphics) call(line string) (object, error) {
 	if d.child == nil {
@@ -46,8 +69,7 @@ func (d *graphics) call(line string) (object, error) {
 		cmd := exec.Command(filepath.Join(dir, d.backend+"-fixture.exe"))
 		cmd.Dir = dir
 		if d.backend == "vulkan" {
-			// This explicit activation is confined to this one loader instance.
-			cmd.Env = append(cmd.Environ(), "VK_LAYER_PATH="+dir, "VK_INSTANCE_LAYERS=VK_LAYER_VOODOO_live")
+			cmd.Env = layerEnvironment(cmd.Environ(), dir, d.explicitLayer)
 		}
 		d.child, err = kit.Launch(cmd)
 		if err != nil {
@@ -80,7 +102,11 @@ func (d *graphics) Snapshot() ([]kit.Node, error) {
 }
 
 func (d *graphics) recipe() kit.Recipe {
-	return kit.Recipe{Driver: "gfx", ID: "gfx-" + d.backend, Node: "pipeline", Action: "recipe.apply", Options: []string{"-backend", d.backend}}
+	opts := []string{"-backend", d.backend}
+	if d.explicitLayer {
+		opts = append(opts, "-vk-explicit")
+	}
+	return kit.Recipe{Driver: "gfx", ID: "gfx-" + d.backend, Node: "pipeline", Action: "recipe.apply", Options: opts}
 }
 
 // Permit one self-contained fragment shader. No file includes or replacement

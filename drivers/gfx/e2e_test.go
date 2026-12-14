@@ -85,9 +85,9 @@ type graphicsSession struct {
 	closed    bool
 }
 
-func startGraphics(t *testing.T, exe, backend string) *graphicsSession {
+func startGraphics(t *testing.T, exe, backend string, extra ...string) *graphicsSession {
 	t.Helper()
-	c, err := vdp.Start(t.Context(), exe, "-backend", backend)
+	c, err := vdp.Start(t.Context(), exe, append([]string{"-backend", backend}, extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,6 +448,42 @@ func testShaderRecipe(t *testing.T, exe, backend, doc string) {
 	s.close()
 }
 
+func testLayerModes(t *testing.T, exe, source string) {
+	// The renderer passes no layer names to vkCreateInstance. Prove the
+	// loader found our manifest by exercising its disable_environment key.
+	dir := filepath.Join(filepath.Dir(exe), "testdata", "fixture")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(dir, "vulkan-fixture.exe"))
+	cmd.Dir = dir
+	cmd.Env = append(layerEnvironment(cmd.Environ(), dir, false), "VOODOO_FIXTURE_DISABLE=1")
+	cmd.Stdin = strings.NewReader("status\n")
+	var failure struct{ Error string }
+	out, err := cmd.Output()
+	if ctx.Err() != nil || err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 ||
+		json.Unmarshal(out, &failure) != nil || failure.Error != "Missing VK_LAYER_VOODOO_live in this process" {
+		t.Fatalf("implicit layer manifest disable failed: %s %v", out, err)
+	}
+	t.Log("implicit manifest disable prevented the fixture layer from loading")
+
+	// The explicit fallback uses only VK_LAYER_PATH and VK_INSTANCE_LAYERS.
+	s := startGraphics(t, exe, "vulkan", "-vk-explicit")
+	doc := s.export(source)
+	m, err := modpkg.ParseManifest([]byte(doc))
+	if err != nil || len(m.Drivers) != 1 || !slices.Equal(m.Drivers[0].Args, []string{"-backend", "vulkan", "-vk-explicit"}) {
+		t.Fatal("explicit layer mode did not survive recipe export", err)
+	}
+	id := s.change("recipe.apply", map[string]string{"toml": doc})
+	green := s.green()
+	wire := s.wireframe()
+	s.expect(2, true, "", nil)
+	s.undo(wire)
+	s.expect(1, false, green.shader, green.pixel)
+	s.undo(id)
+	s.expect(0, false, s.base.shader, s.base.pixel)
+	s.close()
+}
+
 func TestGfxE2E(t *testing.T) {
 	for _, spec := range []struct{ backend, source string }{
 		{"dx11", "float4 main() : SV_Target { return float4(0,1,0,1); }"},
@@ -458,6 +494,9 @@ func TestGfxE2E(t *testing.T) {
 			exe := buildGraphics(t, spec.backend)
 			doc := testRendering(t, exe, spec.backend, spec.source)
 			testShaderRecipe(t, exe, spec.backend, doc)
+			if spec.backend == "vulkan" {
+				t.Run("layerModes", func(t *testing.T) { testLayerModes(t, exe, spec.source) })
+			}
 			verify.Contract(t, exe, []string{"-backend", spec.backend}, "gfx", "pipeline", "wireframe", true)
 		})
 	}

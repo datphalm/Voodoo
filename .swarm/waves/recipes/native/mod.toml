@@ -1,0 +1,16 @@
+[mod]
+id = "native-score"
+name = "Native fixture score"
+version = "1.0.0"
+schema = 3
+targets = ["local"]
+capabilities = ["vdp"]
+
+[drivers.native]
+transport = "stdio"
+command = "voodoo-driver-native.exe"
+
+[rules.score]
+trigger = "apply"
+action = "vdp.invoke"
+args = '{"driver":"native","node":"fixture","name":"recipe.apply","args":{"pattern":"56 44 50 31 ?? ?? ?? ?? 53 43 4F 52","score":325}}'

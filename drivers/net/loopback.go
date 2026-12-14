@@ -166,7 +166,8 @@ func (l *loopback) reject(backend string) (out object, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if reply["rejected"] != true || reply["reason"] != "pin mismatch" || reply["writes"] != float64(0) || reply["pid"] != float64(test.PID()) {
+	if reply["rejected"] != true || reply["reason"] != "pin mismatch" || reply["observed"] != l.pin ||
+		reply["writes"] != float64(0) || reply["pid"] != float64(test.PID()) {
 		return nil, errors.New("bad certificate pin was not explicitly rejected")
 	}
 	reply["backend"] = backend

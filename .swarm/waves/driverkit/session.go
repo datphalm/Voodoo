@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"reflect"
 	"slices"
+	"strings"
 	"syscall"
 
 	"voodoo/internal/graph"
@@ -163,6 +164,13 @@ func (s *Session) nodes() ([]graph.Node, error) {
 }
 
 func decode(p Object, dst any) error {
+	// json/v2 decodes null into a zero value even for non-nullable strings.
+	// A null filter must not broaden an event subscription to all topics.
+	for _, v := range p {
+		if v == nil {
+			return sdk.Invalid
+		}
+	}
 	data, err := json.Marshal(p)
 	if err != nil || jsonv2.Unmarshal(data, dst, jsonv2.RejectUnknownMembers(true)) != nil {
 		return sdk.Invalid
@@ -181,6 +189,9 @@ func (s *Session) handle(method string, p Object) (any, error) {
 	case "graph.query":
 		var selector graph.Selector
 		if decode(p, &selector) != nil {
+			return nil, sdk.Invalid
+		}
+		if _, err := graph.Filter(nil, selector); err != nil {
 			return nil, sdk.Invalid
 		}
 		nodes, err := s.nodes()
@@ -251,7 +262,10 @@ func (s *Session) handle(method string, p Object) (any, error) {
 		}
 		filter, _ := p["filter"].(Object)
 		var sub graph.Subscription
-		if _, ok := filter["selector"].(Object); !ok || len(p) != 2 || exists || len(s.subscriptions) >= 64 || decode(filter, &sub) != nil {
+		selector, ok := filter["selector"].(Object)
+		if !ok || len(p) != 2 || exists || len(s.subscriptions) >= 64 || decode(filter, &sub) != nil ||
+			decode(selector, &sub.Selector) != nil || slices.Contains(sub.Topics, "") ||
+			slices.ContainsFunc(sub.Cells, func(ref graph.CellRef) bool { return ref.Node == "" || ref.Name == "" }) {
 			break
 		}
 		if _, err := graph.Filter(nil, sub.Selector); err != nil {
@@ -265,27 +279,48 @@ func (s *Session) handle(method string, p Object) (any, error) {
 	return nil, sdk.Invalid
 }
 
+// Match the registry's exact and trailing-star topic filters.
+func acceptsTopic(topics []string, topic string) bool {
+	return len(topics) == 0 || slices.ContainsFunc(topics, func(pattern string) bool {
+		prefix, wildcard := strings.CutSuffix(pattern, "*")
+		return pattern == topic || wildcard && strings.HasPrefix(topic, prefix)
+	})
+}
+
 // Emit runs synchronously with dispatch. Only matching subscriptions receive it.
 func (s *Session) Emit(node, cell, topic string, data any) error {
 	if len(s.subscriptions) == 0 {
 		return nil
 	}
-	nodes, err := s.nodes()
-	if err != nil {
-		return err
-	}
+	var nodes []graph.Node
 	key := graph.CellRef{Node: graph.NodeID(node), Name: cell}
 	s.sequence++
 	for id, sub := range s.subscriptions {
-		if len(sub.Topics) > 0 && !slices.Contains(sub.Topics, topic) || len(sub.Cells) > 0 && !slices.Contains(sub.Cells, key) {
+		if !acceptsTopic(sub.Topics, topic) || len(sub.Cells) > 0 && !slices.Contains(sub.Cells, key) {
 			continue
 		}
-		selected, err := graph.Filter(nodes, sub.Selector)
-		if err != nil {
-			return err
-		}
-		if !slices.ContainsFunc(selected, func(n graph.Node) bool { return n.ID == key.Node }) {
+		q := sub.Selector
+		if q.Provider != "" && q.Provider != s.id || q.Kind != "" && q.Kind != graph.VDP {
 			continue
+		}
+		// Unfiltered subscribers (including the graph registry) need no
+		// extra fixture round trip per event. Share a single snapshot if
+		// one or more subscriptions require inspecting node metadata.
+		if q.CSS != "" || len(q.Attributes) != 0 {
+			if nodes == nil {
+				var err error
+				nodes, err = s.nodes()
+				if err != nil {
+					return err
+				}
+			}
+			selected, err := graph.Filter(nodes, q)
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(selected, func(n graph.Node) bool { return n.ID == key.Node }) {
+				continue
+			}
 		}
 		if err := sdk.Emit(os.Stdout, id, Object{"sequence": s.sequence, "node": node, "cell": cell, "topic": topic, "data": data}); err != nil {
 			return err

@@ -151,7 +151,8 @@ class OpenSSLTransport final : public Transport {
     }
 
 public:
-    OpenSSLTransport(unsigned short port, const std::string &expected) : pin(expected) {
+    OpenSSLTransport(unsigned short port, const std::string &expected, Operations& counts)
+        : Transport(counts), pin(expected) {
         if (!OPENSSL_init_ssl(OPENSSL_INIT_NO_LOAD_CONFIG, nullptr)) tls_error("OPENSSL_init_ssl");
         const auto module = GetModuleHandleW(L"libssl-3-x64.dll");
         if (!module) throw Error("libssl-3-x64.dll not loaded");
@@ -171,7 +172,7 @@ public:
         if (!SSL_set_fd(session.get(), static_cast<int>(socket.handle))) tls_error("SSL_set_fd");
         ERR_clear_error();
         const int result = SSL_connect(session.get());
-        if (pin.mismatch) throw Error("pin mismatch");
+        if (pin.mismatch) throw PinMismatch(pin.thumbprint());
         if (result != 1) io_error("SSL_connect", result);
         if (!pin.matched || SSL_get_verify_result(session.get()) != X509_V_OK)
             throw Error("unverified loopback peer");
@@ -192,13 +193,13 @@ public:
             const size_t before = sent.size();
             sent.append(data, offset, length);
             ERR_clear_error();
+            ++operations.writes;
             int written = write_tls(session.get(), data.data() + offset, length);
             if (written <= 0) {
                 sent.resize(before);
                 io_error("SSL_write", written);
             }
             sent.resize(before + static_cast<size_t>(written));
-            ++writes;
             offset += static_cast<size_t>(written);
         }
     }
@@ -210,12 +211,12 @@ public:
         int count = read_tls(session.get(), buffer.data(), static_cast<int>(buffer.size()));
         if (count <= 0) io_error("SSL_read", count);
         received.append(buffer.data(), static_cast<size_t>(count));
-        ++reads;
+        ++operations.reads;
         return std::string(buffer.data(), static_cast<size_t>(count));
     }
 };
 } // namespace
 
-std::unique_ptr<Transport> connect_tls(unsigned short port, const std::string &expected) {
-    return std::make_unique<OpenSSLTransport>(port, expected);
+std::unique_ptr<Transport> connect_tls(unsigned short port, const std::string &expected, Operations& counts) {
+    return std::make_unique<OpenSSLTransport>(port, expected, counts);
 }

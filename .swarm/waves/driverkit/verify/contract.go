@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strings"
@@ -96,12 +97,107 @@ func Contract(t *testing.T, exe string, args []string, id, node, name string, ch
 		check(out, "9223372036854775807", 0)
 		check(out, "7", 0)
 		empty(out)
+		for _, selector := range []string{`{"provider":null}`, `{"css":null}`, `{"attributes":null}`, `{"css":"["}`, `{"kind":"vdp","extra":true}`} {
+			out = run(hello+request("2", "graph.query", selector)+request("3", "vdp.close", "{}"), true)
+			check(out, "1", 0)
+			check(out, "2", -32602)
+			check(out, "3", 0)
+			empty(out)
+		}
+		if id == "native" || id == "net" {
+			var sub strings.Builder
+			sub.WriteString(hello)
+			var codes []int
+			add := func(method string, params string, want int) {
+				sub.WriteString(request(fmt.Sprint(len(codes)+2), method, params))
+				codes = append(codes, want)
+			}
+			for _, filter := range []string{`{}`, `{"selector":null}`, `{"selector":{"kind":null}}`, `{"selector":{},"topics":null}`, `{"selector":{},"topics":[null]}`, `{"selector":{},"cells":[{}]}`} {
+				add("state.subscribe", `{"id":"bad","filter":`+filter+"}", -32602)
+			}
+			for i := range 64 {
+				add("state.subscribe", fmt.Sprintf(`{"id":"s%d","filter":{"selector":{}}}`, i), 0)
+			}
+			add("state.subscribe", `{"id":"overflow","filter":{"selector":{}}}`, -32602)
+			add("state.unsubscribe", `{"id":"s0"}`, 0)
+			add("state.unsubscribe", `{"id":"s0"}`, -32602)
+			add("state.subscribe", `{"id":"s1","filter":{"selector":{}}}`, -32602)
+			add("state.subscribe", `{"id":"replacement","filter":{"selector":{}}}`, 0)
+			add("vdp.close", "{}", 0)
+			out = run(sub.String(), true)
+			check(out, "1", 0)
+			for i, code := range codes {
+				check(out, fmt.Sprint(i+2), code)
+			}
+			empty(out)
+		} else {
+			out = run(hello+request("2", "state.subscribe", `{"id":"s","filter":{"selector":{}}}`)+request("3", "state.unsubscribe", `{"id":"s"}`), true)
+			check(out, "1", 0)
+			check(out, "2", -32601)
+			check(out, "3", -32601)
+			empty(out)
+		}
 		for _, tail := range []string{"", "\x01\x02"} {
 			out = run(hello+request("2", "state.write", prefix+"}")+tail, tail == "")
 			check(out, "1", 0)
 			check(out, "2", 0)
 			empty(out)
 		}
+		t.Run("brokenReply", func(t *testing.T) {
+			// Confirm the real child is live and a write is pending before
+			// removing only the response reader. The request pipe stays open.
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, exe, args...)
+			cmd.Env = append(cmd.Environ(), "VOODOO_VDP_SESSION=wave", "VOODOO_VDP_TOKEN="+token)
+			in, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stdout.Close()
+			var log bytes.Buffer
+			cmd.Stderr = &log
+			if err = cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					_ = in.Close()
+					_ = cmd.Wait()
+				}
+			}()
+			if _, err = io.WriteString(in, hello+request("2", "graph.query", "{}")+request("3", "state.write", prefix+"}")); err != nil {
+				t.Fatal(err)
+			}
+			for i := 1; i <= 3; i++ {
+				f, err := host.ReadFrame(stdout)
+				if err != nil || f.Error != nil || string(f.ID) != fmt.Sprint(i) {
+					t.Fatalf("response %d: %v %v", i, err, f.Error)
+				}
+				if i == 3 {
+					var effect graph.Effect
+					if json.Unmarshal(f.Result, &effect) != nil || effect.UndoID == "" || !bytes.Equal(effect.Value, data) {
+						t.Fatal("missing pending change")
+					}
+				}
+			}
+			if err = stdout.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = io.WriteString(in, request("4", "state.read", string(encoded))); err != nil {
+				t.Fatal(err)
+			}
+			err = cmd.Wait()
+			if ctx.Err() != nil || err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 ||
+				log.Len() == 0 || bytes.Contains(log.Bytes(), []byte(token)) {
+				t.Fatalf("expected controlled write failure and immediate cleanup: %v", err)
+			}
+		})
 	})
 	t.Run("registry", func(t *testing.T) {
 		client, err := host.Start(t.Context(), exe, args...)

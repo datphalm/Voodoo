@@ -253,12 +253,13 @@ func (s *netE2E) checkPins() {
 	t.Helper()
 	for i, backend := range []string{"schannel", "openssl"} {
 		bad := loopJSON[struct {
-			Rejected        bool
-			Backend, Reason string
-			PID             uint32
-			Writes          *int
+			Rejected                  bool
+			Backend, Reason, Observed string
+			PID                       uint32
+			Writes                    *int
 		}](t, s.action("pin.reject", map[string]string{"backend": backend}).Value)
-		if !bad.Rejected || bad.Backend != backend || bad.Reason != "pin mismatch" || bad.PID == 0 || s.handles[bad.PID] != 0 || bad.Writes == nil || *bad.Writes != 0 {
+		if !bad.Rejected || bad.Backend != backend || bad.Reason != "pin mismatch" || bad.Observed != s.server.Thumbprint ||
+			bad.PID == 0 || s.handles[bad.PID] != 0 || bad.Writes == nil || *bad.Writes != 0 {
 			t.Fatalf("incorrect pin rejection %+v", bad)
 		}
 		report := loopJSON[serverReport](t, s.read("server"))
@@ -278,16 +279,48 @@ func (s *netE2E) testTrace(body, want string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Exercise the same topic-prefix and node filtering as the real registry.
+	filtered, err := s.host.Subscribe(ctx, graph.Subscription{
+		Topics: []string{"net.*"}, Selector: graph.Selector{Provider: "net", Kind: graph.VDP, CSS: "stream"},
+		Cells: []graph.CellRef{{Node: "loopback", Name: "trace"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unrelated []<-chan graph.Event
+	for _, sub := range []graph.Subscription{
+		{Selector: graph.Selector{CSS: "pipeline"}},
+		{Selector: graph.Selector{Provider: "native"}},
+		{Cells: []graph.CellRef{{Node: "loopback", Name: "server"}}},
+		{Topics: []string{"native.*"}},
+	} {
+		other, err := s.host.Subscribe(ctx, sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unrelated = append(unrelated, other)
+	}
 	args := map[string]string{"body": body, "backend": "schannel", "protocol": "http"}
 	r := loopJSON[netTrace](t, s.action("exchange", args).Value)
 	s.checkTrace(r, body, want)
-	select {
-	case e, ok := <-ch:
-		if !ok || e.Topic != "net.trace" || e.Cell != "trace" || e.Node != "loopback" || e.Sequence == 0 || loopJSON[netTrace](t, e.Data) != r {
-			t.Fatalf("unexpected trace event %+v", e)
+	var sequence uint64
+	for _, events := range []<-chan graph.Event{ch, filtered} {
+		select {
+		case e, ok := <-events:
+			if !ok || e.Topic != "net.trace" || e.Cell != "trace" || e.Node != "loopback" || e.Sequence == 0 || sequence != 0 && sequence != e.Sequence || loopJSON[netTrace](t, e.Data) != r {
+				t.Fatalf("unexpected trace event %+v", e)
+			}
+			sequence = e.Sequence
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing subscribed TLS event")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("missing subscribed TLS event")
+	}
+	for _, events := range unrelated {
+		select {
+		case e := <-events:
+			t.Fatalf("trace delivered to unrelated subscriber %s", e.Topic)
+		default:
+		}
 	}
 	change, err := s.host.Write(ctx, graph.Write{Cell: graph.CellRef{Node: "loopback", Name: "tracing"}, Value: json.RawMessage("false")})
 	if err != nil || change.UndoID == "" || loopJSON[bool](t, s.read("tracing")) {
@@ -309,6 +342,61 @@ func (s *netE2E) testTrace(body, want string) {
 	if !loopJSON[bool](t, s.read("tracing")) {
 		t.Fatal("trace toggle was not restored")
 	}
+}
+
+func (s *netE2E) journalLimit(body string) {
+	t := s.t
+	t.Helper()
+	initial := loopJSON[serverReport](t, s.read("server"))
+	cell := graph.CellRef{Node: "loopback", Name: "tracing"}
+	before, err := s.host.Read(t.Context(), cell)
+	if err != nil || string(before.Value) != "true" {
+		t.Fatalf("initial tracing state: %v", err)
+	}
+	const capacity = 4096
+	seen := make(map[string]bool, capacity)
+	var receipts []string
+	write := func(enabled bool) (graph.Effect, error) {
+		return s.host.Write(t.Context(), graph.Write{Cell: cell, Value: json.RawMessage(strconv.FormatBool(enabled))})
+	}
+	for i := range capacity {
+		e, err := write(i%2 != 0)
+		if err != nil || e.UndoID == "" || seen[e.UndoID] || string(e.Value) != strconv.FormatBool(i%2 != 0) {
+			t.Fatalf("receipt %d: %+v %v", i, e, err)
+		}
+		seen[e.UndoID] = true
+		receipts = append(receipts, e.UndoID)
+	}
+	var rpc *vdp.RPCError
+	if _, err := write(false); !errors.As(err, &rpc) || rpc.Code != -32000 || !strings.Contains(rpc.Message, "journal full") {
+		t.Fatalf("expected journal capacity error, got %v", err)
+	}
+	full, err := s.host.Read(t.Context(), cell)
+	if err != nil || full.Revision != before.Revision+capacity || string(full.Value) != "true" {
+		t.Fatalf("overflow changed state: %+v %v", full, err)
+	}
+	// The rejected edit must have left real observation enabled.
+	s.batch(body, body)
+	if rows := loopJSON[[]netTrace](t, s.read("trace")); len(rows) != 4 || rows[0].Received != body {
+		t.Fatal("no live trace at capacity")
+	}
+	for _, receipt := range slices.Backward(receipts) {
+		s.undo(receipt)
+	}
+	restored, err := s.host.Read(t.Context(), cell)
+	if err != nil || restored.Revision != before.Revision+2*capacity || string(restored.Value) != "true" {
+		t.Fatalf("restored tracing: %+v %v", restored, err)
+	}
+	last, err := write(false)
+	if err != nil || last.UndoID == "" || seen[last.UndoID] {
+		t.Fatalf("journal did not recover: %v", err)
+	}
+	s.undo(last.UndoID)
+	end := loopJSON[serverReport](t, s.read("server"))
+	if end.PID != initial.PID || end.Active != 4 || end.Connections != initial.Connections || end.HTTP != initial.HTTP+2 || end.WS != initial.WS+2 {
+		t.Fatal("unexpected connection changes during journal stress")
+	}
+	t.Logf("%d unique receipts restored, overflow rejected before mutation, four live connections retained", capacity)
 }
 
 // PROCESS_MEMORY_COUNTERS_EX on Win64. Sample private commit, not address
@@ -514,6 +602,7 @@ func TestNetE2E(t *testing.T) {
 	body := " { \"message\" : \"hello\", \"id\":9007199254740993, \"nested\":{\"message\":\"hello\"} }\n"
 	want := strings.Replace(body, "hello", replacement, 1)
 	doc := s.exercise(body, want, rule)
+	s.journalLimit(`{"message":"at capacity"}`)
 	file := filepath.Join(filepath.Dir(exe), "mod.toml")
 	if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
 		t.Fatal(err)
