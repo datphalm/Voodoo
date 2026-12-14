@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {tab} from "../canvas-companion/browser-fixture.mjs";
+import {tab} from "../browser-fixture.mjs";
 
 const key = "voodoo.multiverse.service";
 const quote = {service:"ground", cents:650, days:5};

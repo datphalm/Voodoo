@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {tab} from "../canvas-companion/browser-fixture.mjs";
+import {tab} from "../browser-fixture.mjs";
 
 test("Request bookkeeping stays private and disappears on reuse, abort or teardown", async () => {
   const page = tab("telemetry-shield"), {w} = page;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {tab} from "./browser-fixture.mjs";
+import {tab} from "../browser-fixture.mjs";
 
 test("Companion pauses while hidden, remounts and cancels even animation frame zero", async () => {
   const page = tab("canvas-companion"), {w,document,frames} = page;

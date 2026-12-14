@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import vm from "node:vm";
-import {tab} from "../canvas-companion/browser-fixture.mjs";
+import {tab} from "../browser-fixture.mjs";
 
 test("Clock preserves explicit dates, ignores stale API completions and restores Date", async () => {
   const page = tab("time-sandbox"), {w} = page;

@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
-const payload = new vm.Script(read("../../internal/cdp/payload.js"));
+const payload = new vm.Script(read("../internal/cdp/payload.js"));
 
 class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; }
@@ -34,8 +34,8 @@ function storage() {
 }
 
 export function tab(id) {
-  const source = read("../" + id + "/mod.js");
-  const manifest = read("../" + id + "/mod.toml");
+  const source = read("./" + id + "/mod.js");
+  const manifest = read("./" + id + "/mod.toml");
   const schema = Number(manifest.match(/^schema = (\d+)/m)?.[1] || 1);
   const capabilities = JSON.parse(manifest.match(/^capabilities = (.*)$/m)[1]);
   const channels = new Set(), frames = new Map(), intervals = new Map();

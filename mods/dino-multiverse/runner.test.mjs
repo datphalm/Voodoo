@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import vm from "node:vm";
-import {tab} from "../canvas-companion/browser-fixture.mjs";
+import {tab} from "../browser-fixture.mjs";
 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
 const scripts = [...read("fixture/dino.html").matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => new vm.Script(m[1]));
