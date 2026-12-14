@@ -237,7 +237,7 @@ func TestValidation(t *testing.T) {
 	readonly := watchPath(t, path, false)
 	ref := graph.CellRef{Node: "file/one", Name: "text"}
 	good := graph.Write{Cell: ref, Value: json.RawMessage(`"new"`)}
-	if _, err := readonly.Write(ctx, good); err == nil {
+	if _, err := readonly.Write(ctx, good); !errors.Is(err, graph.ErrUnsupported) {
 		t.Fatal("read-only write")
 	}
 	for _, s := range []string{`null`, `42`, `false`, `"nul\u0000"`, `"` + strings.Repeat("x", maxFilesBytes+1) + `"`, "", string([]byte{255})} {

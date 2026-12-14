@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"voodoo/internal/graph"
@@ -24,6 +25,29 @@ func TestExternalDriver(t *testing.T) {
 	if b, err := exec.CommandContext(t.Context(), "go", "build", "-o", exe, "./testdata/driver").CombinedOutput(); err != nil {
 		t.Fatalf("build driver: %v: %s", err, b)
 	}
+	t.Run("disconnect-grace", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		c, err := Start(ctx, exe, "--rollback-delay", "2200ms")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if _, err := c.Invoke(ctx, Invoke{Node: "workspace/counter", Name: "increment"}); err != nil {
+			t.Fatal(err)
+		}
+		c.conn.close()
+		select {
+		case <-c.Done():
+			// The test driver exits with an error unless the outstanding
+			// receipt has actually been restored before provider.Close.
+			if err := c.Close(); err != nil {
+				t.Fatal("child did not finish rollback", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("child was not reaped")
+		}
+	})
 	t.Run("owned", func(t *testing.T) {
 		wal := journal.WALStore{Dir: t.TempDir()}
 		ctx := t.Context()
@@ -397,7 +421,7 @@ func TestInterruptedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []string{"version", "invalid-event", "invalid-id", "partial", "cancel-write", "rollback-declined"} {
+	for _, tc := range []string{"version", "invalid-event", "invalid-id", "partial", "cancel-write", "invalid-write", "rollback-declined"} {
 		t.Run(tc, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
@@ -415,7 +439,7 @@ func TestInterruptedSession(t *testing.T) {
 				c, err := connect(ctx, newStream(a, a), h, nil)
 				if err == nil {
 					switch tc {
-					case "cancel-write":
+					case "cancel-write", "invalid-write":
 						_, err = c.Write(call, Write{Value: json.RawMessage("1")})
 					case "rollback-declined":
 						err = c.Rollback(ctx, "receipt")
@@ -456,6 +480,8 @@ func TestInterruptedSession(t *testing.T) {
 					b.Close()
 				case "cancel-write":
 					stop()
+				case "invalid-write":
+					err = WriteFrame(b, Frame{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage("null")})
 				case "rollback-declined":
 					err = WriteFrame(b, Frame{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(`{"restored":false}`)})
 				}
@@ -561,5 +587,135 @@ func testDriverBridge(t *testing.T, driver *Client) {
 	cell, err := driver.Read(ctx, ref)
 	if err != nil || string(cell.Value) != "0" {
 		t.Fatalf("lost rollback on abrupt bridge disconnect: %+v %v", cell, err)
+	}
+}
+
+func TestHandshakeCapabilities(t *testing.T) {
+	q := Capability{Name: MethodQuery, Version: 1}
+	for _, caps := range [][]Capability{{q, q}, {{Name: MethodRead}}, {{Version: 1}}, {{Name: " graph.query", Version: 1}}} {
+		if (Welcome{Version: Version, Driver: "demo", Capabilities: caps}).valid() {
+			t.Errorf("accepted inconsistent capability list: %+v", caps)
+		}
+	}
+}
+
+type endingProvider struct{ graph.GraphProvider }
+
+func (endingProvider) Subscribe(ctx context.Context, sub graph.Subscription) (<-chan graph.Event, error) {
+	ch := make(chan graph.Event)
+	close(ch)
+	return ch, nil
+}
+
+func TestProviderEndsReleaseSubscriptions(t *testing.T) {
+	serverEnd, hostEnd := net.Pipe()
+	defer serverEnd.Close()
+	defer hostEnd.Close()
+	if err := hostEnd.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	s := server{ctx: t.Context(), conn: newStream(serverEnd, serverEnd), p: endingProvider{}, subs: make(map[string]*serverSub)}
+	defer s.stopSubscriptions()
+	f := Frame{Method: MethodSubscribe, Params: json.RawMessage(`{"id":"s","filter":{"selector":{}}}`)}
+	for i := range maxSubscriptions + 1 {
+		if _, err := s.dispatch(f); err != nil {
+			t.Fatalf("reuse %d: %v", i, err)
+		}
+		ev, err := ReadFrame(hostEnd)
+		if err != nil || ev.Method != MethodEvent || !bytes.Contains(ev.Params, []byte(subscriptionClosed)) {
+			t.Fatal(ev, err)
+		}
+		<-s.subs["s"].done
+	}
+}
+
+func TestInvalidArgumentsDoNotCloseOrMutate(t *testing.T) {
+	h, err := NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := graph.NewRegistry(nil)
+	defer p.Close()
+	a, b := net.Pipe()
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, newStream(a, a), h, p, nil) }()
+	c, err := connect(ctx, newStream(b, b), h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, tc := range []struct{ method, args string }{
+		{MethodClose, `{"unexpected":true}`},
+		{MethodRead, `{"Node":"test","name":"value"}`},
+		{MethodWrite, `{"cell":{"node":"test","name":"value"},"value":42,"expected":null}`},
+		{MethodWrite, `{"cell":{"node":"test","name":"value"},"value":42,"expected":-1}`},
+		{MethodWrite, `{"cell":{"node":"test","name":"value"},"value":42,"expected":18446744073709551616}`},
+		{MethodRollback, `{"undoId":"stale"}`},
+	} {
+		var rpc *RPCError
+		if err := c.call(ctx, tc.method, json.RawMessage(tc.args), nil); !errors.As(err, &rpc) || rpc.Code != -32602 {
+			t.Fatalf("%s: %v", tc.args, err)
+		}
+	}
+	if nodes, err := c.Query(ctx, Query{}); err != nil || nodes == nil || len(nodes) != 0 {
+		t.Fatal(nodes, err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionDeadlines(t *testing.T) {
+	for _, mode := range []string{"hello", "blocked-reply", "partial", "idle"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := Hello{Version: Version, Session: "demo", Token: "0123456789abcdef"}
+				p := graph.NewRegistry(nil)
+				defer p.Close()
+				a, b := net.Pipe()
+				defer b.Close()
+				done := make(chan error, 1)
+				start := time.Now()
+				go func() { done <- serve(t.Context(), newStream(a, a), h, p, nil) }()
+				if mode != "hello" {
+					params, _ := json.Marshal(h)
+					if err := WriteFrame(b, Frame{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: MethodHello, Params: params}); err != nil {
+						t.Fatal(err)
+					}
+					if mode != "blocked-reply" {
+						if f, err := ReadFrame(b); err != nil || f.Error != nil {
+							t.Fatal(f.Error, err)
+						}
+					}
+				}
+				switch mode {
+				case "partial":
+					if _, err := b.Write([]byte{3}); err != nil {
+						t.Fatal(err)
+					}
+				case "idle":
+					time.Sleep(2 * timeout)
+					if err := WriteFrame(b, Frame{JSONRPC: "2.0", ID: json.RawMessage("2"), Method: MethodClose}); err != nil {
+						t.Fatal(err)
+					}
+					if f, err := ReadFrame(b); err != nil || f.Error != nil {
+						t.Fatal(f.Error, err)
+					}
+					if err := <-done; err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if err := <-done; err == nil || time.Since(start) != timeout {
+					t.Fatalf("expected timeout after %s, got %v after %s", timeout, err, time.Since(start))
+				}
+			})
+		})
 	}
 }

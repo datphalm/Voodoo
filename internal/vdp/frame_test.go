@@ -115,3 +115,93 @@ func TestOutboundFrameBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStrictWireObjects(t *testing.T) {
+	for _, f := range []Frame{
+		{JSONRPC: "2.0", ID: json.RawMessage("1"), Result: json.RawMessage{}},
+		{JSONRPC: "2.0", Method: "query", Params: json.RawMessage(`{"x":1,"x":2}`)},
+		{JSONRPC: "2.0", Method: "query", Params: json.RawMessage(`[]`)},
+		{JSONRPC: "2.0", ID: json.RawMessage("1"), Error: &RPCError{Code: -32000, Message: strings.Repeat("m", MaxFrameBytes+1)}},
+	} {
+		if err := WriteFrame(io.Discard, f); err == nil {
+			t.Error("invalid outbound frame")
+		}
+	}
+	h := Hello{Version: Version, Session: "a", Token: strings.Repeat("x", 16) + "\xff"}
+	if h.validate() == nil {
+		t.Error("accepted malformed UTF-8 in credentials")
+	}
+	for _, tail := range []string{
+		`"method":"graph.query"`,
+		`"method":"graph.query","params":[]`,
+		`"method":"graph.query","params":null`,
+		`"method":"graph.query","params":{"x":1,"\u0078":2}`,
+		`"method":"graph.query","params":{"x":"\udc00"}`,
+		`"method":"\ud800","params":{}`,
+		`"method":" graph.query","params":{}`,
+		`"method":null,"result":{}`,
+		`"error":{"message":"missing code"}`,
+		`"error":{"code":null,"message":"missing code"}`,
+		`"error":{"code":0,"code":2,"message":"duplicate key"}`,
+		`"error":{"Code":0,"message":"wrong case"}`,
+		`"error":{"code":1,"message":"x","other":2}`,
+	} {
+		if _, err := DecodeFrame([]byte(`{"jsonrpc":"2.0","id":1,` + tail + `}`)); !errors.Is(err, errFrame) {
+			t.Errorf("accepted %s: %v", tail, err)
+		}
+	}
+	for _, id := range []string{`"` + strings.Repeat("x", 127) + `"`, "9223372036854775808", "-9223372036854775809", `"\ud800"`, "01", "1.0", "1e0"} {
+		if _, err := DecodeFrame([]byte(`{"jsonrpc":"2.0","id":` + id + `,"result":true}`)); !errors.Is(err, errFrame) {
+			t.Errorf("accepted inbound ID %q: %v", id, err)
+		}
+		if err := WriteFrame(io.Discard, Frame{JSONRPC: "2.0", ID: json.RawMessage(id), Result: json.RawMessage("true")}); err == nil {
+			t.Errorf("accepted outbound ID %q", id)
+		}
+	}
+	for _, id := range []string{`"` + strings.Repeat("x", 126) + `"`, "9223372036854775807", "-9223372036854775808", `"\u003C\u000a\/"`} {
+		raw := `{"jsonrpc":"2.0","id":` + id + `,"method":"graph.query","params":{}}`
+		f, err := DecodeFrame([]byte(raw))
+		if err != nil || string(f.ID) != id {
+			t.Fatalf("ID %s became %s: %v", id, f.ID, err)
+		}
+		var b bytes.Buffer
+		if err := WriteFrame(&b, f); err != nil || string(b.Bytes()[4:]) != raw {
+			t.Fatalf("lost wire spelling of %s, got %q: %v", id, b.Bytes(), err)
+		}
+	}
+}
+
+func TestFrameLimitsAndTruncation(t *testing.T) {
+	const start = `{"jsonrpc":"2.0","id":1,"result":"`
+	const end = `"}`
+	exact := start + strings.Repeat("x", MaxFrameBytes-len(start)-len(end)) + end
+	var b bytes.Buffer
+	b.Write(binary.LittleEndian.AppendUint32(nil, MaxFrameBytes))
+	b.WriteString(exact)
+	f, err := ReadFrame(&b)
+	if err != nil || b.Len() != 0 {
+		t.Fatal(err)
+	}
+	if err = WriteFrame(&b, f); err != nil || b.Len() != MaxFrameBytes+4 {
+		t.Fatal(b.Len(), err)
+	}
+	if _, err = DecodeFrame([]byte(exact + " ")); !errors.Is(err, errFrame) {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		raw := b.Bytes()[:i]
+		want := io.ErrUnexpectedEOF
+		if i == 0 {
+			want = io.EOF
+		}
+		if _, err := ReadFrame(bytes.NewReader(raw)); !errors.Is(err, want) {
+			t.Errorf("ReadFrame %d: %v, expected %v", i, err, want)
+		}
+		_, sink := io.Pipe()
+		s := newStream(io.NopCloser(bytes.NewReader(raw)), sink)
+		defer s.close()
+		if _, err := s.read(); !errors.Is(err, want) {
+			t.Errorf("stream %d: %v, expected %v", i, err, want)
+		}
+	}
+}

@@ -179,8 +179,8 @@ func TestBoundsAndAuthorization(t *testing.T) {
 	}
 	ctx := t.Context()
 	p, _ := simulation(t, Config{})
-	if _, err := p.Write(ctx, graph.Write{Cell: volume, Value: raw(.5)}); err == nil {
-		t.Fatal("accepted read-only write")
+	if _, err := p.Write(ctx, graph.Write{Cell: volume, Value: raw(.5)}); !errors.Is(err, graph.ErrUnsupported) {
+		t.Fatal("expected unsupported read-only write", err)
 	}
 	if nodes, err := p.Query(ctx, graph.Selector{}); err != nil || len(nodes) != 3 || nodes[0].Cells[3].Writable {
 		t.Fatal(nodes, err)

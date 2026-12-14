@@ -18,6 +18,44 @@ import (
 	"voodoo/internal/graph"
 )
 
+// Inherited stdin/stdout pipes start in blocking mode. Register fresh
+// nonblocking descriptors with the Go poller so Close interrupts a read or
+// write on a stalled peer. Writing through the duplicate also avoids the
+// special SIGPIPE exit behavior on fd 1, which would bypass rollback.
+func pollablePipe(f *os.File) (*os.File, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
+		return f, nil
+	}
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	syscall.CloseOnExec(fd)
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
+	f.Close()
+	return os.NewFile(uintptr(fd), f.Name()), nil
+}
+
+func stdioStream() (*stream, error) {
+	r, err := pollablePipe(os.Stdin)
+	if err != nil {
+		return nil, err
+	}
+	w, err := pollablePipe(os.Stdout)
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	return newStream(r, w), nil
+}
+
 // SocketPath also maps a logical pipe ID to a private path short enough for
 // sockaddr_un.sun_path on both macOS (104 bytes) and Linux (108 bytes).
 func SocketPath(name string) (string, error) {
@@ -95,7 +133,7 @@ func ServePipe(ctx context.Context, name string, h Hello, p graph.GraphProvider,
 	if p == nil {
 		return errors.New("vdp: missing provider")
 	}
-	defer func() { err = errors.Join(err, p.Close()) }()
+	defer closeProvider(p, &err)
 	if err := h.validate(); err != nil {
 		return err
 	}

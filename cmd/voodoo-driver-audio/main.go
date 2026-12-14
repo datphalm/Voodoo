@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/signal"
 	"time"
 
 	"voodoo/internal/drivers/audio"
@@ -44,17 +43,11 @@ func run(ctx context.Context, args []string) error {
 	if cfg.AllowWrite {
 		caps = append(caps, vdp.Capability{Name: vdp.MethodWrite, Version: 1}, vdp.Capability{Name: vdp.MethodRollback, Version: 1})
 	}
-	if *pipe != "" {
-		return vdp.ServePipe(ctx, *pipe, hello, p, caps)
-	}
-	return vdp.ServeStdio(ctx, hello, p, caps)
+	return vdp.ServeDriver(ctx, *pipe, hello, p, caps)
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := run(ctx, os.Args[1:])
-	stop()
-	if err != nil && !errors.Is(err, flag.ErrHelp) && !errors.Is(err, context.Canceled) {
+	if err := run(context.Background(), os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

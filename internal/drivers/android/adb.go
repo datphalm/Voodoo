@@ -84,7 +84,10 @@ func (d *Driver) exchange(ctx context.Context, service string) ([]byte, error) {
 	defer cancel()
 	c, err := (&net.Dialer{}).DialContext(ctx, "tcp4", d.address)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("android: cannot reach local ADB server. Run adb start-server or check --adb: %w", err)
 	}
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
@@ -132,7 +135,7 @@ func (d *Driver) devices(ctx context.Context) ([]graph.Node, error) {
 		nodes = append(nodes, n)
 	}
 	if d.serial != "" && len(nodes) == 0 {
-		return nil, errors.New("android: selected device not found")
+		return nil, errors.New("android: selected device not found. Check --serial against adb devices")
 	}
 	return nodes, nil
 }

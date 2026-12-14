@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +40,7 @@ type Client struct {
 	mu       sync.Mutex
 	calls    map[uint64]chan response
 	subs     map[string]*clientSub
+	mutated  bool
 	done     chan struct{}
 	waitErr  error
 	once     sync.Once
@@ -116,7 +118,7 @@ func connect(ctx context.Context, s *stream, h Hello, cmd *child) (*Client, erro
 	c := &Client{conn: s, done: make(chan struct{}), calls: make(map[uint64]chan response), subs: make(map[string]*clientSub)}
 	go c.listen(cmd)
 	err := c.call(ctx, MethodHello, h, &c.welcome)
-	if err == nil && (c.welcome.Version != Version || !graph.ValidProviderID(c.welcome.Driver)) {
+	if err == nil && !c.welcome.valid() {
 		err = errors.New("vdp: incompatible handshake")
 	}
 	if err != nil {
@@ -137,7 +139,7 @@ func (c *Client) listen(cmd *child) {
 		}
 		if f.Method != "" {
 			var e Event
-			if f.Method != MethodEvent || len(f.ID) != 0 || decode(f.Params, &e) != nil || e.Subscription == "" {
+			if f.Method != MethodEvent || len(f.ID) != 0 || decode(f.Params, &e) != nil || e.Subscription == "" || len(e.Subscription) > 128 || e.Event.Topic == "" {
 				err = errFrame
 				break
 			}
@@ -184,9 +186,15 @@ func (c *Client) listen(cmd *child) {
 	}
 	c.calls = nil
 	c.subs = nil
+	grace := 2 * time.Second
+	if c.mutated {
+		// EOF can arrive during a provider call. Give an in-flight mutation
+		// and the subsequent reverse rollback their own deadline budgets.
+		grace += 2 * timeout
+	}
 	c.mu.Unlock()
 	if cmd != nil {
-		timer := time.AfterFunc(2*time.Second, func() { _ = cmd.Process.Kill() })
+		timer := time.AfterFunc(grace, func() { _ = cmd.Process.Kill() })
 		c.waitErr = cmd.Wait()
 		timer.Stop()
 		if cmd.wal != nil {
@@ -219,6 +227,9 @@ func (c *Client) call(ctx context.Context, method string, args, dst any) error {
 		return errors.New("vdp: too many pending calls")
 	}
 	c.calls[id] = ch
+	if method == MethodWrite || method == MethodInvoke {
+		c.mutated = true
+	}
 	c.mu.Unlock()
 	if err = c.conn.send(ctx, f); err == nil {
 		select {
@@ -235,7 +246,15 @@ func (c *Client) call(ctx context.Context, method string, args, dst any) error {
 			if dst == nil {
 				return nil
 			}
-			return json.Unmarshal(r.frame.Result, dst)
+			if method == MethodWrite || method == MethodInvoke || method == MethodRollback {
+				// A malformed reply cannot prove whether the provider mutated state.
+				if r.frame.Result[0] != '{' || decode(r.frame.Result, dst) != nil {
+					c.conn.close()
+					return errFrame
+				}
+				return nil
+			}
+			return jsonv2.Unmarshal(r.frame.Result, dst)
 		case <-ctx.Done():
 			err = ctx.Err()
 			// A timed-out mutation has an unknown outcome. Disconnect so the
