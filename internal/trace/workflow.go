@@ -159,12 +159,16 @@ func (r *Recorder) Mutation(n graph.Node, action, name string, value json.RawMes
 	default:
 		return
 	}
-	if len(a.Cells)+len(a.Actions) == 0 || (n.Kind == graph.UIA || n.Provider == "fsclip" || name == "clipboard") && bytes.ContainsRune(value, '"') {
+	if len(a.Cells)+len(a.Actions) == 0 || privateMutation(n, name, value) {
 		r.Record(e)
 		return
 	}
 	e.Data = value
 	r.add(e, &WishTraceHint{Action: action, Selector: selector, Fingerprint: fp, Name: name, Snapshot: []graph.Node{a}})
+}
+
+func privateMutation(n graph.Node, name string, value json.RawMessage) bool {
+	return (n.Kind == graph.UIA || n.Provider == "fsclip" || name == "clipboard") && bytes.ContainsRune(value, '"')
 }
 
 func rebind(before graph.Node, current []graph.Node) (graph.Node, string, error) {
@@ -207,7 +211,10 @@ func Compile(ctx context.Context, s TraceSession, id, target string, event uint6
 		id = "trace-replay"
 	}
 	if event == 0 {
-		event = s.Hints[len(s.Hints)-1].Event
+		// A JSON export may be reordered. Event IDs carry recorder order.
+		for _, hint := range s.Hints {
+			event = max(event, hint.Event)
+		}
 	}
 	var h *WishTraceHint
 	for i := range s.Hints {
@@ -230,6 +237,11 @@ func Compile(ctx context.Context, s TraceSession, id, target string, event uint6
 	if h == nil || e == nil || event == 0 || len(e.Data) == 0 || len(e.Data) > maxPayload {
 		return nil, errors.New("missing trace event or replay hint")
 	}
+	// Imported JSON is not necessarily the output of Recorder. Keep its
+	// privacy constraints even when both the event and hint were edited.
+	if !label(e.Topic, 128) || payload(e.Data) == nil {
+		return nil, errors.New("trace event contains unsafe or redacted data")
+	}
 	spec := wish.Spec{ID: id, Target: target, Action: h.Action, Name: h.Name, Selector: h.Selector, Topic: h.Topic, Value: h.Value, Args: h.Args, Snapshot: h.Snapshot}
 	const mismatch = "trace hint differs from its event"
 	switch h.Action {
@@ -246,6 +258,9 @@ func Compile(ctx context.Context, s TraceSession, id, target string, event uint6
 			return nil, errors.New(mismatch)
 		}
 		n := h.Snapshot[0]
+		if !graph.ValidProviderID(n.Provider) || !label(h.Name, 128) || privateMutation(n, h.Name, data) {
+			return nil, errors.New(mismatch)
+		}
 		selector, fp := identity(n)
 		if n.ID != e.Node || string(n.Kind) != e.Source || n.ID == "" || fp != h.Fingerprint || selector != h.Selector {
 			return nil, errors.New(mismatch)

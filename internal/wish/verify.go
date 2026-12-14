@@ -14,6 +14,9 @@ import (
 // Verify revalidates the artifact against the current node. Only the generated
 // declarative rule can run here. Bus delivery is explicit and cannot be recalled.
 func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish func(context.Context, string, json.RawMessage) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m, err := modpkg.ParseManifest(manifest)
 	if err != nil {
 		return err
@@ -56,7 +59,13 @@ func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(bytes.ReplaceAll(manifest, []byte("\r\n"), []byte("\n")), compiled.Manifest) {
+	// Older compiler versions wrote a separate lock without declaring it in
+	// mod.toml. The caller verifies the on-disk lock for both forms.
+	want := compiled.Manifest
+	if m.Lock == nil {
+		want = bytes.TrimSuffix(want, []byte(lockRequirement))
+	}
+	if !bytes.Equal(bytes.ReplaceAll(manifest, []byte("\r\n"), []byte("\n")), want) {
 		return errors.New("manifest differs from generated wish artifact")
 	}
 	if r.Action == "bus.publish" {
