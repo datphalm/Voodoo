@@ -96,6 +96,12 @@ func (s *Session) Touch(node string, names ...string) {
 // operation must leave the adapter unchanged. Successful inverses are
 // consumed by the SDK only after they report success.
 func (s *Session) Change(node, name string, apply func() (any, error), undo func() error) (Object, error) {
+	return s.ChangeEvent(node, name, "", apply, undo)
+}
+
+// ChangeEvent publishes only a committed mutation. If publishing fails, a
+// caller without a receipt must not be left with an unowned pending change.
+func (s *Session) ChangeEvent(node, name, topic string, apply func() (any, error), undo func() error) (Object, error) {
 	armed := false
 	id, err := s.journal.Save(func() error {
 		if !armed {
@@ -118,6 +124,12 @@ func (s *Session) Change(node, name string, apply func() (any, error), undo func
 		return nil, errors.Join(err, dropErr)
 	}
 	s.bump(node, name)
+	if topic != "" {
+		if err := s.Emit(node, name, topic, Object{"changed": true}); err != nil {
+			_, restoreErr := s.journal.Rollback(id)
+			return nil, errors.Join(err, restoreErr)
+		}
+	}
 	return Object{"value": result, "undoId": id}, nil
 }
 

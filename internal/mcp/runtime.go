@@ -36,6 +36,8 @@ func runtimeSchemas() []toolDef {
 		return schema(true, map[string]any{"action": enum(actions...), "name": str, "from": str, "to": str, "scope": obj}, "action")
 	}
 	data := map[string]any{"type": "string", "description": "Base64-encoded bytes."}
+	score := map[string]any{"type": "integer", "minimum": int64(-1 << 31), "maximum": int64(1<<31 - 1)}
+	scoreArgs := func() map[string]any { return schema(false, map[string]any{"score": score}, "score") }
 	return []toolDef{
 		{"query_graph", "Query semantic nodes in a connected workspace.", schema(true, map[string]any{"selector": str, "kind": enum("cdp", "vdp", "uia"), "provider": str, "attributes": obj})},
 		{"inspect_vdp", "List negotiated VDP v1 drivers and capabilities.", schema(true, nil)},
@@ -53,6 +55,12 @@ func runtimeSchemas() []toolDef {
 		{"manage_watch", "Start or stop a package watch, inspect its state or remove a mod. Use absolute package paths in config.mods.", schema(true, map[string]any{"action": enum("start", "status", "stop", "remove"), "config": obj, "name": str}, "action")},
 		{"manage_packages", "Initialize, pack, verify or install a locked package without activating it.", schema(false, map[string]any{"action": enum("init", "pack", "verify", "pull"), "source": str, "dest": str, "sha256": str, "name": str}, "action", "source")},
 		{"compile_blueprint", "Compile a bounded node graph into a validated schema 3 manifest.", schema(false, map[string]any{"spec": obj}, "spec")},
+		{"scan_fields", "Search four declared fields in a connected native fixture. Exact requires value. Other modes refine the last scan.", schema(false, map[string]any{"mode": enum("exact", "changed", "unchanged", "increased", "decreased"), "value": score}, "mode")},
+		{"verify_score", "Verify the connected fixture's score and read its value.", schema(false, nil)},
+		{"set_score", "Set the connected fixture's score with undo.", scoreArgs()},
+		{"undo_score", "Undo the latest scanner edit on this native connection.", schema(false, nil)},
+		{"export_score_recipe", "Export a score recipe as TOML without writing a file.", scoreArgs()},
+		{"apply_score_recipe", "Apply a canonical score recipe to the connected fixture.", schema(false, map[string]any{"toml": map[string]any{"type": "string", "maxLength": 1024}}, "toml")},
 	}
 }
 
@@ -126,7 +134,7 @@ func runtimeTool(ctx context.Context, name string, args json.RawMessage) (any, e
 			if err := json.Unmarshal(a.Spec, &spec); err != nil {
 				return nil, nil, "invalid compile_wish spec"
 			}
-			if spec.Snapshot != nil || spec.Diff != nil || spec.Action == "bus.publish" {
+			if spec.Snapshot != nil || spec.Diff != nil || spec.Action == "bus.publish" || spec.Action == "vdp.invoke" {
 				bundle, err := wish.Compile(ctx, spec, nil)
 				if err != nil {
 					return nil, err, ""
@@ -153,6 +161,10 @@ func runtimeTool(ctx context.Context, name string, args json.RawMessage) (any, e
 		return nil, errors.ErrUnsupported, ""
 	}
 	out, err := session.Do(ctx, op, r)
+	if op == "graph.query" && err == nil {
+		nodes, err := driverGraph(out)
+		return nodes, err, ""
+	}
 	if op == "expose.start" && err == nil {
 		var info struct {
 			URL string `json:"url"`

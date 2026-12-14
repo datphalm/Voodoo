@@ -62,14 +62,14 @@ var currentTools = sync.OnceValue(func() []toolDef {
 		case "eval_in_app":
 			t.Description = "Run JavaScript on the selected page. Side effects may be irreversible."
 		case "apply_mod":
-			t.Description = "Choose mod_path, code or script_path. Scripts require app. Use lock for reviewed packages."
+			t.Description = "Choose mod_path, code or script_path. For approved local driver recipes use app local and mod_path, then save the returned handle for rollback_mod."
 			p["code"] = str
 			p["mod_path"] = str
 			p["lock"] = schema{"type": "boolean"}
 		case "heal_mod":
 			t.Description = "Check an installed mod's anchors and suggest repairs. Set include_prompt=false for a compact report."
 		case "rollback_mod":
-			t.Description = "Undo mod_id on an app. Omitting mod_id undoes all mods on that target."
+			t.Description = "Undo mod_id on an app. For local driver recipes use app local and the returned handle as mod_id."
 		case "query_graph":
 			t.Description = "Select nodes in an attached app. Omit app for local providers."
 		case "diff_state", "manage_branches":
@@ -87,11 +87,12 @@ var currentTools = sync.OnceValue(func() []toolDef {
 		case "manage_expose":
 			p["config"] = object(schema{"port": port, "origins": list(str), "selectors": list(str), "actions": list(str), "topics": list(str)})
 		case "compile_wish":
-			t.Description = "Preview a static mod manifest. Supply topic and value for bus.publish or name and a graph selector for a live action."
+			t.Description = "Preview a static mod manifest. A local vdp.invoke recipe needs driver, recipe.apply as name, args and any required backend."
 			p["spec"] = object(schema{
 				"id": str, "target": str, "priority": priority,
-				"action": schema{"type": "string", "enum": []string{"graph.write", "graph.invoke", "bus.publish"}},
-				"name":   str, "selector": str, "topic": str, "args": schema{}, "expect": schema{}, "value": schema{},
+				"action": schema{"type": "string", "enum": []string{"graph.write", "graph.invoke", "bus.publish", "vdp.invoke"}},
+				"driver": schema{"type": "string", "enum": []string{"native", "gfx", "vm", "net"}}, "backend": str,
+				"name": str, "selector": str, "topic": str, "args": schema{}, "expect": schema{}, "value": schema{},
 				"snapshot": list(obj), "diff": obj,
 			}, "id", "target", "action")
 		case "capture_trace":
@@ -245,6 +246,8 @@ func checkAction(path string, fields map[string]json.RawMessage) error {
 		required = []string{"name", "value"}
 	case "compile_wish.spec.graph.invoke":
 		required = []string{"name"}
+	case "compile_wish.spec.vdp.invoke":
+		required = []string{"name", "driver", "args"}
 	}
 	for _, key := range required {
 		if fields[key] == nil {

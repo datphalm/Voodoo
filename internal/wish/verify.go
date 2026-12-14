@@ -40,7 +40,22 @@ func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish
 		if p == nil {
 			return errors.New("wish verification needs a live graph")
 		}
-		nodes, err := p.Query(ctx, graph.Selector{CSS: r.Selector})
+		filter := graph.Selector{CSS: r.Selector}
+		if r.Action == "vdp.invoke" {
+			d, action, err := modpkg.LocalDriver(&modpkg.LoadedMod{Manifest: m})
+			if err != nil {
+				return err
+			}
+			if m.Lock == nil || !m.Lock.Required {
+				return errors.New("driver wishes require a lock")
+			}
+			spec.Driver, args.Node = d.Name, action.Node
+			if len(d.Args) >= 2 {
+				spec.Backend = d.Args[1]
+			}
+			filter.Provider, filter.Kind = d.Name, graph.VDP
+		}
+		nodes, err := p.Query(ctx, filter)
 		if err != nil {
 			return err
 		}
@@ -53,7 +68,20 @@ func Verify(ctx context.Context, manifest []byte, p graph.GraphProvider, publish
 			}
 			n = candidate
 		}
-		spec.Snapshot = []graph.Node{n}
+		if spec.Driver != "" {
+			if n.Kind != graph.VDP || n.Provider != spec.Driver || !reversible(n, spec.Name) {
+				return errors.New("wish requires the connected reversible recipe provider")
+			}
+			if spec.Backend != "" {
+				cell, err := p.Read(ctx, graph.CellRef{Node: n.ID, Name: "backend"})
+				var backend string
+				if err != nil || json.Unmarshal(cell.Value, &backend) != nil || backend != spec.Backend {
+					return errors.New("connected driver backend differs from wish")
+				}
+			}
+		} else {
+			spec.Snapshot = []graph.Node{n}
+		}
 	}
 	// A successful byte comparison below means we already parsed this
 	// exact manifest above. Only reconstruct its canonical encoding here.

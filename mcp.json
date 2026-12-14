@@ -27,7 +27,13 @@
         "uia_action",
         "manage_watch",
         "manage_packages",
-        "compile_blueprint"
+        "compile_blueprint",
+        "scan_fields",
+        "verify_score",
+        "set_score",
+        "undo_score",
+        "export_score_recipe",
+        "apply_score_recipe"
       ]
     }
   }

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"voodoo/internal/graph"
 )
 
 const (
@@ -18,8 +20,9 @@ const (
 
 type busPeer struct {
 	*wsClient
-	id, app string
-	subs    map[string]struct{}
+	id, app      string
+	subs         map[string]struct{}
+	driverEvents bool
 }
 
 type busHub struct {
@@ -41,7 +44,68 @@ func (b *busHub) stats() (peers, topics int) {
 	return len(b.peers), len(uniq)
 }
 
+// Only the registry can produce these four notifications. Never forward raw
+// event data, names of user fields, node IDs, diffs or provider credentials.
+func driverTopic(topic string) string {
+	switch topic {
+	case "native.rollback":
+		return "native"
+	case "gfx.swap":
+		return "gfx"
+	case "vm.mutate":
+		return "vm"
+	case "net.trace":
+		return "net"
+	}
+	return ""
+}
+
+// SanitizeDriverEvent removes provider-controlled fields before the host
+// records a reserved event. Retain only its registry-assigned provider scope.
+func SanitizeDriverEvent(e graph.Event) graph.Event {
+	driver := driverTopic(e.Topic)
+	if driver == "" {
+		return e
+	}
+	safe := graph.Event{Sequence: e.Sequence, Topic: e.Topic}
+	if strings.HasPrefix(string(e.Node), driver+"/") {
+		safe.Node = graph.NodeID(driver + "/")
+	}
+	return safe
+}
+
+// PublishDriverEvent projects a registry notification onto the authenticated
+// bus and returns the same safe summary for Studio. Clients opt in with
+// /ws/bus?driverEvents=1. The default notification stays sequence-only.
+func (s *Server) PublishDriverEvent(app string, e graph.Event, sequence uint64) json.RawMessage {
+	legacy, _ := json.Marshal(struct {
+		Sequence uint64 `json:"sequence"`
+	}{sequence})
+	driver := driverTopic(e.Topic)
+	if driver == "" {
+		s.Publish(e.Topic, app, legacy)
+		return legacy
+	}
+	if !strings.HasPrefix(string(e.Node), driver+"/") {
+		return legacy
+	}
+	safe, _ := json.Marshal(struct {
+		Sequence uint64 `json:"sequence"`
+		Driver   string `json:"driver"`
+		Event    string `json:"event"`
+	}{sequence, driver, e.Topic})
+	s.bus.deliver(e.Topic, app, "host", legacy, safe)
+	return safe
+}
+
 func (b *busHub) publish(topic, fromApp, fromID string, rawData json.RawMessage) int {
+	if driverTopic(topic) != "" {
+		return 0
+	}
+	return b.deliver(topic, fromApp, fromID, rawData, nil)
+}
+
+func (b *busHub) deliver(topic, fromApp, fromID string, rawData, structured json.RawMessage) int {
 	if topic == "" {
 		return 0
 	}
@@ -67,19 +131,32 @@ func (b *busHub) publish(topic, fromApp, fromID string, rawData json.RawMessage)
 		return 0
 	}
 
-	frame, err := json.Marshal(struct {
+	event := struct {
 		Type    string          `json:"type"`
 		Topic   string          `json:"topic"`
 		FromApp string          `json:"fromApp,omitempty"`
 		FromID  string          `json:"fromId,omitempty"`
 		Data    json.RawMessage `json:"data"`
 		TS      int64           `json:"ts"`
-	}{Type: "event", Topic: topic, FromApp: fromApp, FromID: fromID, Data: rawData, TS: time.Now().UnixMilli()})
+	}{Type: "event", Topic: topic, FromApp: fromApp, FromID: fromID, Data: rawData, TS: time.Now().UnixMilli()}
+	frame, err := json.Marshal(event)
 	if err != nil {
 		return 0
 	}
+	var detail []byte
 	for _, p := range targets {
-		p.enqueueData(frame)
+		if p.driverEvents && structured != nil {
+			if detail == nil {
+				event.Data = structured
+				detail, err = json.Marshal(event)
+				if err != nil {
+					return 0
+				}
+			}
+			p.enqueueData(detail)
+		} else {
+			p.enqueueData(frame)
+		}
 	}
 	return len(targets)
 }
@@ -98,6 +175,10 @@ func (b *busHub) handleHTTPPublish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "topic is required")
 		return
 	}
+	if driverTopic(req.Topic) != "" {
+		writeError(w, http.StatusForbidden, "reserved driver event")
+		return
+	}
 	n := b.publish(req.Topic, truncateStr(strings.TrimSpace(req.App), 64), "http", req.Data)
 	writeJSON(w, http.StatusOK, map[string]any{"topic": req.Topic, "delivered": n})
 }
@@ -109,11 +190,13 @@ func (b *busHub) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(wsReadLimit)
 
+	query := r.URL.Query()
 	p := &busPeer{
-		wsClient: newWSClient(b.baseCtx, 0, busSendCap),
-		id:       "b_" + randHex(6),
-		app:      truncateStr(strings.TrimSpace(r.URL.Query().Get("app")), 64),
-		subs:     make(map[string]struct{}),
+		wsClient:     newWSClient(b.baseCtx, 0, busSendCap),
+		id:           "b_" + randHex(6),
+		app:          truncateStr(strings.TrimSpace(query.Get("app")), 64),
+		driverEvents: len(query["driverEvents"]) == 1 && query.Get("driverEvents") == "1",
+		subs:         make(map[string]struct{}),
 	}
 	b.mu.Lock()
 	b.peers[p.id] = p

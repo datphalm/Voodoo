@@ -35,7 +35,7 @@ func main() {
 	if flag.NArg() != 0 || *backend != "dx11" && *backend != "vulkan" && *backend != "opengl" || *explicit && *backend != "vulkan" {
 		os.Exit(2)
 	}
-	kit.Main("gfx", &graphics{backend: *backend, explicitLayer: *explicit}, false)
+	kit.Main("gfx", &graphics{backend: *backend, explicitLayer: *explicit}, true)
 }
 
 func (d *graphics) Close() error { return d.child.Close() }
@@ -173,7 +173,7 @@ func (d *graphics) change(s *kit.Session, cell, line string) (object, error) {
 	}
 	var active object
 	touch := func() { s.Touch("pipeline", "pixel", "stats", "depth", "pipelineId") }
-	return s.Change("pipeline", cell, func() (any, error) {
+	return s.ChangeEvent("pipeline", cell, "gfx.swap", func() (any, error) {
 		var err error
 		active, err = d.call(line)
 		if err != nil {

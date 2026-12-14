@@ -245,6 +245,12 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 	var out any
 	var err error
 	switch name {
+	case "scan_fields", "verify_score", "set_score", "undo_score", "export_score_recipe", "apply_score_recipe":
+		r, invalid := session.NativeToolRequest(name, rawArgs)
+		if invalid != nil {
+			return nil, &rpcError{-32602, invalid.Error()}
+		}
+		out, err = session.Do(ctx, "native.tool", r)
 	case "scan_apps":
 		var a struct {
 			RunningOnly bool `json:"running_only"`
@@ -389,6 +395,17 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		if (a.ModPath != "" && (a.Code != "" || a.ScriptPath != "")) || (a.Code != "" && a.ScriptPath != "") {
 			return nil, &rpcError{-32602, "apply_mod requires exactly one of mod_path, code, or script_path"}
 		}
+		if strings.TrimSpace(a.App) == "local" {
+			if a.ModPath == "" || a.Tab != "" || a.URL != "" || a.Port != 0 || a.Isolated || a.Relaunch || a.Sidecar || a.Name != "" {
+				return nil, &rpcError{-32602, "local apply_mod requires a driver mod_path and optional lock"}
+			}
+			var r session.Request
+			r, err = session.LocalDriverRequest(ctx, a.ModPath, a.Lock)
+			if err == nil {
+				out, err = session.Do(ctx, "driver.apply", r)
+			}
+			break
+		}
 		if modPath := strings.TrimSpace(a.ModPath); modPath != "" {
 			out, err = modpkg.Apply(ctx, drv, resolve, modpkg.ApplyOptions{
 				Source:       modPath,
@@ -464,6 +481,13 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		}
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
 			return nil, &rpcError{Code: -32602, Message: "rollback_mod requires app"}
+		}
+		if strings.TrimSpace(a.App) == "local" || session.IsUndoHandle(a.ModID) {
+			if strings.TrimSpace(a.App) != "local" || !session.IsUndoHandle(a.ModID) || a.Isolated || a.Relaunch {
+				return nil, &rpcError{-32602, "local rollback_mod requires app local and a driver undo handle in mod_id"}
+			}
+			out, err = session.Do(ctx, "undo.handle", session.Request{Target: "local", Name: a.ModID})
+			break
 		}
 		var app target.App
 		if app, err = resolve(ctx, a.App); err == nil {

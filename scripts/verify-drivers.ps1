@@ -64,17 +64,20 @@ try {
         'TestNativeContract','TestNetE2E','TestGfxE2E/dx11','TestGfxE2E/vulkan','TestGfxE2E/opengl',
         'TestVME2E/jvm','TestVME2E/python','TestVME2E/dotnet','TestVME2E/unreal','TestVME2E/unity'
     )
+    $cases = @('native','gfx-dx11','gfx-vulkan','gfx-opengl','vm-jvm','vm-python','vm-dotnet','vm-unreal','vm-unity','net')
     $required = @(
         'TestNativeE2E/scannerMCP','TestNativeE2E/fixtureEOF','TestNativeE2E/recovery',
         'TestNativeE2E/clock','TestNativeE2E/window','TestNativeE2E/recipe',
-        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost'
+        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost','TestFixtureEnvironment'
     )
+    foreach ($scenario in ($cases + @('ownership','guardrails','wish','MCP','crashRecovery'))) {
+        $required += "TestLocalDriverRecipes/$scenario"
+    }
     foreach ($contract in $contracts) {
         $required += @("$contract/wire/brokenReply","$contract/registry")
     }
     Test-DriverSuites -Packages @('./drivers/...','./examples/drivers/...') -Required $required
     $env:GOFLAGS = '-mod=readonly'
-    $cases = @('native','gfx-dx11','gfx-vulkan','gfx-opengl','vm-jvm','vm-python','vm-dotnet','vm-unreal','vm-unity','net')
     foreach ($case in $cases) {
         $demo = @('run','./examples/drivers/demo')
         $argv = $case -split '-'

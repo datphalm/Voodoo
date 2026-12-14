@@ -754,6 +754,10 @@ func isValidModID(id string) bool {
 }
 
 func (l *LoadedMod) Validate(locked bool) error {
+	return l.validate(locked, "")
+}
+
+func (l *LoadedMod) validate(locked bool, manifestSHA256 string) error {
 	manifest := l.Manifest
 	if _, err := cdp.BinaryRules(&manifest, nil); err != nil {
 		return err
@@ -776,7 +780,7 @@ func (l *LoadedMod) Validate(locked bool) error {
 		}
 	}
 	if locked || l.Manifest.Lock != nil && l.Manifest.Lock.Required {
-		return runtime.VerifyLock(l.Dir)
+		return runtime.VerifyManifestLock(l.Dir, manifestSHA256)
 	}
 	return nil
 }

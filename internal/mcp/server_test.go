@@ -142,15 +142,15 @@ func TestServePipeRoundTrip(t *testing.T) {
 		t.Fatalf("string ID did not round-trip: %#v", listResp["id"])
 	}
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 24 {
-		t.Fatalf("expected 24 tools, got %d", len(tools))
+	if len(tools) != 30 {
+		t.Fatalf("expected 30 tools, got %d", len(tools))
 	}
 
 	frozen, err := json.Marshal(tools[:18])
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(frozen)) != "ac58056dba6bff90e2e87f453ce5ea55fb16354ee02b0996725d111393566edb" {
 		t.Fatal("v0.3 MCP schema, description or tool ordering changed")
 	}
-	for i, want := range []string{"scan_apps", "attach_app", "inspect_runtime", "eval_in_app", "apply_mod", "heal_mod", "rollback_mod", "manage_intercepts", "query_graph", "inspect_vdp", "diff_state", "manage_branches", "inspect_wire", "inspect_wasm", "manage_expose", "compile_wish", "studio_status", "doctor_report", "capture_trace", "inspect_shaders", "uia_action", "manage_watch", "manage_packages", "compile_blueprint"} {
+	for i, want := range []string{"scan_apps", "attach_app", "inspect_runtime", "eval_in_app", "apply_mod", "heal_mod", "rollback_mod", "manage_intercepts", "query_graph", "inspect_vdp", "diff_state", "manage_branches", "inspect_wire", "inspect_wasm", "manage_expose", "compile_wish", "studio_status", "doctor_report", "capture_trace", "inspect_shaders", "uia_action", "manage_watch", "manage_packages", "compile_blueprint", "scan_fields", "verify_score", "set_score", "undo_score", "export_score_recipe", "apply_score_recipe"} {
 		if got := tools[i].(map[string]any)["name"]; got != want {
 			t.Fatalf("tool %d = %v, want %s", i+1, got, want)
 		}

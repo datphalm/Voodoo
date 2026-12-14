@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -86,7 +87,15 @@ func start(ctx context.Context, wal *journal.WALStore, command string, args ...s
 		return nil, err
 	}
 	cmd := exec.Command(command, args...)
-	cmd.Env = append(cmd.Environ(), envSession+"="+hello.Session, envToken+"="+hello.Token)
+	// The parent might itself be a VDP child. Never let its authority,
+	// local registry configuration or relay credentials cross this boundary.
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		key = strings.ToUpper(key)
+		return strings.HasPrefix(key, "VOODOO_VDP_") || strings.HasPrefix(key, "VOODOO_SIDECAR_") ||
+			key == "VOODOO_RELAY_TOKEN" || key == "VOODOO_DRIVER_DIR"
+	})
+	cmd.Env = append(cmd.Env, envSession+"="+hello.Session, envToken+"="+hello.Token)
 	if wal != nil {
 		cmd.Env = append(cmd.Env, "VOODOO_VDP_OWNED=1")
 	}

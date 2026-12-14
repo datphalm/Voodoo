@@ -28,7 +28,7 @@ func main() {
 	if flag.NArg() != 0 || !slices.Contains([]string{"jvm", "python", "dotnet", "unreal", "unity"}, *selected) {
 		os.Exit(2)
 	}
-	kit.Main("vm", &vmDriver{backend: *selected}, false)
+	kit.Main("vm", &vmDriver{backend: *selected}, true)
 }
 
 func (d *vmDriver) managed() bool { return d.backend != "unreal" && d.backend != "unity" }
@@ -45,7 +45,11 @@ func (d *vmDriver) launch() error {
 		cmd = exec.Command(filepath.Join(os.Getenv("JAVA_HOME"), "bin", "java.exe"),
 			"-agentpath:"+filepath.Join(dir, "jvm-agent.dll"), "-cp", dir, "Fixture")
 	case "python":
-		cmd = exec.Command(filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Python", "Python314", "python.exe"),
+		python, err := python314()
+		if err != nil {
+			return err
+		}
+		cmd = exec.Command(python,
 			"-I", "-B", "-S", filepath.Join(dir, "python_fixture.py"))
 	case "dotnet":
 		cmd = exec.Command(filepath.Join(os.Getenv("ProgramFiles"), "dotnet", "dotnet.exe"), filepath.Join(dir, "dotnet-fixture.dll"))
@@ -58,16 +62,7 @@ func (d *vmDriver) launch() error {
 		return fmt.Errorf("missing runtime path for %s", d.backend)
 	}
 	cmd.Dir = dir
-	// Inherited injection and startup flags must not add agents or profilers
-	// to the disposable runtimes. Credentials are filtered by Launch.
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(kv string) bool {
-		key, _, _ := strings.Cut(kv, "=")
-		switch strings.ToUpper(key) {
-		case "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "DOTNET_STARTUP_HOOKS", "CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING", "DOTNET_ENABLE_PROFILING":
-			return true
-		}
-		return false
-	})
+	// Launch excludes inherited agent, profiler and startup hook options.
 	d.child, err = kit.Launch(cmd)
 	return err
 }
@@ -138,7 +133,7 @@ func (d *vmDriver) change(s *kit.Session, f field, v any) (object, error) {
 		}
 		return actual.value, nil
 	}
-	return s.Change(f.node, f.name, func() (any, error) {
+	return s.ChangeEvent(f.node, f.name, "vm.mutate", func() (any, error) {
 		return set(desired)
 	}, func() error {
 		t, err := d.inspect("status")
