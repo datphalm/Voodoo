@@ -5,15 +5,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"voodoo/internal/cdp"
 	"voodoo/internal/modpkg"
+	"voodoo/internal/sandbox"
 	"voodoo/internal/session"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/studio"
@@ -59,8 +63,9 @@ type textContent struct {
 }
 
 type callToolResult struct {
-	Content []textContent `json:"content"`
-	IsError bool          `json:"isError,omitempty"`
+	StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
+	Content           []textContent   `json:"content"`
+	IsError           bool            `json:"isError,omitempty"`
 }
 
 func Serve(ctx context.Context, in io.Reader, out io.Writer, drv target.Driver, resolve AppResolver) error {
@@ -70,25 +75,41 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, drv target.Driver, 
 
 	send := json.NewEncoder(out).Encode
 
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 64*1024), maxScanTokenBytes)
-
-	for scanner.Scan() {
+	reader := bufio.NewReaderSize(in, 64<<10)
+	var protocol string
+	for {
+		line, err := readRequest(reader)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) > maxScanTokenBytes {
+			if err := send(rpcResponse{JSONRPC: "2.0", Error: &rpcError{-32600, "request exceeds 4 MiB. Use a file path for large scripts"}}); err != nil {
+				return err
+			}
+			continue
+		}
+		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
 		}
 
 		var req rpcRequest
-		if err := json.Unmarshal(line, &req); err != nil {
-			if err := send(rpcResponse{
-				JSONRPC: "2.0",
-				ID:      json.RawMessage("null"),
-				Error:   &rpcError{Code: -32700, Message: "parse error: " + err.Error()},
-			}); err != nil {
+		// Decode with exact field names and reject duplicate keys, including
+		// nested arguments. Older clients may omit jsonrpc.
+		decodeErr := jsonv2.Unmarshal(line, &req)
+		kind := jsontext.Value(req.ID).Kind()
+		if decodeErr != nil || req.Method == "" || (req.JSONRPC != "" && req.JSONRPC != "2.0") || (len(req.ID) > 0 && kind != '"' && kind != '0') {
+			failure := &rpcError{-32600, "expected a JSON-RPC 2.0 request with a method and a string or numeric ID"}
+			if decodeErr != nil && !json.Valid(line) {
+				failure = &rpcError{-32700, "parse error. Send one JSON object per line"}
+			}
+			if err := send(rpcResponse{JSONRPC: "2.0", Error: failure}); err != nil {
 				return err
 			}
 			continue
@@ -99,7 +120,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, drv target.Driver, 
 			continue
 		}
 
-		res, rpcErr := dispatch(ctx, req, drv, resolve)
+		res, rpcErr := dispatch(ctx, req, drv, resolve, &protocol)
 		resp := rpcResponse{JSONRPC: "2.0", ID: id}
 		if rpcErr != nil {
 			resp.Error = rpcErr
@@ -110,25 +131,50 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, drv target.Driver, 
 			return err
 		}
 	}
-	return scanner.Err()
 }
 
-func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve AppResolver) (any, *rpcError) {
+// Drain an oversized line without retaining its tail or dropping the next
+// request. The first fragment aliases the reader until the next ReadLine.
+func readRequest(r *bufio.Reader) ([]byte, error) {
+	line, more, err := r.ReadLine()
+	if !more || err != nil {
+		return line, err
+	}
+	buf := bytes.Clone(line)
+	for more {
+		line, more, err = r.ReadLine()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(buf) <= maxScanTokenBytes {
+			buf = append(buf, line...)
+		}
+	}
+	return buf, nil
+}
+
+func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve AppResolver, protocol *string) (any, *rpcError) {
+	if len(req.Params) > 0 && jsontext.Value(req.Params).Kind() != '{' {
+		return nil, &rpcError{-32602, "MCP params must be an object"}
+	}
 	switch req.Method {
 	case "initialize":
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
-		if len(req.Params) > 0 {
-			_ = json.Unmarshal(req.Params, &p)
+		if len(req.Params) > 0 && jsonv2.Unmarshal(req.Params, &p) != nil {
+			return nil, &rpcError{-32602, "initialize expects a string protocolVersion"}
 		}
-		proto := "2024-11-05"
+		*protocol = "2025-06-18"
 		switch p.ProtocolVersion {
-		case "2024-11-05", "2025-03-26", "2025-06-18":
-			proto = p.ProtocolVersion
+		case "2024-11-05", "2025-03-26":
+			*protocol = p.ProtocolVersion
 		}
 		return map[string]any{
-			"protocolVersion": proto,
+			"protocolVersion": *protocol,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "voodoo", "version": target.Version},
 		}, nil
@@ -137,15 +183,20 @@ func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve Ap
 		return map[string]any{}, nil
 
 	case "tools/list":
-		return map[string]any{"tools": toolSchemas()}, nil
+		tools := currentTools()
+		if *protocol == "2024-11-05" || *protocol == "2025-03-26" {
+			tools = legacyTools()
+		}
+		return map[string]any{"tools": tools}, nil
 
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
+			Meta      json.RawMessage `json:"_meta"`
 		}
-		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
-			return nil, &rpcError{Code: -32602, Message: "invalid tools/call params"}
+		if err := jsonv2.Unmarshal(req.Params, &p, jsonv2.RejectUnknownMembers(true)); err != nil || p.Name == "" {
+			return nil, &rpcError{Code: -32602, Message: "tools/call expects name and an optional arguments object"}
 		}
 		start := time.Now()
 		result, rpcErr := handleToolCall(ctx, p.Name, p.Arguments, drv, resolve)
@@ -153,6 +204,20 @@ func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve Ap
 			status := "ok"
 			if tool.IsError {
 				status = "error"
+			} else if *protocol == "2025-06-18" {
+				// MCP structuredContent must be an object. Retain compact text
+				// for clients that read only the original content field.
+				b := json.RawMessage(tool.Content[0].Text)
+				if b[0] == '{' {
+					tool.StructuredContent = b
+				} else {
+					key := "value"
+					if b[0] == '[' {
+						key = "items"
+					}
+					tool.StructuredContent, _ = json.Marshal(map[string]json.RawMessage{key: b})
+				}
+				result = tool
 			}
 			event := studio.Event{Kind: "mcp", Name: p.Name, Status: status, DurationMS: float64(time.Since(start).Microseconds()) / 1000}
 			logctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
@@ -164,15 +229,19 @@ func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve Ap
 		return result, rpcErr
 
 	default:
-		return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}
+		return nil, &rpcError{Code: -32601, Message: "method not found. Use initialize, ping, tools/list or tools/call"}
 	}
 }
 
 func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, drv target.Driver, resolve AppResolver) (any, *rpcError) {
-	if len(bytes.TrimSpace(rawArgs)) == 0 {
+	rawArgs = bytes.TrimSpace(rawArgs)
+	if len(rawArgs) == 0 {
 		rawArgs = json.RawMessage("{}")
 	}
 
+	if err := validateArguments(name, rawArgs); err != nil {
+		return nil, &rpcError{-32602, err.Error()}
+	}
 	var out any
 	var err error
 	switch name {
@@ -317,6 +386,9 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil {
 			return nil, &rpcError{Code: -32602, Message: "invalid apply_mod arguments"}
 		}
+		if (a.ModPath != "" && (a.Code != "" || a.ScriptPath != "")) || (a.Code != "" && a.ScriptPath != "") {
+			return nil, &rpcError{-32602, "apply_mod requires exactly one of mod_path, code, or script_path"}
+		}
 		if modPath := strings.TrimSpace(a.ModPath); modPath != "" {
 			out, err = modpkg.Apply(ctx, drv, resolve, modpkg.ApplyOptions{
 				Source:       modPath,
@@ -413,27 +485,35 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		}
 	}
 
+	// Do not return debugger endpoints or credentials embedded in page data.
+	if err == nil {
+		switch name {
+		case "attach_app", "inspect_runtime", "eval_in_app", "apply_mod", "heal_mod", "query_graph", "diff_state", "manage_watch":
+			var clean []byte
+			clean, err = sandbox.Doctor(out)
+			out = json.RawMessage(clean)
+		}
+	}
+	var b []byte
+	if err == nil {
+		b, err = json.Marshal(out)
+	}
 	if err != nil {
-		return callToolResult{
-			Content: []textContent{{Type: "text", Text: err.Error()}},
-			IsError: true,
-		}, nil
+		message := sandbox.Redact(err.Error())
+		if len(message) > 1024 || message == "[redacted]" {
+			message = "details omitted. Check the target and run doctor_report"
+		}
+		return callToolResult{Content: []textContent{{Type: "text", Text: name + ": " + message}}, IsError: true}, nil
 	}
-
-	b, mErr := json.Marshal(out)
-	if mErr != nil {
-		return callToolResult{
-			Content: []textContent{{Type: "text", Text: mErr.Error()}},
-			IsError: true,
-		}, nil
+	if len(b) > maxToolTextBytes {
+		// Keep a short preview inside a valid document, including at a
+		// multibyte boundary. Never return a partial JSON value as the result.
+		b, _ = json.Marshal(map[string]any{
+			"truncated": true, "bytes": len(b), "preview": strings.ToValidUTF8(string(b[:2048]), ""),
+			"hint": "Narrow the request or export the full result with the CLI.",
+		})
 	}
-	text := string(b)
-	if len(text) > maxToolTextBytes {
-		text = text[:maxToolTextBytes-32] + "\n... [truncated to 32KB]"
-	}
-	return callToolResult{
-		Content: []textContent{{Type: "text", Text: text}},
-	}, nil
+	return callToolResult{Content: []textContent{{Type: "text", Text: string(b)}}}, nil
 }
 
 func stageModFile(appID string, isolated bool, name, code string) (string, error) {
@@ -444,7 +524,21 @@ func stageModFile(appID string, isolated bool, name, code string) (string, error
 		}
 		file = appID + ".mcp.js"
 	}
-	dst := filepath.Join(target.DataDir(), "mods", file)
+	if !filepath.IsLocal(file) || filepath.Base(file) != file {
+		return "", errors.New("invalid inline mod name")
+	}
+	dir := filepath.Join(target.DataDir(), "mods")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !st.IsDir() {
+		return "", errors.New("inline mod directory must not be a link")
+	}
+	dst := filepath.Join(dir, file)
 	return dst, target.AtomicWriteFile(dst, []byte(code), 0o600)
 }
 
