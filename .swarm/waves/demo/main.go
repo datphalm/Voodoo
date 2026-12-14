@@ -1,0 +1,152 @@
+// Command demo launches one local driver via the repository's VDP host.
+// Run from the checkout root after running the driver's build.ps1.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"voodoo/internal/graph"
+	"voodoo/internal/vdp"
+)
+
+type client struct {
+	host *vdp.Client
+	ctx  context.Context
+	node graph.NodeID
+}
+
+type args = map[string]any
+
+func (c client) read(name string) error {
+	cell, err := c.host.Read(c.ctx, graph.CellRef{Node: c.node, Name: name})
+	if err == nil {
+		fmt.Printf("%s.%s = %s (revision %d)\n", c.node, name, cell.Value, cell.Revision)
+	}
+	return err
+}
+func (c client) invoke(name string, params args) (graph.Effect, error) {
+	b, err := json.Marshal(params)
+	if err != nil {
+		return graph.Effect{}, err
+	}
+	effect, err := c.host.Invoke(c.ctx, graph.Action{Node: c.node, Name: name, Args: b})
+	if err == nil {
+		var document string
+		if name == "recipe.export" && json.Unmarshal(effect.Value, &document) == nil {
+			fmt.Print(document)
+		} else {
+			fmt.Printf("%s %s\n", name, effect.Value)
+		}
+	}
+	return effect, err
+}
+func (c client) write(name string, val any) (graph.Effect, error) {
+	b, err := json.Marshal(val)
+	if err != nil {
+		return graph.Effect{}, err
+	}
+	return c.host.Write(c.ctx, graph.Write{Cell: graph.CellRef{Node: c.node, Name: name}, Value: b})
+}
+func (c client) rollback(effect graph.Effect) error {
+	if effect.UndoID == "" {
+		return errors.New("no undo receipt")
+	}
+	if err := c.host.Rollback(c.ctx, effect.UndoID); err != nil {
+		return err
+	}
+	fmt.Println("Rolled back", effect.UndoID)
+	return nil
+}
+
+func native(c client) error {
+	if err := c.read("pid"); err != nil {
+		return err
+	}
+	if err := c.read("value"); err != nil {
+		return err
+	}
+	patch, err := c.write("patch", 1)
+	if err != nil {
+		return err
+	}
+	if err = c.read("value"); err != nil {
+		return err
+	}
+	if _, err = c.invoke("fault", args{"kind": "illegal"}); err != nil {
+		return err
+	}
+	if err = c.rollback(patch); err != nil {
+		return err
+	}
+	if err = c.read("value"); err != nil {
+		return err
+	}
+	if _, err = c.invoke("scan", args{"mode": "exact", "value": 100}); err != nil {
+		return err
+	}
+	doc, err := c.invoke("recipe.export", args{"score": 325})
+	if err != nil {
+		return err
+	}
+	var text string
+	if err = json.Unmarshal(doc.Value, &text); err != nil {
+		return err
+	}
+	change, err := c.invoke("recipe.apply", args{"toml": text})
+	if err != nil {
+		return err
+	}
+	if err = c.read("score"); err != nil {
+		return err
+	}
+	if err = c.rollback(change); err != nil {
+		return err
+	}
+	return c.read("score")
+}
+
+func run(argv []string) (err error) {
+	if len(argv) < 1 {
+		return errors.New("pass a driver name")
+	}
+	name, node := argv[0], "fixture"
+	var options []string
+	var demo func(client) error
+	switch name {
+	case "native":
+		if len(argv) != 1 {
+			return errors.New("usage: demo native")
+		}
+		demo = native
+	default:
+		return errors.New("unknown driver")
+	}
+	path, err := filepath.Abs(filepath.Join("drivers", name, "voodoo-driver-"+name+".exe"))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	host, err := vdp.Start(ctx, path, options...)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, host.Close()) }()
+	if host.ID() != name {
+		return errors.New("unexpected provider")
+	}
+	return demo(client{host, ctx, graph.NodeID(node)})
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
