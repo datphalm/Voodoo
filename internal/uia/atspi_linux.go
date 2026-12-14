@@ -3,6 +3,7 @@ package uia
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -29,7 +30,7 @@ func open(opts Options) (func(context.Context, context.Context) ([]graph.Node, e
 			var err error
 			bus, err = dbuswire.Dial(ctx, os.Getenv("DBUS_SESSION_BUS_ADDRESS"), os.Getenv("AT_SPI_BUS_ADDRESS"), os.Geteuid())
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("AT-SPI unavailable. Check desktop accessibility and the D-Bus session (%w)", err)
 			}
 		}
 		nodes, err := bus.Tree(ctx, opts.ID, opts.PID, opts.Depth, opts.Limit)
