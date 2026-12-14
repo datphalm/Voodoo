@@ -164,7 +164,7 @@ func tool(t *testing.T, names ...string) string {
 	return ""
 }
 
-func command(t *testing.T, language string) []string {
+func command(t *testing.T, language string, probe bool) []string {
 	t.Helper()
 	dir := t.TempDir()
 	suffix := ""
@@ -173,22 +173,33 @@ func command(t *testing.T, language string) []string {
 	}
 	bin := filepath.Join(dir, "lamp"+suffix)
 	var args []string
+	source := func(example, ext string) string {
+		if probe {
+			return "testdata/probe." + ext
+		}
+		return example
+	}
 	switch language {
 	case "Go":
 		args = []string{"go", "build", "-o", bin, "../go/example"}
 	case "Python":
+		file := source("../python/example.py", "py")
 		// The Windows Store can install a python3.exe alias without an interpreter.
 		if runtime.GOOS == "windows" {
-			return []string{tool(t, "python", "python3"), "-B", "-S", "../python/example.py"}
+			return []string{tool(t, "python", "python3"), "-B", "-E", "-S", file}
 		}
-		return []string{tool(t, "python3", "python"), "-B", "-S", "../python/example.py"}
+		return []string{tool(t, "python3", "python"), "-B", "-E", "-S", file}
 	case "TypeScript":
-		return []string{tool(t, "node"), "../ts/example.mts"}
+		return []string{tool(t, "node"), source("../ts/example.mts", "mts")}
 	case "Rust":
+		if probe {
+			args = []string{tool(t, "rustc"), "--edition=2021", "testdata/probe.rs", "-o", bin}
+			break
+		}
 		args = []string{tool(t, "cargo"), "build", "--offline", "--locked", "-j", "1", "--example", "lamp", "--manifest-path", "../rust/Cargo.toml", "--target-dir", dir}
 		bin = filepath.Join(dir, "debug", "examples", "lamp"+suffix)
 	case "C++20":
-		args = []string{tool(t, "g++", "clang++", "c++"), "-std=c++20", "-Wall", "-Wextra", "-pedantic-errors", "../cpp/example.cpp", "-o", bin}
+		args = []string{tool(t, "g++", "clang++", "c++"), "-std=c++20", "-Wall", "-Wextra", "-pedantic-errors", source("../cpp/example.cpp", "cpp"), "-o", bin}
 	default:
 		t.Fatal(language)
 	}
@@ -203,12 +214,15 @@ func command(t *testing.T, language string) []string {
 func TestSDKs(t *testing.T) {
 	for _, language := range []string{"Go", "Python", "TypeScript", "Rust", "C++20"} {
 		t.Run(language, func(t *testing.T) {
-			cmd := command(t, language)
+			cmd := command(t, language, false)
 			t.Run("wire", func(t *testing.T) { checkWire(t, cmd) })
 			t.Run("bounds", func(t *testing.T) { checkBounds(t, cmd) })
 			t.Run("pipeline", func(t *testing.T) { checkPipeline(t, cmd) })
 			t.Run("receipts", func(t *testing.T) { checkReceipts(t, cmd) })
 			t.Run("registry", func(t *testing.T) { checkRegistry(t, cmd) })
+			if language != "Go" { // Go callbacks run in-process in TestVectors and TestFailedRepliesRestore.
+				t.Run("callbacks", func(t *testing.T) { checkCallbacks(t, command(t, language, true)) })
+			}
 		})
 	}
 }

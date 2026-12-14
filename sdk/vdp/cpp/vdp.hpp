@@ -61,8 +61,7 @@ struct parser {
             if (!take("\\")) { out += s.front(); s.remove_prefix(1); continue; }
             check(!s.empty());
             if (!take("u")) {
-                auto i = view("\"\\/bfnrt").find(s.front());
-                check(i != view::npos);
+                auto i = view("\"\\/bfnrt").find(s.front()); check(i != view::npos);
                 out += "\"\\/\b\f\n\r\t"[i];
                 s.remove_prefix(1); continue;
             }
@@ -113,14 +112,17 @@ struct parser {
     }
 };
 inline void send(view id, std::string result, int code = 0) {
+    if (!code) {
+        check(result.size() <= limit); utf8(result);
+        parser p{result}; p.space(); p.value(0); p.space(); check(p.s.empty());
+    }
     auto body = std::string(R"({"jsonrpc":"2.0","id":)") + std::string(id);
     if (id.empty()) body = R"({"jsonrpc":"2.0","method":"event.emit","params":)" + result + "}";
     else if (!code) body += R"(,"result":)" + result + "}";
     else body += R"(,"error":{"code":)" + std::to_string(code) + R"(,"message":")" + result + "\"}}";
     check(body.size() <= limit);
     for (int i = 0; i < 4; i++) std::cout.put(char(body.size() >> (8*i)));
-    std::cout << body << std::flush;
-    check(std::cout.good());
+    std::cout << body << std::flush; check(std::cout.good());
 }
 } // namespace detail
 inline fields object(view s) {
@@ -144,8 +146,7 @@ int serve(view driver, std::initializer_list<view> methods, Handler handle) {
               session.find_first_of("\r\n")==view::npos && token.find_first_of("\r\n")==view::npos);
         auto valid = [](view s) { return !s.empty() && s.size()<=128 && s!="." && s!=".." &&
             s.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")==view::npos; };
-        check(valid(driver));
-        std::string caps;
+        check(valid(driver)); std::string caps;
         for (auto m : methods) {
             check(valid(m));
             if (!caps.empty()) caps += ",";

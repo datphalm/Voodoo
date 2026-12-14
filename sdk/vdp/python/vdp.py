@@ -40,21 +40,28 @@ def _raw_id(source):
             return source[start:end]
 
 
+def _exact(n, *, allow_eof=False):
+    data = bytearray()
+    while len(data) < n:
+        chunk = sys.stdin.buffer.read(n - len(data))
+        if not chunk:
+            if allow_eof and not data:
+                return None
+            raise EOFError
+        data.extend(chunk)
+    return data
+
+
 def _read():
-    header = sys.stdin.buffer.read(4)
-    if not header:
+    header = _exact(4, allow_eof=True)
+    if header is None:
         return None
-    if len(header) != 4:
-        raise EOFError
     size, = struct.unpack("<I", header)
     if not 0 < size <= LIMIT:
         raise ValueError("invalid length")
-    data = sys.stdin.buffer.read(size)
-    if len(data) != size:
-        raise EOFError
-    source = data.decode("utf-8")
+    source = _exact(size).decode("utf-8")
     req = json.loads(source, object_pairs_hook=_object, parse_constant=_invalid)
-    if "\\u" in source:
+    if "\\ud" in source or "\\uD" in source:
         # Python accepts unpaired surrogate escapes. Never dispatch them.
         json.dumps(req, ensure_ascii=False).encode()
     if type(req) is not dict or req.keys() != {"jsonrpc", "method", "params", "id"}:
@@ -131,7 +138,7 @@ def serve(name, methods, handle, restore):
                     raise SystemExit(1)
             else:
                 _send(id=key, result=result)
-    except (EOFError, OSError, ValueError, RecursionError):
+    except (EOFError, OSError, TypeError, ValueError, RecursionError):
         raise SystemExit(1) from None
     finally:
         if ready:

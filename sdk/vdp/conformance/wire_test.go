@@ -83,8 +83,8 @@ func checkBounds(t *testing.T, cmd []string) {
 func checkPipeline(t *testing.T, cmd []string) {
 	const ref = `{"node":"lamp","name":"power"}`
 	const write = `{"cell":` + ref + `,"value":true`
-	// Send all requests before draining replies. Unknown methods and invalid
-	// parameters must not close the stream, change state or consume a receipt.
+	// Queue all requests without waiting for replies. Failed calls must not
+	// close the stream or change the revision observed by the final read.
 	cases := []struct {
 		id, method, params string
 		code               int
@@ -144,6 +144,29 @@ func checkReceipts(t *testing.T, cmd []string) {
 	}
 	response(t, out, "4098", -32000)
 	checkState(t, out, 4096)
+}
+
+// Each probe checks exactly one cleanup and makes graph.query return an
+// unserializable value. Neither a failed reply nor EOF may leave stray bytes.
+func checkCallbacks(t *testing.T, cmd []string) {
+	sub := request("3", "state.subscribe", `{"id":"watch","filter":{"selector":{}}}`)
+	for _, end := range []string{"", closeFrame, query} {
+		out := runSDK(t, cmd, strings.NewReader(hello+sub+end), true)
+		response(t, out, "1", 0)
+		f, err := host.ReadFrame(out)
+		var e host.Event
+		if err != nil || f.Method != host.MethodEvent || len(f.ID) != 0 || json.Unmarshal(f.Params, &e) != nil ||
+			e.Subscription != "watch" || e.Event.Sequence != 1 || e.Event.Topic != "sample" {
+			t.Fatal("bad notification", f, err)
+		}
+		response(t, out, "3", 0)
+		if end == closeFrame {
+			response(t, out, "2", 0)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("unexpected reply bytes: %q", out)
+		}
+	}
 }
 
 func checkConcurrent(t *testing.T, d *host.Client) {
