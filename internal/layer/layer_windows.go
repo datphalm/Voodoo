@@ -336,20 +336,22 @@ func (b *binding) layout(opts Options) error {
 		return errors.New("overlay extent exceeds bounds")
 	}
 	flags := uintptr(noActivate)
+	var prev uintptr
 	vis, _, _ := visible.Call(b.target)
 	mini, _, _ := minimized.Call(b.target)
 	// Keep a portal off screen while a source is hidden, minimized, closed or
 	// has an empty client area. An ordinary text layer needs no source.
 	if vis != 0 && mini == 0 && (opts.Frame != "portal" || (b.sourceReady && r.right > r.left && r.bottom > r.top)) {
 		flags |= showWindow
+		// Insert immediately above the target without going globally topmost.
+		prev, _, _ = getWindow.Call(b.target, 3)
+		if prev == b.hwnd {
+			flags |= noZOrder
+		}
 	} else {
-		flags |= hideWindow
-	}
-	// Insert immediately above the target. A global topmost overlay would
-	// obscure other apps when the user switches windows.
-	prev, _, _ := getWindow.Call(b.target, 3)
-	if prev == b.hwnd {
-		flags |= noZOrder
+		// A hidden layer needs geometry only. Its host's Z-order predecessor
+		// can belong to another process or disappear before SetWindowPos.
+		flags |= hideWindow | noZOrder
 	}
 	x, y := r.left+opts.X, r.top+opts.Y
 	if opts.Dock == "bottom-right" {

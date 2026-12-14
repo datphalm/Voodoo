@@ -60,6 +60,20 @@ func TestPortalSourceRestore(t *testing.T) {
 	hide()
 	resize(target, x, y, 480, 270, showWindow)
 	within(t, "restored target", shown)
+	show := user32.NewProc("ShowWindow")
+	const showMinNoActive, showNoActivate = 7, 4
+	for _, h := range []uintptr{source, target} {
+		show.Call(h, showMinNoActive)
+		if iconic, _, _ := minimized.Call(h); iconic == 0 {
+			t.Fatal("fixture did not minimize")
+		}
+		hide()
+		if th.Closed() {
+			t.Fatal("minimizing released the DWM registration")
+		}
+		show.Call(h, showNoActivate)
+		within(t, "restored after minimizing", shown)
+	}
 	if ok, _, e := destroyWindow.Call(source); ok == 0 {
 		t.Fatal(e)
 	}
