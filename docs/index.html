@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0b0e0e" />
+  <meta name="description" content="Inspect running apps, wire events to actions, and undo a mod. Explore Voodoo’s runtime, Studio node graph, and four Windows demos." />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" />
+  <title>Voodoo — The runtime is yours.</title>
+  <link rel="icon" href="assets/mark.svg" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="app.js" defer="defer"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap mast">
+    <a class="brand" href="#main"><img width="30" height="30" src="assets/mark.svg" alt="" />Voodoo</a>
+    <nav aria-label="Main">
+      <a href="#architecture">Architecture</a><a href="#studio">Studio</a><a href="#showcase">Showcase</a><a href="#compare">Compare</a>
+    </nav>
+    <a class="repo" href="https://github.com/datphalm/Voodoo">GitHub <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main id="main">
+    <section class="wrap hero" id="architecture" aria-labelledby="title">
+      <div class="intro">
+        <p class="eyebrow"><span class="status-dot"></span> Voodoo v1.0.0 <span class="slash">/</span> Runtime tools</p>
+        <h1 id="title">The runtime<br /><em>is yours.</em></h1>
+        <p class="lead">Inspect a running app, wire its events to actions, and undo a single mod while the others keep running.</p>
+        <div class="actions">
+          <a class="button primary" href="#start">Get started <span aria-hidden="true">↓</span></a>
+          <a class="button secondary" href="#studio">Try the graph <span aria-hidden="true">↘</span></a>
+        </div>
+        <p class="platform">Single Go binary <span>·</span> Local sessions <span>·</span> 24 MCP tools</p>
+      </div>
+      <div class="explorer" aria-label="Interactive architecture explorer">
+        <div class="diagram">
+          <div class="drawing-label mono">FIG. 01 <span>/</span> Runtime stack</div>
+          <svg class="stack" viewBox="0 0 570 447" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <pattern id="lattice" width="36" height="18" patternUnits="userSpaceOnUse">
+                <path d="M0 0L36 18M0 18L36 0" fill="none" stroke="#839c99" stroke-opacity=".16" stroke-width=".65"/>
+              </pattern>
+              <pattern id="pins" width="20" height="10" patternUnits="userSpaceOnUse">
+                <circle cx="1.5" cy="1.5" r="1.2" fill="currentColor"/>
+              </pattern>
+              <linearGradient id="plate-tint" x1="0" x2="1" y1="0" y2="1">
+                <stop stop-color="#152523"/><stop offset="1" stop-color="#0b1313"/>
+              </linearGradient>
+              <linearGradient id="bright" x1="0" x2="1" y1="0" y2="1">
+                <stop stop-color="#daff8a"/><stop offset="1" stop-color="#92dc38"/>
+              </linearGradient>
+              <filter id="glow" x="-.4" width="1.8" y="-.4" height="1.8" color-interpolation-filters="sRGB">
+                <feGaussianBlur stdDeviation="6"/>
+              </filter>
+              <path id="square" d="M-176 0 -11-82Q0-87 11-82L176 0 11 82Q0 87-11 82Z"/>
+              <g id="plate" stroke="currentColor" stroke-linejoin="round">
+                <path d="M-176 0v11l165 82q11 5 22 0l165-82V0Z" fill="#11201c" stroke-width="1.3"/>
+                <use href="#square" fill="url(#plate-tint)" stroke-width="1.5"/>
+                <use href="#square" fill="url(#lattice)" stroke="none"/>
+                <path d="M-160 0 0-77 160 0 0 77Z" fill="none" stroke-opacity=".4" stroke-width=".75"/>
+                <path d="M-8 84v10m16-10v10M-157 17l28 14m5 2 4 2m5 2 3 2" fill="none" stroke-width="2.2"/>
+              </g>
+              <g id="pad" fill="#0c1311" stroke="currentColor" stroke-width="1.8">
+                <ellipse rx="6" ry="3.5"/><ellipse rx="2" ry="1" fill="currentColor"/>
+              </g>
+            </defs>
+            <g class="guide" fill="none">
+              <path d="M12 136 284 9 552 136M12 306 284 439 552 306M16 176 536 426M16 426 550 168"/>
+              <path d="M107 122v196M459 122v196M283 22v409M64 143v138M501 143v138" stroke-dasharray="3 5"/>
+              <path d="M28 87h12m-6-6v12M520 363h12m-6-6v12M474 42h12m-6-6v12M45 365h12m-6-6v12" stroke="#9cafaa"/>
+            </g>
+            <g transform="translate(283 312)" class="sheet" data-sheet="3">
+              <use href="#plate"/>
+              <g fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M-137 0 -29 54h23l22 11 92-45v-10l32-16M-108-10 0 44l104-51M-80-34l36 18v10l44 22 45-22v-10l36-18"/>
+                <path d="M-66-19 0 14 66-19M-50 0 0 25 50 0"/>
+              </g>
+              <use href="#pad" x="-137"/><use href="#pad" x="16" y="65"/><use href="#pad" x="108" y="20"/>
+            </g>
+            <g transform="translate(283 250)" class="sheet" data-sheet="2">
+              <use href="#plate"/>
+              <g stroke="currentColor" stroke-width="1.6" fill="none">
+                <path d="M-126 0 -71 28 -23 4 31 31 107-7M-70 28 -15 55 31 31 73 52M-23 4 31-23 72-3 111-22"/>
+              </g>
+              <use href="#pad" x="-126"/><use href="#pad" x="-71" y="28"/><use href="#pad" x="-23" y="4"/><use href="#pad" x="31" y="31"/><use href="#pad" x="-15" y="55"/><use href="#pad" x="73" y="52"/>
+            </g>
+            <g transform="translate(283 188)" class="sheet" data-sheet="1">
+              <use href="#plate"/>
+              <g fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M-135 0 -97 19h36L-8 45 47 18h25l55-27M-132-10 -94 9h34L-8 35 46 8h25l44-22M-103-14 -73 1h22L-8 23 43-3h28l30-16"/>
+                <path d="M-65 33 -6 63 68 26h16l34-16" stroke-dasharray="3 4"/>
+              </g>
+              <use href="#pad" x="-135"/><use href="#pad" x="-8" y="45"/><use href="#pad" x="118" y="10"/>
+            </g>
+            <g transform="translate(283 126)" class="sheet active" data-sheet="0">
+              <use href="#square" fill="currentColor" filter="url(#glow)" opacity=".35"/>
+              <use href="#plate"/>
+              <path d="M-125 0 0-59 125 0 0 59Z" stroke="currentColor" stroke-width="1" fill="url(#pins)" opacity=".42"/>
+              <g transform="matrix(1 .48 -1 .48 0 -7)">
+                <rect x="-48" y="-48" width="96" height="96" rx="11" fill="url(#bright)" stroke="#edffca" stroke-width="2"/>
+                <path d="M-32-24h15L0 9 17-24h15L5 27H-5ZM-10-24h20L0-4Z" fill="#1b2b0b"/>
+              </g>
+              <use href="#pad" x="-143"/><use href="#pad" x="143"/><use href="#pad" y="70"/><use href="#pad" y="-69"/>
+            </g>
+            <g class="links" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M426 126 479 99H542M140 188 83 159H23M426 250 483 222H542M140 312 83 284H23"/>
+              <path d="M140 126v186M426 126v186" stroke-dasharray="3 6"/>
+              <path class="pulse" d="M140 126v186M426 312V126" stroke-width="3.5" stroke-dasharray="15 171"/>
+            </g>
+            <g class="svg-labels">
+              <text x="542" y="89" text-anchor="end">01 / MODS</text>
+              <text x="23" y="149">02 / RULES</text>
+              <text x="542" y="212" text-anchor="end">03 / GRAPH</text>
+              <text x="23" y="274">04 / I/O</text>
+            </g>
+          </svg>
+        </div>
+        <div class="layer-tabs" role="tablist" aria-label="Explore a layer">
+          <button id="mods-tab" role="tab" aria-selected="true" aria-controls="layer-info">Mods</button>
+          <button id="rules-tab" role="tab" aria-selected="false" aria-controls="layer-info" tabindex="-1">Rules</button>
+          <button id="graph-tab" role="tab" aria-selected="false" aria-controls="layer-info" tabindex="-1">Graph</button>
+          <button id="drivers-tab" role="tab" aria-selected="false" aria-controls="layer-info" tabindex="-1">Drivers</button>
+        </div>
+        <p id="layer-info" role="tabpanel" aria-labelledby="mods-tab" aria-live="polite">Stack packages by priority. Remove one by ID to undo its recorded changes and keep the others active.</p>
+      </div>
+    </section>
+
+    <section class="band" id="start" aria-labelledby="start-heading">
+      <div class="wrap setup">
+        <div>
+          <p class="eyebrow">01 <span class="slash">/</span> Quickstart</p>
+          <h2 id="start-heading">Start in <br />30 seconds.</h2>
+          <p id="setup-note">From a fresh checkout with Go 1.27, run these commands in PowerShell to build Voodoo and verify your first package.</p>
+        </div>
+        <div class="terminal">
+          <div class="bar">
+            <div class="switch" role="tablist" aria-label="Quickstart method">
+              <button role="tab" id="cli-tab" aria-selected="true" aria-controls="commands">CLI</button>
+              <button role="tab" id="mcp-tab" aria-selected="false" aria-controls="commands" tabindex="-1">MCP</button>
+            </div>
+            <button class="copy" data-copy="snippet">Copy</button>
+          </div>
+          <div id="commands" role="tabpanel" aria-labelledby="cli-tab"><pre><code id="snippet">go build -o voodoo.exe ./cmd/voodoo
+.\voodoo.exe init .\pulse
+.\voodoo.exe verify .\pulse
+.\voodoo.exe pack .\pulse --out .\pulse.tar.gz
+.\voodoo.exe verify .\pulse.tar.gz</code></pre></div>
+          <div class="terminal-foot mono"><span class="status-dot"></span><span id="shell">PowerShell</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="studio" class="wrap section" aria-labelledby="studio-heading">
+      <p class="eyebrow">02 <span class="slash">/</span> Studio v2</p>
+      <div class="section-head">
+        <h2 id="studio-heading">Wire a rule.</h2>
+        <p>Change the sample frame time or the budget. Only events at or above the threshold reach the output.</p>
+      </div>
+      <div class="workbench">
+        <div class="bar">
+          <span class="mono"><span class="status-dot"></span> frame-budget <span class="slash">/</span> local preview</span>
+          <button class="copy" data-copy="manifest">Copy mod.toml</button>
+        </div>
+        <div class="wiring">
+          <div class="node">
+            <p class="mono">01 · Trigger</p>
+            <h3>frame.tick</h3>
+            <label for="sample">Sample <output id="sample-output" for="sample">24 ms</output></label>
+            <input id="sample" type="range" min="1" max="64" step="1" value="24" />
+          </div>
+          <div class="wire" aria-hidden="true"></div>
+          <div class="node">
+            <p class="mono">02 · Predicate</p>
+            <h3>data.ms ≥ <span id="threshold">16</span></h3>
+            <label for="budget">Budget <output id="budget-output" for="budget">16 ms</output></label>
+            <input id="budget" type="range" min="1" max="64" step="1" value="16" />
+          </div>
+          <div class="wire" aria-hidden="true"></div>
+          <div class="node action">
+            <p class="mono">03 · Publish</p>
+            <h3>frame.slow</h3>
+            <p id="result" role="status">Pass · 24 ms</p>
+          </div>
+        </div>
+        <details>
+          <summary>View generated mod.toml</summary>
+          <pre><code id="manifest">[mod]
+id = "frame-budget"
+version = "1.0.0"
+schema = 3
+targets = ["chrome"]
+capabilities = ["bus"]
+
+[rules.alert]
+trigger = "bus.frame.tick"
+predicate = "data.ms &gt;= 16"
+action = "bus.publish"
+args = '{"topic":"frame.slow"}'</code></pre>
+        </details>
+      </div>
+      <p class="note">This preview runs in your browser. In a live session, supply <code>frame.tick</code> events with a numeric <code>ms</code> field. The rule forwards the original payload.</p>
+    </section>
+
+    <section class="band" id="showcase" aria-labelledby="showcase-heading">
+      <div class="wrap section">
+        <p class="eyebrow">03 <span class="slash">/</span> Showcase</p>
+        <div class="section-head">
+          <h2 id="showcase-heading">Four live demos.</h2>
+          <p>Run a launcher from the repository root in PowerShell on Windows. The browser demos need Chrome.</p>
+        </div>
+        <div class="gallery">
+          <article>
+            <div class="art sunset">
+              <svg viewBox="0 0 460 192" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="An original runner leaps through a desert sunset with three trailing echoes">
+                <defs>
+                  <g id="runner">
+                    <path d="M-15 0-2-3 5-13 16-11 20-4 13 1 5 1 0 9-7 9-12 5Z" fill="currentColor"/>
+                    <path d="M-6 7-12 14H-17M0 7 8 12 4 17" fill="none" stroke="currentColor" stroke-width="3"/>
+                    <circle cx="11" cy="-7" r="1.7" fill="#241433"/>
+                    <path d="M2-3 -11-5 -18-10" stroke="#ff8052" stroke-width="3" fill="none"/>
+                  </g>
+                </defs>
+                <circle cx="305" cy="98" r="64" fill="#ffbc74"/>
+                <path d="M0 50 52 72 107 78 136 116 222 126 242 111 308 97 347 58 394 33 440 36 460 22V192H0" fill="#a14353"/>
+                <path d="M0 107 38 104 52 69 82 67 106 126 150 123 224 148 270 136 333 133 400 92 433 88 460 107V192H0" fill="#602f49"/>
+                <path d="M0 143H460V192H0Z" fill="#291d36"/>
+                <path d="M0 143H460M64 154h55m10 0h5m189 12h74M32 173h47" stroke="#f4a074" opacity=".8"/>
+                <path d="M330 145v-39m0 22h-10v-12m10 4h10v-11" fill="none" stroke="#24192d" stroke-width="6" stroke-linecap="round"/>
+                <g color="#fff8ca" transform="translate(250 90) scale(1.55)">
+                  <use href="#runner" x="-64" y="14" opacity=".12"/>
+                  <use href="#runner" x="-42" y="5" opacity=".25"/>
+                  <use href="#runner" x="-21" opacity=".48"/>
+                  <use href="#runner" y="3"/>
+                </g>
+                <g fill="#fff7da"><path d="M26 26v16l-10-8zm13 0v16l-10-8z"/><text x="49" y="39">−3.0 s</text></g>
+              </svg>
+            </div>
+            <div class="caption">
+              <a class="demo-name" href="https://github.com/datphalm/Voodoo/tree/main/mods/dino-multiverse">Dino Multiverse <span aria-hidden="true">↗</span></a>
+              <p>Rewind a crash by three seconds. Try the original offline runner or use the adapter for Chrome Dino.</p>
+              <button class="copy" data-demo="dino">Copy launcher</button>
+            </div>
+          </article>
+          <article>
+            <div class="art paper">
+              <svg viewBox="0 0 460 192" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two named cursors on one text document">
+                <g transform="translate(82 23) rotate(-3 152 79)">
+                  <rect width="302" height="195" rx="9" fill="#e6f0e5"/>
+                  <path d="M0 28h302" stroke="#b1c8c5"/>
+                  <g fill="#638683"><circle cx="15" cy="14" r="3"/><circle cx="26" cy="14" r="3"/><circle cx="37" cy="14" r="3"/></g>
+                  <g stroke="#7c9895" stroke-width="6"><path d="M21 52h122m-122 18h217M21 88h71m14 0h67M21 106h247M21 124h164m-164 18h57"/></g>
+                  <path d="M89 85h64" stroke="#6865fa" opacity=".4" stroke-width="18"/>
+                </g>
+                <g transform="translate(243 61)">
+                  <path d="M0 0 5 25 11 16 23 15Z" fill="#5848db" stroke="white" stroke-width="1.8"/>
+                  <rect x="14" y="17" width="54" height="24" rx="12" fill="#5848db"/><text x="41" y="33" text-anchor="middle" fill="white">Kit</text>
+                </g>
+                <g transform="translate(163 118)">
+                  <path d="M0 0 5 25 11 16 23 15Z" fill="#064c38" stroke="white" stroke-width="1.8"/>
+                  <rect x="14" y="17" width="59" height="24" rx="12" fill="#064c38"/><text x="43" y="33" text-anchor="middle" fill="white">Jun</text>
+                </g>
+              </svg>
+            </div>
+            <div class="caption">
+              <a class="demo-name" href="https://github.com/datphalm/Voodoo/tree/main/mods/notepad-multiplayer">Notepad Multiplayer <span aria-hidden="true">↗</span></a>
+              <p>Share a test document over a relay. A transparent layer shows where the other participant is editing.</p>
+              <button class="copy" data-demo="notepad-coop">Copy launcher</button>
+            </div>
+          </article>
+          <article>
+            <div class="art shader">
+              <svg viewBox="0 0 460 192" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A faceted mesh split between shaded and wireframe rendering">
+                <defs>
+                  <g id="mesh">
+                    <path d="M143 84 185 31 249 14 304 52 322 113 277 166 212 179 157 145Z"/>
+                    <path d="M143 84 210 67 185 31 269 58 249 14 210 67 273 127 304 52 269 58 322 113 273 127 277 166 206 130 212 179 273 127 269 58 210 67 206 130 143 84 185 31M157 145 206 130 273 127M157 145 210 67"/>
+                  </g>
+                  <clipPath id="half"><rect width="230" height="192"/></clipPath>
+                </defs>
+                <g fill="none" stroke="#80d7f8" opacity=".38">
+                  <ellipse cx="232" cy="95" rx="194" ry="51" transform="rotate(-13 232 95)"/>
+                  <ellipse cx="232" cy="95" rx="194" ry="51" transform="rotate(13 232 95)"/>
+                </g>
+                <use href="#mesh" fill="#16293b" stroke="#5aebf5" stroke-width="1.7" fill-opacity=".25"/>
+                <g clip-path="url(#half)">
+                  <use href="#mesh" fill="#6a69ef" stroke="#aaa0ff"/>
+                  <path d="M143 84 210 67 185 31Z" fill="#dcbbff"/><path d="M143 84 206 130 210 67Z" fill="#bd8dfa"/>
+                  <path d="M143 84 157 145 206 130Z" fill="#8f73fa"/><path d="M157 145 206 130 212 179Z" fill="#3c46c6"/>
+                  <path d="M210 67 249 14 185 31Z" fill="#fcd4f2"/><path d="M210 67 206 130 273 127Z" fill="#9a7cf7"/>
+                </g>
+                <path d="M230 0V192" stroke="#f9ffff" stroke-width="1.5"/>
+                <g text-anchor="middle" fill="#d6faff"><text x="64" y="33">SHADED</text><text x="389" y="33">X-RAY</text></g>
+              </svg>
+            </div>
+            <div class="caption">
+              <a class="demo-name" href="https://github.com/datphalm/Voodoo/tree/main/mods/canvas-xray-shader">Canvas X-Ray <span aria-hidden="true">↗</span></a>
+              <p>Inspect a WebGL program, adjust a uniform, and switch between X-Ray, wireframe, and CRT passes.</p>
+              <button class="copy" data-demo="shader-xray">Copy launcher</button>
+            </div>
+          </article>
+          <article>
+            <div class="art portal">
+              <svg viewBox="0 0 460 192" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A selected region from one window docked inside another">
+                <defs><g id="scope">
+                  <rect width="130" height="60" rx="3" fill="#24340e"/>
+                  <path d="M0 21h130M0 41h130M32 0v60m33 0V0m33 0v60" stroke="#58712c" stroke-width=".7"/>
+                  <path d="M0 38H12L17 26 23 43 31 32H50L58 10 65 49 74 22 79 33H95L101 16 114 39 120 35H130" fill="none" stroke="#cbfe68" stroke-width="2"/>
+                </g></defs>
+                <rect x="42" y="26" width="234" height="136" rx="6" fill="#14201a" stroke="#8caa63"/>
+                <path d="M42 46h234M91 46v116" stroke="#6d844f"/><path d="M57 64h18m-18 13h18m-18 13h12m-12 13h21" stroke="#8ea763" stroke-width="4"/>
+                <use href="#scope" x="111" y="65"/>
+                <path d="M108 78V62h18m100 0h18v16m0 34v16h-18m-100 0h-18v-16" stroke="#daf899" stroke-width="2" fill="none"/>
+                <path d="M244 62 316 37M244 128l72 16" stroke="#b3d465" stroke-dasharray="3 4"/>
+                <g transform="translate(251 66)">
+                  <rect width="179" height="113" rx="8" fill="#111812" stroke="#dcf78a" stroke-width="1.5"/>
+                  <circle cx="13" cy="12" r="3" fill="#c8fb57"/><text x="24" y="17" fill="#dbf59f">PORTAL</text>
+                  <use href="#scope" transform="translate(8 29) scale(1.25)"/>
+                </g>
+              </svg>
+            </div>
+            <div class="caption">
+              <a class="demo-name" href="https://github.com/datphalm/Voodoo/tree/main/mods/window-portal">Window Portal <span aria-hidden="true">↗</span></a>
+              <p>Crop a live window into a floating DWM thumbnail. Move the destination window and the portal follows.</p>
+              <button class="copy" data-demo="window-portal">Copy launcher</button>
+            </div>
+          </article>
+        </div>
+        <p id="copy-message" role="status"></p>
+        <pre id="manual-copy" hidden="hidden"></pre>
+      </div>
+    </section>
+
+    <section id="compare" class="wrap section" aria-labelledby="compare-heading">
+      <p class="eyebrow">04 <span class="slash">/</span> Comparison</p>
+      <h2 id="compare-heading">Choose by task.</h2>
+      <table>
+        <caption>Each project links to its own documentation.</caption>
+        <thead><tr><th>Project</th><th>What you work with</th><th>Typical task</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><a href="https://github.com/microsoft/playwright-mcp">Playwright MCP ↗</a></th><td>Browser pages and accessibility snapshots</td><td>Exercise a form or navigation flow.</td></tr>
+          <tr><th scope="row"><a href="https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md">Chrome DevTools MCP ↗</a></th><td>Chrome debugging tools</td><td>Inspect a request or record a performance trace.</td></tr>
+          <tr><th scope="row"><a href="https://windhawk.net/">Windhawk ↗</a></th><td>Windows programs and source-visible mods</td><td>Customize the behavior of the taskbar.</td></tr>
+          <tr><th scope="row"><a href="https://universal-modder.dev/">universal-modder ↗</a></th><td>PC games, agent skills, and engine playbooks</td><td>Build a game-specific mod with an agent.</td></tr>
+          <tr><th scope="row"><a href="https://github.com/datphalm/Voodoo">Voodoo ↗</a></th><td>Browser pages, native controls, and driver state</td><td>Connect events across apps and roll back a mod.</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#main"><img width="26" height="26" src="assets/mark.svg" alt="" />Voodoo</a>
+    <p>Use on systems and apps you have permission to modify.</p>
+    <a href="VDP_V1_SPEC.md">VDP v1 spec ↗</a>
+    <a href="https://github.com/datphalm/Voodoo">Source ↗</a>
+  </footer>
+</body>
+</html>
