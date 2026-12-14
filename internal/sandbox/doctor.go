@@ -11,8 +11,8 @@ import (
 const redacted = "[redacted]"
 
 var (
-	fieldSecret = regexp.MustCompile("(?i)(token|cookie|secret|authorization|password|passwd|credential|privatekey|apikey|accesskey|signature|bearer|sessionid|clientkey|passphrase|authkey|connectionstring|debuggerurl|browserwsurl|^auth$|^sid$|^key$)")
-	textSecret  = regexp.MustCompile("(?i)(bearer|basic|digest)\\s+[^\\s]+|(?:token|cookie|secret|auth(?:orization)?|pass(?:word|wd|phrase)|credential|private[-_ ]?key|api[-_ ]?key|access[-_ ]?key|signature|session[-_ ]?id|[?&](?:key|sid|sig)|/devtools/(?:browser|page))\\W{1,8}\\S|://[^/\\s]*@|[a-f0-9]{32,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+	fieldSecret = regexp.MustCompile("(?i)(token|cookie|secret|authorization|password|passwd|credential|privatekey|apikey|accesskey|signature|bearer|sessionid|clientkey|passphrase|authkey|connectionstring|debuggerurl|browserwsurl|secwebsocketprotocol|ticket|^x?auth$|^sid$|^sig$|^key$)")
+	textSecret  = regexp.MustCompile("(?i)v1\\.[a-z0-9_-]{43}|(?:voodoo\\.v1,|sec-websocket-protocol:)|(?:bearer|basic|digest)\\s+[^\\s]+|(?:token|cookie|secret|auth(?:orization)?|pass(?:word|wd|phrase)|credential|private[-_ ]?key|api[-_ ]?key|access[-_ ]?key|signature|ticket|session[-_ ]?id|[?&](?:key|sid|sig|code)|/devtools/(?:browser|page))\\W{1,8}\\S|://[^/\\s]*@|[a-f0-9]{32,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.|-----BEGIN [A-Z ]*PRIVATE KEY-----")
 )
 
 func plainSafe(s string) bool {

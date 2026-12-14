@@ -8,11 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
 
+	"voodoo/internal/sandbox"
 	"voodoo/internal/target"
 )
 
@@ -391,7 +391,7 @@ func captureSessionEvents(ctx context.Context, client *CDPClient, sid string, du
 					URL:             redactURL(p.Request.URL),
 					Type:            p.Type,
 					ReqHeaders:      compactHeaders(p.Request.Headers),
-					PostDataPreview: truncatePreview(p.Request.PostData, maxBodyPreviewRunes),
+					PostDataPreview: truncatePreview(sandbox.Redact(p.Request.PostData), maxBodyPreviewRunes),
 				},
 			}
 			httpByID[p.RequestID] = tr
@@ -471,7 +471,7 @@ func captureSessionEvents(ctx context.Context, client *CDPClient, sid string, du
 			if p.Canceled && p.ErrorText == "" {
 				tr.ex.Error = "canceled"
 			} else {
-				tr.ex.Error = p.ErrorText
+				tr.ex.Error = sandbox.Redact(p.ErrorText)
 			}
 
 		case "Network.webSocketCreated":
@@ -540,7 +540,7 @@ func captureSessionEvents(ctx context.Context, client *CDPClient, sid string, du
 			}
 			appendConsole(target.ConsoleEntry{
 				Level:  p.Type,
-				Text:   truncatePreview(strings.Join(parts, " "), 320),
+				Text:   truncatePreview(sandbox.Redact(strings.Join(parts, " ")), 320),
 				Source: formatCallFrame(p.StackTrace),
 				Time:   now,
 			})
@@ -571,7 +571,7 @@ func captureSessionEvents(ctx context.Context, client *CDPClient, sid string, du
 			}
 			appendConsole(target.ConsoleEntry{
 				Level:  "exception",
-				Text:   truncatePreview(msg, 320),
+				Text:   truncatePreview(sandbox.Redact(msg), 320),
 				Source: src,
 				Time:   now,
 			})
@@ -625,7 +625,7 @@ drain:
 							rawBody = string(dec)
 						}
 					}
-					tr.ex.BodyPreview = truncatePreview(rawBody, maxBodyPreviewRunes)
+					tr.ex.BodyPreview = truncatePreview(sandbox.Redact(rawBody), maxBodyPreviewRunes)
 					fetched++
 				}
 				cancelCall()
@@ -734,15 +734,15 @@ func isTextExchange(reqType, mime string) bool {
 
 func summarizeWSFrame(opcode int, payload string) (int, string) {
 	if opcode == 1 {
-		return len(payload), truncatePreview(payload, maxBodyPreviewRunes)
+		return len(payload), truncatePreview(sandbox.Redact(payload), maxBodyPreviewRunes)
 	}
 	raw, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
-		return len(payload), truncatePreview(payload, maxBodyPreviewRunes)
+		return len(payload), truncatePreview(sandbox.Redact(payload), maxBodyPreviewRunes)
 	}
 	tokens := extractPrintableTokens(raw, 4, 6)
 	if len(tokens) > 0 {
-		return len(raw), fmt.Sprintf("[binary %dB] %s", len(raw), truncatePreview(strings.Join(tokens, ", "), maxBodyPreviewRunes-24))
+		return len(raw), fmt.Sprintf("[binary %dB] %s", len(raw), truncatePreview(sandbox.Redact(strings.Join(tokens, ", ")), maxBodyPreviewRunes-24))
 	}
 	n := len(raw)
 	if n > 24 {
@@ -774,58 +774,12 @@ func extractPrintableTokens(data []byte, minLen, maxTokens int) []string {
 	return tokens
 }
 
-func redactURL(raw string) string {
-	if raw == "" || !strings.ContainsAny(raw, "?#") {
-		return raw
-	}
-	mainPart, frag, hasFrag := strings.Cut(raw, "#")
-	if base, q, hasQ := strings.Cut(mainPart, "?"); hasQ {
-		mainPart = base + "?" + redactQueryPairs(q)
-	}
-	if hasFrag && strings.Contains(frag, "=") {
-		frag = redactQueryPairs(frag)
-	}
-	if hasFrag {
-		return mainPart + "#" + frag
-	}
-	return mainPart
-}
+func redactURL(raw string) string { return sandbox.RedactURL(raw) }
 
-func redactQueryPairs(rawQuery string) string {
-	parts := strings.Split(rawQuery, "&")
-	changed := false
-	for i, part := range parts {
-		k, _, hasEq := strings.Cut(part, "=")
-		if !hasEq {
-			continue
-		}
-		decodedKey, err := url.QueryUnescape(k)
-		if err != nil {
-			decodedKey = k
-		}
-		if isSensitiveParam(decodedKey) {
-			parts[i] = k + "=<redacted>"
-			changed = true
-		}
-	}
-	if !changed {
-		return rawQuery
-	}
-	return strings.Join(parts, "&")
-}
-
-func isSensitiveParam(key string) bool {
-	lower := strings.ToLower(strings.TrimSpace(key))
-	switch lower {
-	case "auth", "apikey", "key", "sig", "signature", "passwd":
-		return true
-	}
-	return strings.Contains(lower, "token") || strings.Contains(lower, "secret") ||
-		strings.Contains(lower, "api_key") || strings.Contains(lower, "password")
-}
+func redactQueryPairs(query string) string { return sandbox.RedactQuery(query) }
 
 func isSensitiveHeader(lowerName string) bool {
-	return strings.Contains(lowerName, "token") || strings.Contains(lowerName, "secret") ||
+	return lowerName == "sec-websocket-protocol" || strings.Contains(lowerName, "signature") || strings.Contains(lowerName, "token") || strings.Contains(lowerName, "secret") ||
 		strings.Contains(lowerName, "cookie") || strings.Contains(lowerName, "auth") ||
 		strings.Contains(lowerName, "key")
 }

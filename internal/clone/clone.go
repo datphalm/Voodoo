@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"voodoo/internal/sandbox"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
 )
@@ -354,53 +355,9 @@ func stripDOMNode(n *target.DOMNode) *target.DOMNode {
 	return out
 }
 
-func redactURL(raw string) string {
-	if raw == "" || !strings.ContainsAny(raw, "?#") {
-		return raw
-	}
-	mainPart, frag, hasFrag := strings.Cut(raw, "#")
-	if base, q, hasQ := strings.Cut(mainPart, "?"); hasQ {
-		mainPart = base + "?" + redactPairs(q)
-	}
-	if hasFrag && strings.Contains(frag, "=") {
-		frag = redactPairs(frag)
-	}
-	if hasFrag {
-		return mainPart + "#" + frag
-	}
-	return mainPart
-}
+func redactURL(raw string) string { return sandbox.RedactURL(raw) }
 
-func redactPairs(rawQuery string) string {
-	parts := strings.Split(rawQuery, "&")
-	changed := false
-	for i, part := range parts {
-		k, v, hasEq := strings.Cut(part, "=")
-		if !hasEq {
-			continue
-		}
-		dk, err := url.QueryUnescape(k)
-		if err != nil {
-			dk = k
-		}
-		lower := strings.ToLower(strings.TrimSpace(dk))
-		sensitive := false
-		for _, word := range []string{"token", "secret", "key", "auth", "pass", "sig", "ticket", "code", "session", "nonce", "jwt", "bearer"} {
-			if strings.Contains(lower, word) {
-				sensitive = true
-				break
-			}
-		}
-		if sensitive || (len(v) > 48 && !strings.Contains(v, " ")) {
-			parts[i] = k + "=<redacted>"
-			changed = true
-		}
-	}
-	if !changed {
-		return rawQuery
-	}
-	return strings.Join(parts, "&")
-}
+func redactPairs(query string) string { return sandbox.RedactQuery(query) }
 
 func renderHTML(bp Blueprint, compactJSON string) string {
 	safeJSON := strings.ReplaceAll(compactJSON, "</", "<\\/")
