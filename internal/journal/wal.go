@@ -490,6 +490,35 @@ func (s WALStore) Release(ctx context.Context, id string) error {
 	return s.append(ctx, Release, ResourceClaim{ID: id})
 }
 
+// LockPatches serializes offline installation changes across CLI processes.
+// The WAL lock alone covers individual records, not the file replacements
+// between them. Close the returned handle after publishing or rolling back.
+func (s WALStore) LockPatches(ctx context.Context) (*os.File, error) {
+	l, err := s.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer l.close()
+	return l.lockPatches()
+}
+
+func (l *ledger) lockPatches() (*os.File, error) {
+	f, err := privateFile(l.root, "journal.patches", false)
+	if err != nil {
+		return nil, err
+	}
+	// Never wait while holding the WAL. A patch writer needs it to commit.
+	locked, err := tryLock(f)
+	if !locked {
+		f.Close()
+		if err == nil {
+			err = errors.New("journal: installation change in progress")
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
 // Verify checks a stable snapshot without creating, repairing or replaying
 // anything. An unused store returns an error matching os.ErrNotExist. A store
 // with only one of the log/key pair is incomplete, not unused.
@@ -539,6 +568,13 @@ func (s WALStore) Recover(ctx context.Context) (RecoveryReport, error) {
 	report.Corrupt = corrupt
 	if err != nil || l.size == 0 {
 		return report, err
+	}
+	if slices.ContainsFunc(entries, func(e WALEntry) bool { return e.Resource.Kind == "asar" }) {
+		lock, err := l.lockPatches()
+		if err != nil {
+			return report, err
+		}
+		defer lock.Close()
 	}
 	// An orphaned driver may be running its own EOF rollback, and a keeper
 	// may still install scripts. Stop both before replaying their receipts.

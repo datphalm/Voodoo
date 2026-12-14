@@ -23,6 +23,12 @@ type patchReceipt struct {
 func patchID(path string) string { return "asar-" + cdp.SHA256([]byte(filepath.Clean(path))) }
 
 func commitPatch(ctx context.Context, rec target.PatchRecord, replace func() error) error {
+	wal := journal.Default()
+	lock, err := wal.LockPatches(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	r := patchReceipt{PatchRecord: rec, Previous: rec.OrigSHA256}
 	if old, ok := target.LoadPatches()[rec.AppID]; ok {
 		if old.TargetPath != rec.TargetPath || old.OrigSHA256 != rec.OrigSHA256 {
@@ -43,7 +49,6 @@ func commitPatch(ctx context.Context, rec target.PatchRecord, replace func() err
 	if err != nil {
 		return err
 	}
-	wal := journal.Default()
 	id := patchID(rec.TargetPath)
 	if err = wal.Claim(ctx, journal.ResourceClaim{ID: id, Kind: "asar", Target: rec.AppID, Receipt: data}); err != nil {
 		return err

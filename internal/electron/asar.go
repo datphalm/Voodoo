@@ -191,6 +191,11 @@ func (d *Driver) Undo(ctx context.Context, app target.App, opts target.UndoOptio
 	if rec.BackupPath != "" {
 		_, statErr := os.Lstat(rec.BackupPath)
 		if statErr == nil || recorded {
+			lock, err := journal.Default().LockPatches(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer lock.Close()
 			receipt, err := undoReceipt(ctx, rec, recorded)
 			if err != nil {
 				return nil, err

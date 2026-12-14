@@ -69,6 +69,36 @@ func TestUndoAfterMissingPatchIndexAuthenticatesBackup(t *testing.T) {
 	}
 }
 
+func TestRecoveryCannotInterleaveInstallation(t *testing.T) {
+	dir := privateData(t)
+	path := filepath.Join(dir, "package.json")
+	before, after := []byte("before"), []byte("after")
+	put(t, path, before)
+	rec := target.PatchRecord{AppID: "fixture", TargetPath: path, BackupPath: path + ".orig.bak", OrigSHA256: cdp.SHA256(before), PatchedSHA256: cdp.SHA256(after)}
+	ctx := t.Context()
+	wal := journal.Default()
+	wal.Restore = RecoverPatch
+	err := commitPatch(ctx, rec, func() error {
+		if _, err := wal.Recover(ctx); err == nil {
+			t.Fatal("recovered a transaction still in progress")
+		}
+		if err := commitPatch(ctx, rec, func() error { t.Fatal("competing patch"); return nil }); err == nil {
+			t.Fatal("overwrote another writer's claim")
+		}
+		put(t, path, after)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report, err := wal.Recover(ctx); err != nil || len(report.Recovered) != 1 {
+		t.Fatal("writer lock outlived transaction", report, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, before) {
+		t.Fatal("lost original", err)
+	}
+}
+
 func TestBackupPublicationCannotClobber(t *testing.T) {
 	dir := privateData(t)
 	path := filepath.Join(dir, "package.json")
