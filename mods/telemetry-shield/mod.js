@@ -1,7 +1,5 @@
 const RULES = [
   { tag: "science", re: /\/api\/v\d+\/(science|track)\b/i },
-  { tag: "sentry-ipc", re: /^sentry-ipc:/i },
-  { tag: "sentry", re: /sentry\.io\//i },
   { tag: "error-proxy", re: /\/error-reporting-proxy\b/i }
 ];
 
@@ -18,10 +16,12 @@ function el(tag, cls, text) {
 }
 
 function matchRule(rawUrl) {
-  const s = String(rawUrl || "");
-  for (let i = 0; i < RULES.length; i++) {
-    if (RULES[i].re.test(s)) return RULES[i].tag;
-  }
+  let url;
+  try { url = new URL(rawUrl, location.href); } catch { return ""; }
+  if (url.protocol === "sentry-ipc:") return "sentry-ipc";
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+  if (/(^|\.)sentry\.io$/i.test(url.hostname)) return "sentry";
+  for (const rule of RULES) if (rule.re.test(url.pathname)) return rule.tag;
   return "";
 }
 
@@ -66,6 +66,8 @@ root.appendChild(pill);
 root.appendChild(panel);
 
 function render() {
+  if (voodoo.signal.aborted) return;
+  if (!root.isConnected) document.body?.append(root);
   root.setAttribute("data-blocked-count", String(blockedCount));
   root.setAttribute("data-paused", paused ? "true" : "false");
   pill.classList.toggle("paused", paused);
@@ -81,26 +83,28 @@ function render() {
 
 function recordBlocked(method, url, tag) {
   blockedCount++;
-  const short = String(url || "").split("?")[0].slice(0, 96);
+  // Never put userinfo, application paths, query strings or fragments in the HUD.
+  let short = "";
+  try { short = new URL(url, location.href).origin.slice(0,96); } catch {}
   logs.unshift({ time: new Date().toLocaleTimeString(), method: method || "POST", tag: tag, url: short });
   if (logs.length > 25) logs.length = 25;
   render();
 }
 
-voodoo.net.interceptFetch(
+voodoo.onCleanup(voodoo.net.interceptFetch(
   function (url) { return matchRule(url) !== ""; },
   function (ctx) {
     if (paused) return ctx.proceed();
     recordBlocked(ctx.method, ctx.url, matchRule(ctx.url));
     return ctx.respond(null, { status: 204, statusText: "No Content" });
   }
-);
+));
 
 if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
   voodoo.patch(navigator, "sendBeacon", function (orig) {
     return function (url, data) {
       const tag = matchRule(url);
-      if (!paused && tag) {
+      if (!voodoo.signal.aborted && !paused && tag) {
         recordBlocked("BEACON", url, tag);
         return true;
       }
@@ -110,35 +114,64 @@ if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "functio
 }
 
 if (typeof XMLHttpRequest !== "undefined" && XMLHttpRequest.prototype) {
-  voodoo.patch(XMLHttpRequest.prototype, "open", function (origOpen) {
-    return function (method, url) {
-      this.__vsProbe = { method: String(method || "GET").toUpperCase(), url: String(url || ""), tag: matchRule(url) };
-      return origOpen.apply(this, arguments);
-    };
+  const probes = new WeakMap(), completed = new Set();
+  const fields = [["readyState", () => 4], ["status", () => 204]];
+  function release(xhr) {
+    const probe = probes.get(xhr);
+    probes.delete(xhr);
+    if (!probe?.ref) return;
+    completed.delete(probe.ref);
+    for (const [key,get] of fields) {
+      if (Object.getOwnPropertyDescriptor(xhr,key)?.get === get) delete xhr[key];
+    }
+  }
+  voodoo.onCleanup(() => {
+    for (const ref of completed) {
+      const xhr = ref.deref();
+      if (xhr) release(xhr);
+    }
+    completed.clear();
   });
-  voodoo.patch(XMLHttpRequest.prototype, "send", function (origSend) {
-    return function () {
-      const probe = this.__vsProbe;
-      if (!paused && probe && probe.tag) {
-        recordBlocked("XHR " + probe.method, probe.url, probe.tag);
-        const xhr = this;
-        Promise.resolve().then(function () {
-          try {
-            Object.defineProperty(xhr, "readyState", { value: 4, configurable: true });
-            Object.defineProperty(xhr, "status", { value: 204, configurable: true });
-            xhr.dispatchEvent(new Event("readystatechange"));
-            xhr.dispatchEvent(new Event("load"));
-            xhr.dispatchEvent(new Event("loadend"));
-          } catch (_) {}
-        });
-        return;
-      }
-      return origSend.apply(this, arguments);
-    };
+  voodoo.patch(XMLHttpRequest.prototype, "open", orig => function(method, url) {
+    release(this);
+    const result = orig.apply(this, arguments);
+    const tag = matchRule(url);
+    if (tag) probes.set(this, {method:String(method).toUpperCase(), url:new URL(url,location.href).origin, tag});
+    return result;
+  });
+  voodoo.patch(XMLHttpRequest.prototype, "abort", orig => function() {
+    release(this);
+    return orig.apply(this, arguments);
+  });
+  voodoo.patch(XMLHttpRequest.prototype, "send", orig => function() {
+    const probe = probes.get(this);
+    if (voodoo.signal.aborted || paused || !probe) return orig.apply(this, arguments);
+    if (probe.sent) return;
+    probe.sent = true;
+    recordBlocked("XHR " + probe.method, probe.url, probe.tag);
+    const current = () => !voodoo.signal.aborted && probes.get(this) === probe;
+    Promise.resolve().then(() => {
+      if (!current()) return;
+      // Keep the completion visible until reopen or teardown without retaining
+      // requests (which can contain large responses) for the lifetime of a tab.
+      if (completed.size % 64 === 0) for (const ref of completed) if (!ref.deref()) completed.delete(ref);
+      probe.ref = new WeakRef(this);
+      completed.add(probe.ref);
+      try {
+        for (const [key,get] of fields) {
+          if (!Object.hasOwn(this,key)) Object.defineProperty(this,key,{get,configurable:true});
+        }
+        for (const name of ["readystatechange","load","loadend"]) {
+          if (current()) this.dispatchEvent(new Event(name));
+        }
+      } catch { release(this); }
+    });
   });
 }
 
-pill.addEventListener("click", function () { expanded = !expanded; panel.classList.toggle("open", expanded); });
-toggleBtn.addEventListener("click", function () { paused = !paused; render(); });
-clearBtn.addEventListener("click", function () { logs.length = 0; render(); });
+voodoo.listen(pill,"click", () => { expanded = !expanded; panel.classList.toggle("open", expanded); });
+voodoo.listen(toggleBtn,"click", () => { paused = !paused; render(); });
+voodoo.listen(clearBtn,"click", () => { logs.length = 0; render(); });
+voodoo.listen(window,"popstate",render);
+voodoo.listen(window,"pageshow",render);
 render();
