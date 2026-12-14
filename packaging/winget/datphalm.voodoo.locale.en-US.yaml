@@ -1,0 +1,13 @@
+PackageIdentifier: datphalm.voodoo
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: datphalm
+PublisherUrl: https://github.com/datphalm
+PublisherSupportUrl: https://github.com/datphalm/Voodoo/issues
+PackageName: voodoo
+PackageUrl: https://github.com/datphalm/Voodoo
+License: License not specified
+ShortDescription: Inspect running apps and apply reversible runtime mods.
+ReleaseNotesUrl: https://github.com/datphalm/Voodoo/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

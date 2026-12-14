@@ -1,0 +1,19 @@
+{
+    "version": "@VERSION@",
+    "description": "Inspect running apps and apply reversible runtime mods.",
+    "homepage": "https://github.com/datphalm/Voodoo",
+    "license": "Unknown",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/datphalm/Voodoo/releases/download/v@VERSION@/voodoo-windows-amd64.zip",
+            "hash": "@WINDOWS_AMD64@"
+        }
+    },
+    "bin": [
+        "voodoo.exe",
+        "voodoo-driver-android.exe",
+        "voodoo-driver-audio.exe",
+        "voodoo-driver-fsclip.exe",
+        "voodoo-driver-sysmon.exe"
+    ]
+}
