@@ -2,6 +2,7 @@
 package vdp
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json/jsontext"
@@ -20,23 +21,20 @@ const MaxFrame = 1 << 20
 type Object = map[string]any
 type Handler func(method string, params Object) (any, error)
 
-var Invalid = errors.New("invalid parameters")
-var Unsupported = errors.New("unsupported method")
+var Invalid, Unsupported = errors.New("invalid parameters"), errors.New("unsupported method")
 
 type request struct {
 	Version string         `json:"jsonrpc"`
 	ID      jsontext.Value `json:"id"`
 	Method  string         `json:"method"`
-	Params  Object         `json:"params"`
+	Params  jsontext.Value `json:"params"`
 }
 
-func read(r io.Reader) (request, error) {
-	var req request
-	var header [4]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
+func read(r io.Reader) (req request, err error) {
+	var n uint32
+	if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
 		return req, err
 	}
-	n := binary.LittleEndian.Uint32(header[:])
 	if n == 0 || n > MaxFrame {
 		return req, errors.New("invalid frame size")
 	}
@@ -44,12 +42,10 @@ func read(r io.Reader) (request, error) {
 	if _, err := io.ReadFull(r, data); err != nil {
 		return req, io.ErrUnexpectedEOF
 	}
-	if err := json.Unmarshal(data, &req, json.RejectUnknownMembers(true)); err != nil {
-		return req, err
-	}
-	_, err := strconv.ParseInt(string(req.ID), 10, 64)
-	if req.Version != "2.0" || len(req.ID) > 128 || err != nil && req.ID.Kind() != '"' ||
-		len(req.Method) == 0 || len(req.Method) > 128 || strings.TrimSpace(req.Method) != req.Method || req.Params == nil {
+	err = json.Unmarshal(data, &req, json.RejectUnknownMembers(true))
+	_, idErr := strconv.ParseInt(string(req.ID), 10, 64)
+	if err != nil || req.Version != "2.0" || len(req.ID) > 128 || idErr != nil && req.ID.Kind() != '"' ||
+		len(req.Method) == 0 || len(req.Method) > 128 || strings.TrimSpace(req.Method) != req.Method || req.Params.Kind() != '{' {
 		return req, errors.New("invalid request")
 	}
 	return req, nil
@@ -57,24 +53,16 @@ func read(r io.Reader) (request, error) {
 
 func send(w io.Writer, frame Object) error {
 	frame["jsonrpc"] = "2.0"
-	b, err := json.Marshal(frame)
-	if err != nil {
+	buf := bytes.NewBuffer(make([]byte, 4))
+	if err := json.MarshalWrite(buf, frame, jsontext.PreserveRawStrings(true)); err != nil {
 		return err
 	}
-	if len(b) > MaxFrame {
+	if buf.Len()-4 > MaxFrame {
 		return errors.New("reply too large")
 	}
-	h := binary.LittleEndian.AppendUint32(nil, uint32(len(b)))
-	for _, part := range [][]byte{h, b} {
-		n, err := w.Write(part)
-		if err != nil {
-			return err
-		}
-		if n != len(part) {
-			return io.ErrShortWrite
-		}
-	}
-	return nil
+	binary.LittleEndian.PutUint32(buf.Bytes(), uint32(buf.Len()-4))
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 // Emit runs on the handler's goroutine so replies and notifications cannot interleave.
@@ -121,20 +109,32 @@ func Serve(r io.Reader, w io.Writer, name string, methods []string, handle Handl
 		var result any
 		switch {
 		case !ready:
-			p := req.Params
-			supplied, _ := p["token"].(string)
-			if req.Method != "vdp.hello" || len(p) != 3 || p["version"] != float64(1) || p["session"] != session ||
-				subtle.ConstantTimeCompare([]byte(token), []byte(supplied)) != 1 {
+			var p struct {
+				Version int    `json:"version"`
+				Session string `json:"session"`
+				Token   string `json:"token"`
+			}
+			if req.Method != "vdp.hello" || json.Unmarshal(req.Params, &p, json.RejectUnknownMembers(true)) != nil ||
+				p.Version != 1 || p.Session != session || subtle.ConstantTimeCompare([]byte(token), []byte(p.Token)) != 1 {
 				reply["error"] = Object{"code": -32001, "message": "unauthorized session"}
 				return errors.Join(errors.New("unauthorized session"), send(w, reply))
 			}
 			ready = true
 			result = Object{"version": 1, "driver": name, "capabilities": caps}
-		case req.Method == "vdp.close":
+		case req.Method == "vdp.close" && json.Unmarshal(req.Params, &struct{}{}, json.RejectUnknownMembers(true)) == nil:
 			ready = false
 			result, err = Object{}, restore()
 		default:
-			result, err = handle(req.Method, req.Params)
+			var p Object
+			var check struct {
+				Expected uint64 `json:"expected"`
+			}
+			if req.Method == "vdp.close" || json.Unmarshal(req.Params, &p) != nil ||
+				req.Method == "state.write" && json.Unmarshal(req.Params, &check) != nil {
+				code, err = -32602, Invalid
+				break
+			}
+			result, err = handle(req.Method, p)
 			if errors.Is(err, Invalid) {
 				code = -32602
 			}

@@ -114,7 +114,13 @@ pub fn text(s: &str) -> Result<String, i32> { Parser(s).string().ok_or(INVALID) 
 
 fn send(out: &mut impl Write, id: &str, reply: Reply) -> io::Result<()> {
     let body = match reply {
-        Ok(result) => format!(r#""result":{result}"#),
+        Ok(result) => {
+            if result.len() > LIMIT { return Err(io::ErrorKind::InvalidData.into()); }
+            let mut p = Parser(&result); p.space();
+            p.value(0).ok_or(io::ErrorKind::InvalidData)?; p.space();
+            if !p.0.is_empty() { return Err(io::ErrorKind::InvalidData.into()); }
+            format!(r#""result":{result}"#)
+        }
         Err(code) => {
             let msg = match code { INVALID => "invalid parameters", UNKNOWN => "unsupported method",
                 -32001 => "unauthorized session", _ => "driver error" };
@@ -176,6 +182,8 @@ pub fn serve(driver: &str, methods: &[&str], mut handle: impl FnMut(&str, &Field
             }
             ready = true;
             send(&mut out,id,Ok(format!(r#"{{"driver":"{driver}","version":1,"capabilities":[{caps}]}}"#)))?;
+        } else if method=="vdp.close" && !p.is_empty() {
+            send(&mut out,id,Err(INVALID))?;
         } else if method=="vdp.close" {
             ready = false;
             let reply = handle(&method,&p);
