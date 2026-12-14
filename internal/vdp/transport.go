@@ -1,17 +1,18 @@
 package vdp
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -30,7 +31,7 @@ func NewSession() (Hello, error) {
 }
 
 func (h Hello) validate() error {
-	if h.Version != Version || len(h.Session) == 0 || len(h.Session) > 128 || len(h.Token) < 16 || len(h.Token) > 512 ||
+	if h.Version != Version || !utf8.ValidString(h.Session) || !utf8.ValidString(h.Token) || len(h.Session) == 0 || len(h.Session) > 128 || len(h.Token) < 16 || len(h.Token) > 512 ||
 		strings.ContainsAny(h.Session+h.Token, "\x00\r\n") {
 		return errors.New("vdp: invalid v1 session credentials")
 	}
@@ -72,7 +73,7 @@ func (s *stream) read() (Frame, error) {
 	}
 	timer := time.AfterFunc(timeout, s.close)
 	defer timer.Stop()
-	if _, err := io.ReadFull(s.r, prefix[1:]); err != nil {
+	if err := readRest(s.r, prefix[1:]); err != nil {
 		return Frame{}, err
 	}
 	return readPayload(s.r, prefix)
@@ -108,7 +109,5 @@ func (s *stream) send(ctx context.Context, f Frame) error {
 }
 
 func decode(data json.RawMessage, v any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	return d.Decode(v)
+	return jsonv2.Unmarshal(data, v, jsonv2.RejectUnknownMembers(true))
 }
