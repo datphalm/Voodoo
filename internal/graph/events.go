@@ -11,9 +11,10 @@ import (
 
 type subscriber struct {
 	Subscription
-	ids   map[NodeID]bool
-	queue chan Event
-	stop  func() bool
+	groups [][]step
+	ids    map[NodeID]bool
+	queue  chan Event
+	stop   func() bool
 }
 
 func (r *Registry) Subscribe(ctx context.Context, filter Subscription) (<-chan Event, error) {
@@ -28,7 +29,9 @@ func (r *Registry) Subscribe(ctx context.Context, filter Subscription) (<-chan E
 		s.Selector.Attributes[k] = bytes.Clone(v)
 	}
 	if s.filtered() {
-		if _, err := parseSelector(filter.Selector.CSS); err != nil {
+		var err error
+		s.groups, err = parseSelector(filter.Selector.CSS)
+		if err != nil {
 			return nil, err
 		}
 		if _, err := r.Refresh(ctx); err != nil {
@@ -70,7 +73,22 @@ func (s *subscriber) updateIDs(snapshot map[NodeID]Node) {
 	if !s.filtered() {
 		return
 	}
-	matches, _ := Filter(slices.Collect(maps.Values(snapshot)), s.Selector)
+	// The registry lock is held. A single term needs neither a document
+	// copy nor ancestor traversal. Keep the old ID set intact for diff.
+	if len(s.groups) == 0 || len(s.groups) == 1 && len(s.groups[0]) == 1 {
+		s.ids = make(map[NodeID]bool, len(s.ids))
+		for id, n := range snapshot {
+			if (len(s.groups) == 0 || s.groups[0][0].matches(&n)) && matchesSelector(&n, s.Selector) {
+				s.ids[id] = true
+			}
+		}
+		return
+	}
+	nodes := make([]Node, 0, len(snapshot))
+	for _, n := range snapshot {
+		nodes = append(nodes, n)
+	}
+	matches := filter(nodes, s.Selector, s.groups)
 	s.ids = make(map[NodeID]bool, len(matches))
 	for _, n := range matches {
 		s.ids[n.ID] = true
