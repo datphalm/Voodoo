@@ -31,6 +31,10 @@ var (
 	procGetExtendedTcpTable        = iphlpapi.NewProc("GetExtendedTcpTable")
 )
 
+func privateProfileDir(st os.FileInfo) bool {
+	return st.Sys().(*syscall.Win32FileAttributeData).FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+
 func systemRoot() string {
 	if r := os.Getenv("SystemRoot"); r != "" {
 		return r

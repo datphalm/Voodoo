@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,20 @@ type Runtime struct {
 func ListenerPID(port int) int { return Listeners()[port] }
 
 func Launch(ctx context.Context, app target.App, opts target.AttachOptions, userDataDir string, args, extraEnv []string) (*target.AttachResult, error) {
+	return launch(ctx, app, opts, userDataDir, args, extraEnv, false)
+}
+
+// LaunchBrowser keeps the original child handle until the requested tab has
+// been selected. A startup failure must neither publish a stale session nor
+// require looking up a process by a potentially recycled PID.
+func LaunchBrowser(ctx context.Context, app target.App, opts target.AttachOptions, userDataDir string, args []string) (*target.AttachResult, error) {
+	if app.Kind != target.KindChromium || !opts.Isolated {
+		return nil, errors.New("browser launch requires an isolated Chromium profile")
+	}
+	return launch(ctx, app, opts, userDataDir, args, nil, true)
+}
+
+func launch(ctx context.Context, app target.App, opts target.AttachOptions, userDataDir string, args, extraEnv []string, selectTab bool) (*target.AttachResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -45,6 +60,11 @@ func Launch(ctx context.Context, app target.App, opts target.AttachOptions, user
 		switch key {
 		case "user-data-dir", "profile-directory", "remote-debugging-address", "remote-debugging-port", "remote-allow-origins", "remote-debugging-pipe":
 			return nil, fmt.Errorf("reserved launch option %q", key)
+		}
+	}
+	if opts.Isolated && (app.Kind == target.KindChromium || app.Kind == target.KindElectron) {
+		if err := checkProfile(app.ID, userDataDir, true); err != nil {
+			return nil, err
 		}
 	}
 	port, err := pickPort(opts.Port)
@@ -84,8 +104,18 @@ func Launch(ctx context.Context, app target.App, opts target.AttachOptions, user
 		return nil, err
 	}
 	owner := ListenerPID(port)
-	if owner != pid && (app.Kind == target.KindChromium || owner <= 0 || !opts.Isolated || !strings.EqualFold(FlagValue(CommandLine(owner), "--user-data-dir="), userDataDir)) {
+	if owner != pid && (app.Kind == target.KindChromium || owner <= 0 || !opts.Isolated || !samePath(FlagValue(CommandLine(owner), "--user-data-dir="), userDataDir)) {
 		return nil, fmt.Errorf("CDP listener on %d does not belong to launched %s", port, app.ID)
+	}
+	if selectTab && (opts.URL != "" || opts.Tab != "") {
+		candidate := target.AttachResult{AppID: app.ID, Isolated: opts.Isolated, BrowserWSURL: ver.WebSocketDebuggerURL, Targets: targets}
+		if err := SelectTab(ctx, &candidate, opts, false); err != nil {
+			return nil, fmt.Errorf("select initial tab: %w", err)
+		}
+		targets = candidate.Targets
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	result, err := attached(app, owner, port, false, opts.Isolated, userDataDir, ver, targets)
 	attachedOK = err == nil
@@ -96,6 +126,9 @@ func Reuse(ctx context.Context, app target.App, opts target.AttachOptions) (*tar
 	port, userDir := app.ActivePort, app.UserDataDir
 	if opts.Isolated {
 		port, userDir = 0, ProfileDir(app.ID)
+		if err := checkProfile(app.ID, userDir, false); err != nil {
+			return nil, false
+		}
 		for _, p := range app.Running {
 			if p.Isolated && p.IsMain && p.CDPPort > 0 && (opts.Port == 0 || p.CDPPort == opts.Port) {
 				port = p.CDPPort
@@ -105,7 +138,7 @@ func Reuse(ctx context.Context, app target.App, opts target.AttachOptions) (*tar
 	}
 	if port == 0 {
 		sess := target.LoadSessions()[target.SessionKey(app.ID, opts.Isolated)]
-		if strings.EqualFold(sess.ExePath, app.ExePath) && strings.EqualFold(sess.UserDataDir, userDir) {
+		if samePath(sess.ExePath, app.ExePath) && samePath(sess.UserDataDir, userDir) {
 			port = sess.Port
 		}
 	}
@@ -269,6 +302,40 @@ func ProfileDir(appID string) string {
 	return filepath.Join(target.DataDir(), "profiles", appID)
 }
 
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
+}
+
+// checkProfile checks each component before creating the next. Isolated
+// profiles are reusable application data and must never follow links into
+// another profile or be deleted wholesale on undo.
+func checkProfile(appID, dir string, create bool) error {
+	if !filepath.IsLocal(appID) || strings.ContainsAny(appID, ":/\\\x00") ||
+		strings.TrimRight(appID, ". ") != appID || !filepath.IsAbs(dir) ||
+		dir != filepath.Clean(dir) || !samePath(dir, ProfileDir(appID)) {
+		return errors.New("invalid isolated profile path")
+	}
+	for _, path := range []string{target.DataDir(), filepath.Dir(dir), dir} {
+		if create {
+			if err := os.MkdirAll(path, 0700); err != nil {
+				return err
+			}
+		}
+		st, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() || !privateProfileDir(st) {
+			return errors.New("isolated profile requires an owned directory without links")
+		}
+	}
+	return nil
+}
+
 func IndexOfPID(procs []target.ProcInfo, pid int) int {
 	for i, p := range procs {
 		if p.PID == pid {
@@ -320,8 +387,18 @@ func ActivePort(userDataDir string) int {
 	if userDataDir == "" {
 		return 0
 	}
-	raw, err := os.ReadFile(filepath.Join(userDataDir, "DevToolsActivePort"))
+	path := filepath.Join(userDataDir, "DevToolsActivePort")
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 4096 {
+		return 0
+	}
+	f, err := os.Open(path)
 	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil || len(raw) > 4096 {
 		return 0
 	}
 	line, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")

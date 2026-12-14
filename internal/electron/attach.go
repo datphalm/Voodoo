@@ -3,7 +3,6 @@ package electron
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -65,9 +64,6 @@ func (d *Driver) Attach(ctx context.Context, app target.App, opts target.AttachO
 	var extraEnv []string
 	if opts.Isolated {
 		userDataDir = cdp.ProfileDir(app.ID)
-		if err := os.MkdirAll(userDataDir, 0o755); err != nil {
-			return nil, err
-		}
 		args = append(args, "--user-data-dir="+userDataDir)
 		extraEnv = isolatedEnv(app.ID, userDataDir)
 		if strings.EqualFold(app.ID, "discord") || strings.EqualFold(filepath.Base(app.ExePath), "Discord.exe") {

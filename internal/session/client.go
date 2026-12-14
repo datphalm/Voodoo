@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
+	"time"
 
+	"voodoo/internal/journal"
 	"voodoo/internal/sandbox"
 	"voodoo/internal/sidecar"
 	"voodoo/internal/target"
@@ -66,6 +69,17 @@ func Doctor(ctx context.Context) (json.RawMessage, error) {
 		Managed  bool   `json:"managed"`
 	}
 	diagnostic := map[string]any{"version": target.Version, "go": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "sidecar": status}
+	verify, cancel := context.WithTimeout(ctx, 2*time.Second)
+	err := journal.Default().Verify(verify)
+	cancel()
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		diagnostic["wal"] = "absent"
+	case err != nil:
+		diagnostic["wal"] = "error"
+	default:
+		diagnostic["wal"] = "verified"
+	}
 	apps := make(map[string]app)
 	for key, s := range target.LoadSessions() {
 		apps[key] = app{s.AppID, s.PID, s.Isolated, s.Managed}
