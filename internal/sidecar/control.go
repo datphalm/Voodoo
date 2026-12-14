@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -24,7 +25,7 @@ func (s *Server) Publish(topic, app string, data json.RawMessage) int {
 }
 
 func (s *Server) authorizedControl(r *http.Request) bool {
-	if s.info.ControlToken == "" || r.Method != http.MethodPost || r.Host != s.info.Addr || r.URL.IsAbs() || r.URL.RawQuery != "" || len(r.Header.Values("Authorization")) != 1 {
+	if s.info.ControlToken == "" || r.Method != http.MethodPost || r.Host != s.info.Addr || r.URL.IsAbs() || r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.Header.Values("X-Voodoo-Token")) != 0 || len(r.Header.Values("Authorization")) != 1 {
 		return false
 	}
 	for _, name := range []string{"Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-User"} {
@@ -51,7 +52,8 @@ func (s *Server) controlRequest(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := s.control.Run(ctx, in.Op, in.Args)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		msg := strings.ReplaceAll(err.Error(), s.info.ControlToken, "[redacted]")
+		writeError(w, http.StatusBadRequest, strings.ReplaceAll(msg, s.info.Token, "[redacted]"))
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

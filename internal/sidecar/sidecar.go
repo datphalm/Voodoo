@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,6 +70,7 @@ type Config struct {
 
 type Server struct {
 	control     Control
+	origins     map[string]bool
 	info        Info
 	ln          net.Listener
 	httpSrv     *http.Server
@@ -117,6 +116,7 @@ func StartServer(cfg Config) (*Server, error) {
 			StartedAt: time.Now().UTC(),
 		},
 		ln:          ln,
+		origins:     pageOrigins(os.Getenv("VOODOO_SIDECAR_ORIGINS")),
 		baseCancel:  baseCancel,
 		states:      &stateStore{root: filepath.Join(dataDir, "states")},
 		relayClient: newRelayClient(port),
@@ -174,7 +174,11 @@ func StartServer(cfg Config) (*Server, error) {
 		mux.HandleFunc("POST /api/stop", s.handleStop)
 	}
 	routes.Handle("/", s.withAuthAndCORS(mux))
-	s.httpSrv = &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, Handler: routes}
+	s.httpSrv = &http.Server{
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 50 * time.Second, IdleTimeout: 30 * time.Second,
+		MaxHeaderBytes: 16 << 10, Handler: s.localRequests(routes),
+	}
 	go func() { _ = s.httpSrv.Serve(s.ln) }()
 	return s, nil
 }
@@ -221,38 +225,6 @@ func (s *Server) Close() error {
 	return s.closeErr
 }
 
-func (s *Server) withAuthAndCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "Authorization, X-Voodoo-Token, Content-Type")
-		// Required by Chromium Private Network Access when https:// pages call http://127.0.0.1.
-		h.Set("Access-Control-Allow-Private-Network", "true")
-		h.Set("Access-Control-Max-Age", "86400")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		tok := extractToken(r)
-		if len(tok) != len(s.info.Token) || subtle.ConstantTimeCompare([]byte(tok), []byte(s.info.Token)) != 1 {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func extractToken(r *http.Request) string {
-	if tok := strings.TrimSpace(r.Header.Get("X-Voodoo-Token")); tok != "" {
-		return tok
-	}
-	if auth := r.Header.Get("Authorization"); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-		return strings.TrimSpace(auth[7:])
-	}
-	return r.URL.Query().Get("token")
-}
-
 func (s *Server) handleStop(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"stopped": true})
 	if fl, ok := w.(http.Flusher); ok {
@@ -269,13 +241,8 @@ func Active(ctx context.Context) (*Info, *Status) {
 	}
 	st, err := probeStatus(ctx, info)
 	if err != nil {
-		// Cancellation or a busy listener is not proof that the owner exited.
-		if ctx.Err() == nil && connectionRefused(err) {
-			if lock, lockErr := claim(filepath.Join(dataDir, ".sidecar.lock")); lockErr == nil {
-				removeInfoIfMatches(dataDir, info.PID, info.Token)
-				lock.Close()
-			}
-		}
+		// Probes, including doctor, must not unlink metadata. Stop and
+		// foreground startup own stale metadata under the lifecycle lock.
 		return nil, nil
 	}
 	return &info, st
@@ -635,7 +602,7 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst an
 		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return false
 	}
-	writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+	writeError(w, http.StatusBadRequest, "invalid json")
 	return false
 }
 

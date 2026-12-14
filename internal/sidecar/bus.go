@@ -103,7 +103,7 @@ func (b *busHub) handleHTTPPublish(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *busHub) handleWS(w http.ResponseWriter, r *http.Request) {
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	conn, err := acceptPageSocket(w, r)
 	if err != nil {
 		return
 	}
