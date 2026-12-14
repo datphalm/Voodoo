@@ -1,0 +1,20 @@
+[mod]
+id = "canvas-xray-shader"
+name = "Canvas X-Ray"
+version = "1.0.0"
+schema = 3
+description = "Inspect a spinning trefoil and switch between X-Ray, CRT and wireframe without replacing the app’s renderer."
+entry = "mod.js"
+targets = ["chrome", "edge", "brave"]
+capabilities = ["dom", "shader"]
+
+[anchors]
+selectors = ["canvas"]
+globals = ["HTMLCanvasElement"]
+
+[rules.capture]
+trigger = "apply"
+action = "shader.install"
+
+[lock]
+required = true

@@ -1,0 +1,20 @@
+[mod]
+id = "notepad-multiplayer"
+name = "Notepad Multiplayer"
+version = "1.0.0"
+description = "Share one explicitly selected editor through an authenticated relay room, with tracked cursors and reversible edits."
+schema = 3
+targets = ["local"]
+capabilities = ["graph", "uia", "layer", "room", "relay"]
+
+[lock]
+required = true
+
+[rules.room]
+trigger = "apply"
+action = "relay.serve"
+
+[rules.sync]
+trigger = "apply"
+action = "room.sync"
+args = '{"name":"You"}'

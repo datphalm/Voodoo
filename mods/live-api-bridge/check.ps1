@@ -1,4 +1,4 @@
-#requires -Version 7.0
+#requires -Version 5.1
 param(
     [string]$Voodoo = ".\voodoo.exe",
     [ValidateSet("chrome", "edge", "brave")][string]$App = "chrome"
@@ -10,28 +10,35 @@ if ($LASTEXITCODE -or $api.owner -ne "live-api-bridge" -or !$api.token -or
     throw "Apply live-api-bridge to an isolated $App tab first."
 }
 
+Add-Type -AssemblyName System.Net.Http
+$handler = [Net.Http.HttpClientHandler]::new()
+$handler.UseProxy = $false
+$handler.AllowAutoRedirect = $false
+$http = [Net.Http.HttpClient]::new($handler)
+$http.Timeout = [TimeSpan]::FromSeconds(8)
 $headers = @{ Authorization = "Bearer " + $api.token }
-function Invoke-BridgeRequest([string]$Path, $Payload, [int]$Expected = 200) {
-    $options = @{
-        Uri = $api.url + $Path
-        Headers = $headers
-        TimeoutSec = 8
-        MaximumRedirection = 0
-        NoProxy = $true
-        SkipHttpErrorCheck = $true
-    }
+function Invoke-BridgeRequest([string]$Path, $Payload, [int]$Expected = 200, [bool]$Auth = $true) {
+    $method = if ($null -ne $Payload) { [Net.Http.HttpMethod]::Post } else { [Net.Http.HttpMethod]::Get }
+    $req = [Net.Http.HttpRequestMessage]::new($method, $api.url + $Path)
+    if ($Auth) { $req.Headers.TryAddWithoutValidation("Authorization", $headers.Authorization) | Out-Null }
     if ($null -ne $Payload) {
-        $options.Method = "POST"
-        $options.ContentType = "application/json"
-        $options.Body = ConvertTo-Json -InputObject $Payload -Depth 5 -Compress
+        $json = ConvertTo-Json -InputObject $Payload -Depth 5 -Compress
+        $req.Content = [Net.Http.StringContent]::new($json, [Text.Encoding]::UTF8, "application/json")
     }
-    $reply = Invoke-WebRequest @options
-    if ($reply.StatusCode -ne $Expected) { throw "$Path returned HTTP $($reply.StatusCode), expected $Expected" }
-    if ($Expected -eq 200) { $reply.Content | ConvertFrom-Json }
+    $reply = $http.SendAsync($req).GetAwaiter().GetResult()
+    try {
+        $code = [int]$reply.StatusCode
+        if ($code -ne $Expected) { throw "$Path returned HTTP $code, expected $Expected" }
+        if ($Expected -eq 200) {
+            return ($reply.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json)
+        }
+    } finally {
+        $reply.Dispose()
+        $req.Dispose()
+    }
 }
 
-$denied = Invoke-WebRequest ($api.url + "/graph") -NoProxy -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 8
-if ($denied.StatusCode -ne 401) { throw "Unauthenticated graph access was not rejected." }
+$null = Invoke-BridgeRequest "/graph" $null 401 $false
 $nodes = @(Invoke-BridgeRequest "/graph")
 $web = @($nodes | Where-Object kind -EQ "cdp")
 $native = @($nodes | Where-Object kind -EQ "uia")
@@ -81,4 +88,6 @@ try {
 } finally {
     $socket.Dispose()
     $timeout.Dispose()
+    $http.Dispose()
+    $handler.Dispose()
 }

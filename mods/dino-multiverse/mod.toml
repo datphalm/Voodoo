@@ -1,0 +1,25 @@
+[mod]
+id = "dino-multiverse"
+version = "1.0.0"
+name = "Dino Multiverse"
+description = "Rewind a running game by three seconds and tune it from a scoped command document."
+schema = 3
+entry = "mod.js"
+targets = ["chrome"]
+capabilities = ["dom", "graph", "state", "bus"]
+
+[anchors]
+selectors = ["[data-voodoo-mod=dino-multiverse]"]
+
+[rules.history]
+trigger = "apply"
+action = "branch.start"
+args = '{"globals":["__voodooRun"]}'
+
+[rules.commands]
+trigger = "bus.runner.command"
+action = "bus.deliver"
+args = '{"topic":"runner.command"}'
+
+[lock]
+required = true

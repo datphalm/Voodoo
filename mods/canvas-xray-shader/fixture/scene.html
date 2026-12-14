@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Trefoil · Voodoo Material Lab</title>
+<style>
+  * { box-sizing: border-box }
+  :root { --ink: #ecf6f4; --tint: #b6f873; --muted: #9bb0b2; --pad: clamp(18px,3.8vmin,52px) }
+  body { margin: 0; overflow: hidden; background: #080f13; color: var(--ink);
+    font: 500 11px/1.4 "Cascadia Mono",Consolas,monospace; letter-spacing: .11em; text-transform: uppercase }
+  main { position: fixed; inset: 0; isolation: isolate;
+    background: radial-gradient(ellipse 44% 56% at 51% 48%,#18333a 0%,#0e1d24 53%,transparent 96%),
+                radial-gradient(ellipse 40% 56% at 38% 60%,#241d32,transparent 90%) }
+  main::before { content: ""; position: absolute; inset: 0; opacity: .23;
+    background: radial-gradient(#657b82 .7px,transparent .9px) center/20px 20px;
+    mask-image: radial-gradient(ellipse 73% 78% at 50% 50%,black 25%,transparent) }
+  #field { position: absolute; inset: 7% 0 12%; display: grid; place-items: center }
+  .dial { position: relative; width: min(89vw,73vh); aspect-ratio: 1; border-radius: 50%;
+    border: 1px solid #779da436; box-shadow: 0 0 0 6vmin #06141c26 }
+  .dial::before, .dial::after { content: ""; position: absolute; border-radius: 50% }
+  .dial::before { inset: -4.2%; background: repeating-conic-gradient(#9abcc0b8 0 .18deg, transparent .18deg 15deg),
+    repeating-conic-gradient(#779da47a 0 .14deg, transparent .14deg 3deg);
+    mask-image: radial-gradient(farthest-side,transparent calc(100% - 6px),black calc(100% - 5px)) }
+  .dial::after { inset: 12%; border: 1px dashed #69868a33 }
+  .axis { position: absolute; inset: 50% 2%; height: 1px; background: #9cc0c21c }
+  .axis::before, .axis::after { position: absolute; top: -9px; color: #90a9ad; font-size: 13px }
+  .axis::before { content: "+"; left: 0 } .axis::after { content: "+"; right: 0 }
+  .vertical { left: 50%; right: auto; width: 1px; height: 96%; top: 2% }
+  .vertical::before,.vertical::after { display: none }
+  canvas { position: absolute; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none }
+  canvas:active { cursor: grabbing }
+  header, footer { position: absolute; inset: var(--pad) var(--pad) auto; display: flex; align-items: center; gap: 14px }
+  .brand { display: flex; align-items: center; gap: 10px; font: 700 21px/1 system-ui,sans-serif;
+    letter-spacing: -.045em; text-transform: lowercase }
+  .brand svg { color: var(--tint); width: 30px; height: 27px }
+  .section { color: var(--muted); border-left: 1px solid #476067; padding-left: 16px }
+  #renderer { margin-left: auto; display: flex; align-items: center; gap: 9px }
+  #renderer::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--tint); box-shadow: 0 0 12px #b6f87388 }
+  button { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer;
+    border: 1px solid #45595f; border-radius: 100px; background: #111e24; padding: 9px 16px }
+  button:hover,button:focus-visible { background: #1a3037; border-color: #a8bdbf }
+  #motion { min-width: 94px; display: inline-flex; gap: 9px; align-items: center; justify-content: center }
+  #motion::before { content: ""; width: 3px; height: 9px; border: solid currentColor; border-width: 0 2px }
+  #motion[aria-pressed=true]::before { width: 0; height: 0; border: solid transparent; border-width: 5px 0 5px 8px; border-left-color: currentColor }
+  .title { position: absolute; top: 21%; left: var(--pad); pointer-events: none }
+  .title small { color: var(--tint); font: inherit }
+  h1 { margin: 6px 0 13px -3px; font: 500 clamp(42px,5.8vw,100px)/1 "Segoe UI",system-ui,sans-serif;
+    text-transform: none; letter-spacing: -.075em }
+  #mesh, footer { color: var(--muted) }
+  footer { inset: auto var(--pad) var(--pad); justify-content: space-between; pointer-events: none }
+  .directions { display: flex; gap: 10px; align-items: center }
+  .directions svg { width: 19px }
+  #fault { position: absolute; left: 15%; right: 15%; top: 48%; text-align: center; color: #ffbd93 }
+  @media (max-width: 960px), (max-aspect-ratio: 6/5) {
+    .title { top: max(82px,11%); font-size: 10px }
+    .title h1 { font-size: clamp(34px,6vmin,56px); margin-bottom: 6px }
+    .dial { width: min(82vw,63vh) }
+    #field { inset: 15% 0 14% }
+    footer { display: none }
+  }
+  @media (max-width: 600px), (max-height: 550px) {
+    .section, #mesh { display: none }
+    .brand { font-size: 18px }
+    body { font-size: 10px }
+    #motion { min-width: 80px; padding: 8px }
+    .title small { font-size: 9px }
+  }
+  @media (max-height: 450px) {
+    .title { top: 26% } .title h1 { font-size: 26px }
+    #field { inset: 11% 0 19% }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div id="field">
+    <div aria-hidden="true" class="dial"></div>
+    <div aria-hidden="true" class="axis"></div><div aria-hidden="true" class="axis vertical"></div>
+    <canvas id="spectral" aria-label="Rotating trefoil knot. Drag to orbit or use the arrow keys." tabindex="0"></canvas>
+  </div>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 36 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 5h8l8 16L26 5h8L22 29h-8z"/><path d="m14 3 4 8 4-8"/>
+      </svg>voodoo
+    </div>
+    <span class="section">Material lab</span>
+    <span id="renderer"></span><button id="motion" type="button" aria-pressed="false">Pause</button>
+  </header>
+  <div class="title"><small>Torus knot &nbsp; / &nbsp; 2, 3</small><h1>Trefoil</h1><div id="mesh"></div></div>
+  <footer>
+    <span class="directions"><svg viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 3-5 5 5 5m12-10 5 5-5 5M1 8h22"/></svg>Drag to orbit</span>
+    <span id="resolution"></span>
+  </footer>
+  <p id="fault" role="alert" hidden></p>
+</main>
+<script>
+(() => {
+  "use strict";
+  const canvas = document.getElementById("spectral");
+  const motion = document.getElementById("motion");
+  const tau = Math.PI * 2, {sin, cos, hypot} = Math;
+
+  function mesh(rings, sides) {
+    // A fixed up vector is nonsingular here because the curve's angular velocity never vanishes.
+    const vertices = new Float32Array((rings + 1) * (sides + 1) * 8);
+    const indices = new Uint16Array(rings * sides * 6);
+    let offset = 0, index = 0;
+    for (let i = 0; i <= rings; i++) {
+      const t = i / rings * tau, r = 2 + .8 * cos(3*t), dr = -2.4 * sin(3*t);
+      const x = r * cos(2*t), y = r * sin(2*t), z = .96 * sin(3*t);
+      const dx = dr * cos(2*t) - 2*y, dy = dr * sin(2*t) + 2*x, dz = 2.88 * cos(3*t);
+      const xy = hypot(dx,dy), length = hypot(xy,dz), nx = dy / xy, ny = -dx / xy;
+      for (let j = 0; j <= sides; j++) {
+        const phi = j / sides * tau, a = cos(phi), b = sin(phi) / length;
+        vertices.set([x, y, z, a*nx - b*ny*dz, a*ny + b*nx*dz, -b*xy, i / rings, j / sides], offset);
+        offset += 8;
+        if (i < rings && j < sides) {
+          const k = i * (sides + 1) + j, next = k + sides + 1;
+          indices.set([k,k+1,next, next,k+1,next+1], index);
+          index += 6;
+        }
+      }
+    }
+    return {vertices, indices, rings, sides};
+  }
+
+  const vertex = `
+    precision highp float;
+    attribute vec3 aCenter;
+    attribute vec3 aNormal;
+    attribute vec2 aUV;
+    uniform float uHue, uGlow, uAperture, uPhase, uAspect, uYaw, uPitch;
+    varying vec3 normal;
+    varying vec2 uv;
+    varying vec3 finish;
+
+    mat2 turn(float angle) {
+      float c=cos(angle), s=sin(angle);
+      return mat2(c,s,-s,c);
+    }
+    vec3 orbit(vec3 p) {
+      p.xz=turn(uYaw+.5*sin(uPhase*.77))*p.xz;
+      p.yz=turn(uPitch+.36*cos(uPhase*.93))*p.yz;
+      p.xy=turn(1.5707963+uPhase*.42)*p.xy;
+      return p;
+    }
+    void main() {
+      float radius=.20+.63*clamp(abs(uAperture),0.,1.2);
+      vec3 p=orbit(aCenter+aNormal*radius);
+      normal=orbit(aNormal);
+      uv=aUV;
+      finish=vec3(uHue,uGlow,uPhase);
+      float ratio=max(abs(uAspect),.01);
+      vec2 scale=vec2(min(1.,1./ratio),min(1.,ratio));
+      gl_Position=vec4(p.xy*scale/3.56,-p.z*.15,1.);
+    }
+  `;
+  const fragment = `
+    precision highp float;
+    varying vec3 normal;
+    varying vec2 uv;
+    varying vec3 finish;
+
+    vec3 tint(vec3 color, float angle) {
+      vec3 axis=vec3(.57735);
+      return color*cos(angle)+cross(axis,color)*sin(angle)+axis*dot(axis,color)*(1.-cos(angle));
+    }
+    void main() {
+      vec3 n=normalize(normal);
+      vec3 eye=vec3(0.,0.,1.);
+      vec3 ray=reflect(-eye,n);
+      float rim=pow(1.-abs(n.z),2.4);
+      float light=.5+.5*dot(n,normalize(vec3(-.8,.65,.5)));
+      float fold=sin(18.84956*uv.x+1.75*n.y+.7*ray.x);
+      vec3 metal=mix(vec3(.37,.19,.83),vec3(.075,.87,.82),.5+.5*fold);
+      metal=mix(metal,vec3(1.,.39,.17),smoothstep(.51,.97,ray.x+.26*fold));
+      vec3 body=tint(metal,finish.x*3.14159)*(.16+.91*light*light);
+      float pane=sin(5.*ray.y+1.2*ray.x);
+      float strip=smoothstep(.83,.98,pane);
+      float spec=pow(max(0.,dot(ray,normalize(vec3(-.45,.68,.6)))),25.);
+      float thread=abs(fract(uv.y*8.+uv.x*3.)-.5);
+      float etch=1.-smoothstep(.011,.033,thread);
+      float tracer=pow(max(0.,cos(uv.x*18.84956-finish.z*2.2)),14.);
+      vec3 glow=vec3(.77,1.,.94)*(strip*.44+spec*.81+rim*.65+etch*(.15+.73*tracer));
+      vec3 color=body*(1.-.34*smoothstep(-.8,-.4,-pane))+glow*clamp(finish.y,0.,2.5);
+      gl_FragColor=vec4(pow(max(vec3(0.),color),vec3(.83)),1.);
+    }
+  `;
+
+  function webGL(gl) {
+    const shape = mesh(320, 32), program = gl.createProgram();
+    for (const [kind, source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+      const shader = gl.createShader(kind);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program, shader);
+      // Deletion is deferred until the program releases its attached shaders.
+      gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    gl.enable(gl.DEPTH_TEST);
+    for (const [kind, data] of [[gl.ARRAY_BUFFER,shape.vertices],[gl.ELEMENT_ARRAY_BUFFER,shape.indices]]) {
+      gl.bindBuffer(kind, gl.createBuffer());
+      gl.bufferData(kind, data, gl.STATIC_DRAW);
+    }
+    for (const [attr, size, offset] of [["aCenter",3,0],["aNormal",3,12],["aUV",2,24]]) {
+      const loc = gl.getAttribLocation(program, attr);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 32, offset);
+    }
+    const locs = new Map();
+    for (const name of ["uHue","uGlow","uAperture","uPhase","uAspect","uYaw","uPitch"]) {
+      locs.set(name, gl.getUniformLocation(program, name));
+    }
+    gl.uniform1f(locs.get("uHue"), 0);
+    gl.uniform1f(locs.get("uGlow"), 1);
+    gl.uniform1f(locs.get("uAperture"), .62);
+    return {
+      name: "webgl", triangles: shape.indices.length / 3,
+      uniform: name => locs.has(name) ? gl.getUniform(program, locs.get(name)) : null,
+      draw(phase, yaw, pitch) {
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.uniform1f(locs.get("uAspect"), canvas.width / canvas.height);
+        gl.uniform1f(locs.get("uPhase"), phase);
+        gl.uniform1f(locs.get("uYaw"), yaw);
+        gl.uniform1f(locs.get("uPitch"), pitch);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.drawElements(gl.TRIANGLES, shape.indices.length, gl.UNSIGNED_SHORT, 0);
+      }
+    };
+  }
+
+  function canvas2D(ctx) {
+    const {vertices, rings, sides} = mesh(120, 12);
+    const points = new Float32Array(vertices.length / 8 * 4), panels = [];
+    for (let i = 0; i < rings; i++) for (let j = 0; j < sides; j++) {
+      const k = 4 * (i * (sides + 1) + j), end = k + 4 * (sides + 1);
+      panels.push({corners:[k,k+4,end+4,end], depth:0, t:i/rings, j});
+    }
+    return {
+      name: "2d", triangles: panels.length * 2, uniform: () => null,
+      draw(phase, yaw, pitch) {
+        const w = canvas.width, h = canvas.height, size = Math.min(w,h) / 7.12;
+        const a = yaw + .5*sin(phase*.77), b = pitch + .36*cos(phase*.93), c = tau/4+phase*.42;
+        const ca=cos(a), sa=sin(a), cb=cos(b), sb=sin(b), cc=cos(c), sc=sin(c);
+        for (let i=0,k=0; i<vertices.length; i+=8,k+=4) {
+          const x=vertices[i]+.59*vertices[i+3], y=vertices[i+1]+.59*vertices[i+4], z=vertices[i+2]+.59*vertices[i+5];
+          const xx=x*ca-z*sa, zz=x*sa+z*ca, yy=y*cb-zz*sb;
+          points[k]=w/2+size*(xx*cc-yy*sc);
+          points[k+1]=h/2-size*(xx*sc+yy*cc);
+          points[k+2]=y*sb+zz*cb;
+          points[k+3]=vertices[i+4]*sb+(vertices[i+3]*sa+vertices[i+5]*ca)*cb;
+        }
+        for (const panel of panels) {
+          const [i,j,k,l]=panel.corners;
+          panel.depth=points[i+2]+points[j+2]+points[k+2]+points[l+2];
+        }
+        panels.sort((a,b)=>a.depth-b.depth);
+        ctx.clearRect(0,0,w,h);
+        ctx.lineWidth=1.1;
+        ctx.lineJoin="round";
+        for (const {corners, t, j} of panels) {
+          const [a,b,c,d]=corners;
+          const shade=(points[a+3]+points[b+3]+points[c+3]+points[d+3])*.25;
+          if (shade < -.08) continue;
+          const hue=211+57*sin(t*tau*3+j*.32);
+          const light=35+27*shade+14*cos(14*shade);
+          ctx.fillStyle="hsl("+hue+" 76% "+light+"%)";
+          ctx.strokeStyle="hsl("+hue+" 82% "+(light+8)+"%)";
+          ctx.beginPath();
+          ctx.moveTo(points[a],points[a+1]);
+          for (let i=1;i<4;i++) ctx.lineTo(points[corners[i]],points[corners[i]+1]);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    };
+  }
+
+  let renderer, frame = 0, phase = 0, yaw = -.16, pitch = -.14, last = 0, drawn = 0, drag;
+  let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function pause(value) {
+    paused = value;
+    motion.textContent = value ? "Play" : "Pause";
+    motion.setAttribute("aria-pressed", String(value));
+  }
+  function resize() {
+    const {clientWidth:w, clientHeight:h} = canvas;
+    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2400000 / Math.max(1,w*h)));
+    canvas.width = Math.max(1, Math.round(w*scale));
+    canvas.height = Math.max(1, Math.round(h*scale));
+    document.getElementById("resolution").textContent = canvas.width+" × "+canvas.height+" px";
+    drawn = 0;
+  }
+  function animate(now) {
+    if (!paused && !drag) phase += .62 * Math.min(.05,(now-last)/1000);
+    last = now;
+    if (!paused || drag || now-drawn > 100 || !drawn) {
+      renderer.draw(phase,yaw,pitch);
+      frame++;
+      drawn = now;
+    }
+    requestAnimationFrame(animate);
+  }
+  function init() {
+    const use2D = new URLSearchParams(location.search).get("renderer")==="2d";
+    const gl = !use2D && canvas.getContext("webgl", {antialias:true,alpha:true});
+    renderer = gl ? webGL(gl) : canvas2D(canvas.getContext("2d"));
+    document.getElementById("renderer").textContent = gl ? "WebGL" : "Canvas 2D";
+    document.getElementById("mesh").textContent = renderer.triangles.toLocaleString("en-US")+" triangles";
+    resize();
+  }
+  try { init(); }
+  catch (err) {
+    const fault = document.getElementById("fault");
+    fault.hidden = false;
+    fault.textContent = "Renderer unavailable. "+err.message;
+    motion.disabled = true;
+    return;
+  }
+  window.spectral = Object.freeze({
+    get renderer() { return renderer.name; }, get frame() { return frame; },
+    get paused() { return paused; }, uniform: name => renderer.uniform(name), pause
+  });
+  pause(paused);
+  motion.onclick = () => pause(!paused);
+  canvas.onpointerdown = e => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    drag = {id:e.pointerId,x:e.clientX,y:e.clientY,yaw,pitch};
+    canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onpointermove = e => {
+    if (drag?.id !== e.pointerId) return;
+    const scale = tau / Math.max(300,Math.min(canvas.clientWidth,canvas.clientHeight));
+    yaw = drag.yaw - (e.clientX-drag.x)*scale;
+    pitch = drag.pitch + (e.clientY-drag.y)*scale;
+  };
+  canvas.onlostpointercapture = () => { drag = null; };
+  canvas.onkeydown = e => {
+    if (e.key === "ArrowLeft") yaw -= .14;
+    else if (e.key === "ArrowRight") yaw += .14;
+    else if (e.key === "ArrowUp") pitch -= .14;
+    else if (e.key === "ArrowDown") pitch += .14;
+    else if (e.key === " ") pause(!paused);
+    else return;
+    e.preventDefault();
+    drawn = 0;
+  };
+  canvas.addEventListener("webglcontextlost", e => e.preventDefault());
+  canvas.addEventListener("webglcontextrestored", init);
+  new ResizeObserver(resize).observe(canvas);
+  requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html>

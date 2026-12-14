@@ -1,0 +1,39 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Background="#F5F5F1" TextBlock.Foreground="#1A2631">
+  <Grid.RowDefinitions>
+    <RowDefinition Height="58"/>
+    <RowDefinition Height="*"/>
+  </Grid.RowDefinitions>
+  <Border BorderBrush="#D5DCD9" BorderThickness="0,0,0,1">
+    <Grid Margin="26,0">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Path Fill="#183E37" Data="M0,16 L8,0 H15 L7,16 Z M11,16 L19,0 H26 L18,16 Z"/>
+        <TextBlock FontWeight="SemiBold" Margin="10,0,0,0" FontSize="15">Field notes</TextBlock>
+      </StackPanel>
+      <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#546E65" FontSize="13">Workspace   /   02</TextBlock>
+    </Grid>
+  </Border>
+  <Grid Grid.Row="1" Margin="30,24">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+    <StackPanel>
+      <TextBlock Foreground="#457565" FontWeight="SemiBold" FontSize="12">FLIGHT LOG    /    VOL. 04</TextBlock>
+      <TextBlock FontSize="37" FontWeight="SemiBold" Margin="0,4,0,6">Tracking a live signal</TextBlock>
+      <TextBlock FontSize="15" Foreground="#556661">Move or resize this window. The live preview stays docked.</TextBlock>
+    </StackPanel>
+    <Grid Grid.Row="1" Margin="0,24,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="365"/></Grid.ColumnDefinitions>
+      <Border Background="White" BorderBrush="#DEE3DC" BorderThickness="1" CornerRadius="12" Padding="20,16" Margin="0,0,4,0">
+        <StackPanel>
+          <TextBlock Foreground="#667977" FontSize="12" FontWeight="SemiBold">SOURCE</TextBlock>
+          <TextBlock FontSize="23" FontWeight="SemiBold" Margin="0,5">Orbit 04</TextBlock>
+          <Viewbox Stretch="Fill" Height="54" Margin="0,0,0,8">
+            <Path Data="M0,35 L10,26 20,30 32,10 45,24 55,23 66,38 78,6 92,18 105,17 115,24 125,13 137,24 145,30 156,11 170,18 184,8 200,14" Stroke="#148261" StrokeThickness="2.4" StrokeLineJoin="Round"/>
+          </Viewbox>
+          <TextBlock Foreground="#456459" FontSize="13" TextWrapping="Wrap">Client area  ·  Center crop<LineBreak/>Composited by Windows</TextBlock>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</Grid>
