@@ -211,10 +211,7 @@ func Compile(ctx context.Context, s TraceSession, id, target string, event uint6
 		id = "trace-replay"
 	}
 	if event == 0 {
-		// A JSON export may be reordered. Event IDs carry recorder order.
-		for _, hint := range s.Hints {
-			event = max(event, hint.Event)
-		}
+		event = s.Hints[len(s.Hints)-1].Event
 	}
 	var h *WishTraceHint
 	for i := range s.Hints {

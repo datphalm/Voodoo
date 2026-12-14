@@ -27,10 +27,16 @@ func TestLockedTraceReplay(t *testing.T) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatal(err)
 	}
-	s.Hints[0], s.Hints[1] = s.Hints[1], s.Hints[0]
 	bundle, err := Compile(ctx, s, "", "", 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A curated recording can place an earlier event at the end of hints.
+	// Explicit selection must still reproduce the original action below.
+	s.Hints[0], s.Hints[1] = s.Hints[1], s.Hints[0]
+	last, err := Compile(ctx, s, "", "", 0)
+	if err != nil || !bytes.Contains(last.Manifest, []byte("ignored")) {
+		t.Fatalf("did not use final replay hint: %v", err)
 	}
 	dir := t.TempDir()
 	if err := bundle.Write(dir); err != nil {
