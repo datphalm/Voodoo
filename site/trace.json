@@ -1,0 +1,34 @@
+{
+  "target": "local",
+  "events": [
+    {
+      "id": 1,
+      "at": "2026-01-01T00:00:00Z",
+      "source": "bus",
+      "topic": "demo.ready",
+      "data": {
+        "count": 1
+      },
+      "count": 1
+    }
+  ],
+  "spans": [
+    {
+      "root": 1,
+      "events": [
+        1
+      ]
+    }
+  ],
+  "dropped": 0,
+  "hints": [
+    {
+      "event": 1,
+      "action": "bus.publish",
+      "topic": "demo.ready",
+      "value": {
+        "count": 1
+      }
+    }
+  ]
+}
