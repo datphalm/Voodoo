@@ -119,6 +119,12 @@ func run(argv []string) (err error) {
 	var options []string
 	var demo func(client) error
 	switch name {
+	case "net":
+		if len(argv) != 1 {
+			return errors.New("usage: demo net")
+		}
+		node = "loopback"
+		demo = network
 	case "vm":
 		if len(argv) != 2 {
 			return errors.New("usage: demo vm jvm|python|dotnet|unreal|unity")
