@@ -185,11 +185,7 @@ func (*Driver) Attach(ctx context.Context, app target.App, opts target.AttachOpt
 			}
 		}
 		args := []string{"--user-data-dir=" + app.UserDataDir, "--no-first-run", "--no-default-browser-check", "--disable-background-mode", "about:blank"}
-		var err error
-		res, err = cdp.Launch(ctx, app, opts, app.UserDataDir, args, nil)
-		if err != nil {
-			return nil, err
-		}
+		return cdp.LaunchBrowser(ctx, app, opts, app.UserDataDir, args)
 	}
 	if opts.URL != "" || opts.Tab != "" {
 		if err := cdp.SelectTab(ctx, res, opts, false); err != nil {
