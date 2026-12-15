@@ -86,7 +86,9 @@ install_voodoo() (
     # staging, publication and rollback relative to the directory we enter.
     case "$bin/" in */../*) die "refusing parent traversal in --bin-dir" ;; esac
     path=$bin
-    if [ "$(uname -s)" = Darwin ]; then
+    # The host filesystem determines the system aliases, even when a
+    # PATH wrapper selects an archive for a different platform.
+    if [ "$(command -p uname -s)" = Darwin ]; then
         case "$path" in
             /var|/var/*|/tmp|/tmp/*|/etc|/etc/*) path=/private$path ;;
         esac

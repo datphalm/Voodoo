@@ -329,10 +329,14 @@ class ReleaseTests(unittest.TestCase):
         lock.mkdir(parents=True)
         backup = lock / "keep"
         backup.write_bytes(b"pending")
-        for args in (local, ("--uninstall",)):
-            self.assertIn("cannot lock", run(*args, success=False))
-            self.assertEqual(backup.read_bytes(), b"pending")
-            self.assertEqual(list(self.bin.iterdir()), [lock])
+        # Switching archive targets must still find the same host lock,
+        # including under /tmp on Linux and /var/folders on macOS.
+        for platform in ("Linux/x86_64", "Darwin/arm64"):
+            for args in (local, ("--uninstall",)):
+                with self.subTest(platform=platform, command=args[0]):
+                    self.assertIn("cannot lock", run(*args, platform=platform, success=False))
+                    self.assertEqual(backup.read_bytes(), b"pending")
+                    self.assertEqual(list(self.bin.iterdir()), [lock])
 
     def test_shell_parent_link(self):
         _, run = self.shell_runner()
