@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 
@@ -49,8 +50,17 @@ func LoadLocalDriver(ctx context.Context, source string, locked bool) (*DriverPa
 		path = filepath.Join(path, "mod.toml")
 	}
 	dir := filepath.Dir(path)
-	base := filepath.VolumeName(dir) + string(os.PathSeparator)
-	rel, err := filepath.Rel(base, dir)
+	openDir := dir
+	if goruntime.GOOS == "darwin" {
+		for _, alias := range []string{"/var", "/tmp", "/etc"} {
+			if openDir == alias || strings.HasPrefix(openDir, alias+"/") {
+				openDir = "/private" + openDir
+				break
+			}
+		}
+	}
+	base := filepath.VolumeName(openDir) + string(os.PathSeparator)
+	rel, err := filepath.Rel(base, openDir)
 	if err != nil {
 		return nil, err
 	}

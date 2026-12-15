@@ -107,9 +107,9 @@ if ($name -eq 'voodoo-driver-android.exe') {
 # Dot-source in the isolated child to exercise the PATH transform without registry writes.
 & {
     . $installer -From $Dist -BinDir $Bin
-    if ((Update-VoodooPath 'X:\existing' $false) -ne "X:\existing;$Bin" -or
-        (Update-VoodooPath "$Bin;X:\existing" $false) -ne "$Bin;X:\existing" -or
-        (Update-VoodooPath "$Bin;X:\existing" $true) -ne 'X:\existing') { throw 'PATH transform' }
+    if ((Update-VoodooPath 'X:\existing' $false) -ne "X:\existing;$BinDir" -or
+        (Update-VoodooPath "$BinDir;X:\existing" $false) -ne "$BinDir;X:\existing" -or
+        (Update-VoodooPath "$BinDir;X:\existing" $true) -ne 'X:\existing') { throw 'PATH transform' }
 }
 & $installer --from $Dist --bin-dir $Bin
 if ($env:Path -cne $before) { throw 'Changed PATH' }
