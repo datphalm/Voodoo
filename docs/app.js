@@ -54,7 +54,48 @@ function ruleExample(base, sample, budget) {
   return {command, link};
 }
 
+function setupNarration(figure) {
+  const film = figure.querySelector("video");
+  const languages = figure.querySelectorAll(".languages a");
+  const englishLabel = film.getAttribute("aria-label");
+  for (const link of languages) {
+    link.addEventListener("click", event => {
+      if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (link.hasAttribute("aria-current")) return;
+      const time = film.ended ? 0 : film.currentTime;
+      const playing = !film.paused;
+      const rate = film.playbackRate;
+      for (const item of languages) item.removeAttribute("aria-current");
+      link.setAttribute("aria-current", "true");
+      film.lang = link.lang;
+      film.setAttribute("aria-label", link.lang === "vi" ?
+        (film.id === "film" ? "Voodoo" : "Video Shelf") + " với lời đọc và phụ đề tiếng Việt" :
+        englishLabel);
+      film.src = link.href;
+      // Both cuts have the same timeline. Seeking before metadata sets the
+      // default playback position, including when opened directly from disk.
+      film.currentTime = time;
+      film.playbackRate = rate;
+      if (playing) film.play().catch(() => { /* Native controls remain available. */ });
+    });
+  }
+}
+
+function setupFilms() {
+  for (const figure of document.querySelectorAll(".film")) setupNarration(figure);
+  const players = document.querySelectorAll("video");
+  for (const player of players) {
+    player.addEventListener("play", () => {
+      for (const other of players) {
+        if (other !== player && !other.paused) other.pause();
+      }
+    });
+  }
+}
+
 function startPage() {
+  setupFilms();
   const layers = [
     byID("layer-info").textContent,
     "React to a bus event, a cell change, or a timer. Each rule checks its predicate and the mod’s declared capabilities before acting.",
@@ -75,7 +116,12 @@ function startPage() {
   });
 
   const setup = [
-    {text: byID("snippet").textContent, note: byID("setup-note").textContent, shell: "PowerShell or shell"},
+    {text: byID("snippet").textContent, note: byID("setup-note").textContent, shell: "Python + Go"},
+    {
+      text: "go run ./cmd/voodoo demo",
+      note: "Use Go 1.27 to test a 24 ms frame against a 16 ms budget in memory. Try a different threshold in the builder below.",
+      shell: "Go only"
+    },
     {
       text: "voodoo demo\nvoodoo doctor",
       note: "With voodoo on PATH, test a rule and check local prerequisites. Live desktop demos require the source files and Windows.",

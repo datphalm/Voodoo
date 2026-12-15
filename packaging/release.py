@@ -22,12 +22,20 @@ TOOLS = tuple(PACKAGES)
 NOTICES = "THIRD_PARTY_NOTICES.txt"
 LICENSE = "LICENSE"
 PLAYGROUND = "playground.zip"
-# No binaries, source checkouts, build tools or network required.
+# No executables, source checkouts, build tools or network required.
 PAGES = (
-    "index.html", "app.js", "play.js", "runner.js", "styles.css",
+    "index.html", "app.js", "styles.css",
     "assets/mark.svg", "assets/voodoo-logo-dark.svg",
     "gallery.html", "gallery.css", "gallery.js",
     "reference.html", "reference.css", "reference.js", "trace.json",
+    "media/voodoo.jpg", "media/voodoo.mp4", "media/voodoo-vi.mp4",
+    "media/voodoo.en.vtt", "media/voodoo.vi.vtt", "media/README.md",
+    "media/shelf.jpg", "media/shelf.mp4", "media/shelf-vi.mp4",
+    "media/shelf.en.vtt", "media/shelf.vi.vtt",
+    "media/webgl.jpg", "media/clips/01-webgl.mp4",
+    "media/window-portal.jpg", "media/clips/02-window-portal.mp4",
+    "media/vscode.jpg", "media/clips/03-vscode.mp4",
+    "media/notepad-chrome.jpg", "media/clips/04-notepad-chrome.mp4",
 )
 MANIFESTS = ("homebrew/voodoo.rb", "scoop/voodoo.json", "winget/datphalm.voodoo.yaml",
              "winget/datphalm.voodoo.installer.yaml", "winget/datphalm.voodoo.locale.en-US.yaml")
@@ -104,7 +112,8 @@ def zip_files(path, files):
             entry = zipfile.ZipInfo(name)
             entry.create_system = 3
             entry.external_attr = (0o100755 if name.endswith(".exe") else 0o100644) << 16
-            archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
+            method = zipfile.ZIP_STORED if name.endswith((".jpg", ".mp4")) else zipfile.ZIP_DEFLATED
+            archive.writestr(entry, data, compress_type=method)
 
 
 def playground_files():
@@ -115,7 +124,10 @@ def playground_files():
         source = docs / name
         if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(docs.resolve()):
             raise ValueError(f"invalid playground input: {name}")
-        files[name] = source.read_text(encoding="utf-8").encode("utf-8")
+        if source.suffix in (".jpg", ".mp4"):
+            files[name] = source.read_bytes()
+        else:
+            files[name] = source.read_text(encoding="utf-8").encode("utf-8")
     files[LICENSE] = (HERE.parent / LICENSE).read_bytes()
     return files
 

@@ -5,10 +5,11 @@
 - Voodoo is available under the [MIT license](LICENSE). The offline playground, native bundles and package templates now carry that license.
 - Window Portal can now pick a source and host with `-Pick`. Esc cancels before any setup. The picker leaves an existing overlay alone.
 - Run `voodoo demo` to try an in-memory frame alert on Windows, Linux or macOS. Customize the threshold, export a locked mod with `--out` or inspect observed counts with `--json`.
-- [The offline playground](site/README.md) now includes a playable Sunskipper preview, a rule builder that produces the same manifest as the CLI, a searchable mod gallery and a developer reference. The release workflow packages it separately as `playground.zip`.
-- Save a run as a PNG after a crash or while paused. Share rule settings with a link on the web or a command when offline.
+- [The offline playground](site/README.md) now includes [four original recordings and a narrated walkthrough](docs/media/README.md) in English and Vietnamese, a rule builder that produces the same manifest as the CLI, a searchable mod gallery and a developer reference. The release workflow packages it separately as `playground.zip`.
+- Record a Python driver write, compile it offline and verify replay and rollback with Go in [the portable example](examples/quickstart/portable.py).
+- Share rule settings with a link on the web or a command when offline.
 - Added [contribution guidance](CONTRIBUTING.md) and GitHub forms for bug reports and mod ideas.
-- The CLI and MCP server now report 2.0.0. Drivers continue to speak VDP v1. The [driver guide](docs/WRITING_A_DRIVER.md) and [four local examples](examples/quickstart/) cover reversible writes, events, MCP, tracing and replay.
+- The CLI and MCP server now report 2.0.0. Drivers continue to speak VDP v1. The [driver guide](docs/WRITING_A_DRIVER.md) and [five local examples](examples/quickstart/) cover reversible writes, events, MCP, tracing and replay.
 - `voodoo doctor` checks PATH, installation receipts and access to the data directory. Redirected output stays JSON. Use `--human` for a checklist in a pipe.
 - Press `?` in `voodoo top` for keyboard help. Use the arrow keys with the Studio navigation focused to switch panels.
 - Small VDP frames reuse cleared scratch buffers. [Benchmark results](docs/BENCHMARKS.md) include allocation counts, measured latency and reproduction commands.
@@ -45,3 +46,4 @@ These downloads require a new release. The existing `v1.0.0` tag predates the ar
 ## v0.1.0
 
 - Initial single-binary Go CLI, live CDP runtime inspector, fuse-guarded reversible ASAR patching with `.orig.bak` rollback, and 6-tool stdio MCP server.
+- [Video Shelf](docs/LOCAL_DEMOS.md#video-shelf) adds players to a local Python directory listing and restores the links on undo. The [short walkthrough](docs/media/README.md#video-shelf) shows a single page request.

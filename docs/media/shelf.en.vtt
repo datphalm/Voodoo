@@ -1,0 +1,40 @@
+WEBVTT
+
+00:00:00.100 --> 00:00:01.020
+Four videos.
+
+00:00:01.020 --> 00:00:02.930
+No index.html.
+
+00:00:03.080 --> 00:00:05.420
+This is Python’s built-in file server.
+
+00:00:05.420 --> 00:00:07.040
+Apply one Voodoo mod.
+
+00:00:07.220 --> 00:00:09.380
+Now those links are video players.
+
+00:00:09.380 --> 00:00:10.470
+Start another one.
+
+00:00:10.470 --> 00:00:11.680
+The first one pauses.
+
+00:00:11.920 --> 00:00:13.260
+Undo. Same tab.
+
+00:00:13.260 --> 00:00:14.920
+The original links are back.
+
+00:00:15.230 --> 00:00:16.150
+Check the log.
+
+00:00:16.150 --> 00:00:17.830
+One request for the page.
+
+00:00:17.830 --> 00:00:18.660
+No reload.
+
+00:00:19.000 --> 00:00:20.300
+What would you mod?

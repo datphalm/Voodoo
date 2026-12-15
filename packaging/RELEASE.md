@@ -1,4 +1,4 @@
-To try Voodoo without installing the CLI, download `playground.zip`, extract it and open `index.html`. Try rewind, browse the mod gallery or change a frame alert. This local web preview cannot control desktop apps.
+To try Voodoo without installing the CLI, download `playground.zip`, extract it and open `index.html`. Watch both walkthroughs in English or Vietnamese, replay the four original recordings, browse the mod gallery or change a frame alert. This local web preview cannot control desktop apps.
 
 For the CLI, choose the archive for your computer. Voodoo is MIT licensed. Keep the bundled `LICENSE` and `THIRD_PARTY_NOTICES.txt` with redistributed copies.
 

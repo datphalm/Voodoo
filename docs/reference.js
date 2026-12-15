@@ -63,9 +63,9 @@ function setup(system, mode, path) {
       ];
     case "release":
       return [
-        win ? "& ([scriptblock]::Create((Invoke-RestMethod " + release + "install.ps1)))"
-          : "curl -fsSL " + release + "install.sh | sh",
-        "Use only after a release includes the installer and archives. Review the script before running it. " +
+        win ? "Invoke-WebRequest " + release + "install.ps1 -OutFile install.ps1\n.\\install.ps1"
+          : "curl -fL " + release + "install.sh -o install.sh\nsh install.sh",
+        "Use only after a release includes the installer and archives. Run the first line, inspect the script, then run the second. " +
           (win ? "Use PowerShell on Windows x64." : "Add $HOME/.local/bin to PATH if needed.")
       ];
     case "cli":

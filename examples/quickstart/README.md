@@ -1,4 +1,4 @@
-# Four local Voodoo examples
+# Local Voodoo examples
 
 Run these commands from the checkout root with Go 1.27 and Python 3.10+. On Windows use `python` for `python3`. The TypeScript example also needs Node 24+. Each script uses only the Python standard library, builds the CLI and starts a private Sidecar in a temporary profile. It stops its own Sidecar and removes the profile when finished. A cold Go cache can add time to the first run.
 
@@ -42,4 +42,12 @@ python3 -B examples/quickstart/vdp.py
 
 [The runner](vdp.py) connects the [Go demo](../drivers/demo/), [Python driver](../../sdk/vdp/python/example_driver.py) and [compiled TypeScript driver](../../sdk/vdp/ts/example_driver.js) one at a time. Each returns six capabilities, exposes `demo/lamp`, and accepts the same write from revision 0 to 1. To run a single implementation, append `go`, `python` or `typescript`.
 
-To run the same commands by hand, see [Writing a driver](../../docs/WRITING_A_DRIVER.md). To repeat all four examples as tests, use `go test -count=1 ./examples/quickstart`. Set `VOODOO_SDK_REQUIRED=1` to require all runtimes.
+To run the same commands by hand, see [Writing a driver](../../docs/WRITING_A_DRIVER.md). To repeat all five examples as tests, use `go test -count=1 ./examples/quickstart`. Set `VOODOO_SDK_REQUIRED=1` to require all runtimes.
+
+## 5. Record on Python and replay on Go
+
+```sh
+python3 -B examples/quickstart/portable.py
+```
+
+[The example](portable.py) records a specific write with a replay hint. It disconnects the Python driver, compiles the action without a live target and verifies the package lock. The Go driver exposes the same `demo/lamp` node and writable `power` cell. Here `wish verify` runs the write on that driver, reads the result, rolls back and checks the restored value. The final read should report `false (revision 2)`. Both drivers are examples. Replay requires a compatible target.

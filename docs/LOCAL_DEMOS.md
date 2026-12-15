@@ -61,9 +61,11 @@ For a longer Windows x64 check, close any fixtures running from this checkout an
 
 ## Four demos
 
+[Watch the four original recordings](media/README.md) or follow the narrated walkthrough in [English](media/voodoo.mp4) or [Vietnamese](media/voodoo-vi.mp4).
+
 Run the [launchers](../scripts/demos/) from a checkout on Windows with PowerShell 5.1 or later. They use `voodoo.exe` in the repository root or build it with Go 1.27. Use disposable sessions on systems you have permission to modify.
 
-### 1. Rewind Chrome from Notepad
+### 1. Control Chrome from Notepad
 
 Start the [runner adapter](../mods/dino-multiverse/) with Chrome and Notepad installed. Press **Space** in Chrome. Type `night` in the new Notepad document and press Enter. After a crash, press **R** in Chrome to try the jump again.
 
@@ -109,6 +111,38 @@ powershell -NoProfile -File .\scripts\demos\demo-vscode-coop.ps1
 
 The scratchpads are temporary and separate from your project files. Copy any text you need before the two-minute timer expires. Press **Ctrl+C** in the launcher to start cleanup early. It calls targeted undo in each session.
 
+## Video Shelf
+
+Use [the same four recordings](media/clips/) to test [this Chrome mod](../mods/video-shelf/mod.js) in a stock Python directory listing. The [21-second walkthrough](media/shelf.mp4) is also available [in Vietnamese](media/shelf-vi.mp4). The instructions below use the checkout root, Chrome, Go 1.27 and Python 3.10+. Use `python` instead of `python3` on Windows. Use a fresh Voodoo session and keep other isolated Chrome mods closed during this example.
+
+**1. Start the server.** Only the bundled clips need to be served. Check the command started successfully before continuing. If port 8000 is in use, choose another free port in all three places.
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory docs/media/clips
+```
+
+**2. Open the directory.** From a second terminal in the same checkout, open an isolated Chrome tab and wait for the text links to appear.
+
+```sh
+go run ./cmd/voodoo attach chrome --isolated --url http://127.0.0.1:8000/
+```
+
+**3. Apply the reviewed mod.** The package requests the DOM capability. The CLI checks its lock before changing the tab. Start the first clip and then the next. Only one should keep playing.
+
+```sh
+go run ./cmd/voodoo apply mods/video-shelf chrome --isolated --tab http://127.0.0.1:8000/ --lock
+```
+
+**4. Return to the links.** Keep the tab open until you see the list again.
+
+```sh
+go run ./cmd/voodoo undo --mod video-shelf --app chrome --isolated
+```
+
+Check the first terminal. There should be one request for the root document and separate requests for the media. Chrome may also request a favicon. Close the isolated window. End the server with Ctrl+C. If this was your only session, you can stop the background service with `go run ./cmd/voodoo sidecar stop`. As with other isolated sessions, Chrome may keep profile and cache data.
+
+The mod recognizes Python's default English root listing on `http://127.0.0.1`. It accepts 1–12 direct MP4 links whose filenames start with an ASCII letter or digit and contain only ASCII letters, digits, dots, hyphens and underscores. It leaves the links in the document, hides the list while mounted, and pauses and releases its players on cleanup. Use a folder of public clips you control. Python's development server can follow symlinks, and other local processes can read the served files.
+
 ## From a trace to a rule
 
 A Causal Trace can carry a replay hint for an action. Try this [sample trace](trace.json) from the repository root with a fresh output directory.
@@ -121,3 +155,16 @@ voodoo verify replay-mod
 Read `replay-mod/mod.toml`. Its rule publishes `demo.ready` on apply. Local replay makes no model calls.
 
 `voodoo verify` checks a package offline. **`voodoo wish verify` executes the action** and a sent event cannot be recalled. See the [record and replay example](MCP_RECIPES.md#record-one-local-event-and-replay-it) before running a live check.
+
+## Frame alert
+
+With Go 1.27 in the checkout, send the same event before installing the rule, while it is active and after undo. No app or sidecar starts. The default 24 ms sample triggers a single alert at the 16 ms threshold.
+
+```sh
+go run ./cmd/voodoo demo
+go run ./cmd/voodoo demo --sample 12 --budget 16 --json
+go run ./cmd/voodoo demo --budget 20 --out frame-budget
+go run ./cmd/voodoo verify frame-budget
+```
+
+The second run stays quiet. The third writes a manifest and lockfile to a new folder. Sample and budget accept whole milliseconds from 1 to 64. The [rule builder](../site/README.md) previews the same predicate. A shared link carries those two numbers. An offline copy uses the command instead of your filesystem path.

@@ -3,7 +3,7 @@ const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {readFileSync, readdirSync, statSync, existsSync} = require("node:fs");
 const {join} = require("node:path");
-const {refresh, html, home, report, runner, fixture, runnerSource, gallery, catalog, catalogItem} = require("./refresh");
+const {refresh, html, home, report, gallery, catalog, catalogItem} = require("./refresh");
 const {setup, flows, replay} = require("../docs/reference");
 const read = path => readFileSync(path, "utf8").replaceAll("\r", "");
 const page = read(html), landing = read(home), listing = read(gallery);
@@ -46,8 +46,8 @@ test("guide examples and static links resolve without a server", () => {
     assert.equal(new Set(ids).size, ids.length);
     assert.ok(source.includes("default-src 'none'"));
     assert.ok(source.includes('property="og:image"'));
-    for (const [, attr, value] of source.matchAll(/\s(src|href|data-copy|for|aria-controls|aria-labelledby|aria-describedby)="([^"]+)"/g)) {
-      if (!["src","href"].includes(attr) || value.startsWith("#")) {
+    for (const [, attr, value] of source.matchAll(/\s(src|href|poster|data-copy|for|aria-controls|aria-labelledby|aria-describedby)="([^"]+)"/g)) {
+      if (!["src","href","poster"].includes(attr) || value.startsWith("#")) {
         assert.ok(ids.includes(value.replace(/^#/, "")), value);
       } else if (value.startsWith("https:")) {
         assert.equal(attr, "href");
@@ -132,8 +132,7 @@ test("public counts and driver documentation match the checkout", () => {
   assert.ok(page.includes((commands.length + adapters.length) + " drivers"));
 });
 
-test("the game uses the original fixture and the rule matches the CLI export", () => {
-  assert.ok(read(runner) === runnerSource(read(fixture)), "Refresh runner.js with node site/refresh.js");
+test("the rule builder matches the CLI export", () => {
   const manifest = landing.match(/id="manifest">([\s\S]*?)<\/code>/)[1].replaceAll("&gt;", ">");
   const rule = read(join(__dirname, "../cmd/voodoo/demo.go")).match(/const frameRule = \x60([^\x60]+)\x60/)[1];
   assert.equal(manifest, rule.replace("%d","16"));
@@ -145,6 +144,12 @@ test("catalog matches the manifests and safely encodes metadata", () => {
   const ids = [...listing.matchAll(/<li id="([^"]+)"/g)].map(m=>m[1]);
   const dirs = readdirSync(join(__dirname, "../mods"), {withFileTypes:true}).filter(d=>d.isDirectory()).map(d=>d.name);
   assert.deepEqual(ids,dirs.sort());
+  const encode = s => s.trimEnd().replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  for (const id of ids) {
+    const block = listing.split('<dialog id="code-' + id + '"')[1].split("</dialog>")[0];
+    assert.ok(block.includes(encode(read(join(__dirname, "../mods", id, "mod.toml")))), id);
+    if (id === "video-shelf") assert.ok(block.includes(encode(read(join(__dirname, "../mods", id, "mod.js")))));
+  }
   const manifest = read(join(__dirname, "../mods/window-portal/mod.toml"));
   const item = catalogItem("window-portal", manifest.replace("Window Portal", "<A & B>"));
   assert.ok(item.includes("&lt;A &amp; B&gt;"));
@@ -174,7 +179,7 @@ test("the rule builder accepts exactly one integer per setting in the CLI range"
 
 test("links round-trip only the settings and offline examples never copy a path", () => {
   const {ruleSettings, shareBase, ruleExample} = require("../docs/app");
-  const page = new URL("https://tester@example.org/Voodoo/?extra=omit#play");
+  const page = new URL("https://tester@example.org/Voodoo/?extra=omit#showcase");
   const {link, command} = ruleExample(shareBase(page), 12, 16);
   assert.equal(link, "https://example.org/Voodoo/?sample=12&budget=16#studio");
   assert.deepEqual(ruleSettings(new URL(link).search), {sample:12, budget:16});

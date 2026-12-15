@@ -10,9 +10,19 @@ function startGallery() {
   const byId = id => document.getElementById(id);
   const search = byId("search"), target = byId("target"), cap = byId("capability");
   const cards = [...byId("catalog").children].map(el => ({
-    el, text: (el.id + " " + el.textContent).toLowerCase(),
+    el, text: [el.id, el.querySelector("h2").textContent, el.querySelector("p").textContent,
+      el.querySelector(".mono").textContent, el.dataset.targets, el.dataset.caps].join(" ").toLowerCase(),
     targets: el.dataset.targets.split(" "), caps: el.dataset.caps.split(" ")
   }));
+  for (const {el} of cards) {
+    const dialog = el.querySelector("dialog");
+    const open = el.querySelector("[aria-haspopup=dialog]");
+    open.addEventListener("click", () => {
+      dialog.showModal();
+      dialog.scrollTop = 0;
+    });
+    dialog.querySelector("button").addEventListener("click", () => dialog.close());
+  }
   function options(select, key) {
     const values = new Set(cards.flatMap(card => card[key]));
     const names = new Map([["*", "Wildcard"], ["code", "VS Code"]]);

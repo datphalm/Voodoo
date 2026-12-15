@@ -22,6 +22,17 @@
 .tile-head {gap:10px;color:#8cded5}
 .tile-head a {padding:4px 10px;color:#a2a5aa;margin-right:-10px;font:1.05rem var(--mono)}
 .tile-head a:hover {color:var(--accent)}
+.tile-links button {color:var(--cool);font-weight:600}
+.tile-links button:hover {text-decoration:underline;text-underline-offset:4px}
+dialog {padding:0 24px 24px;background:var(--panel);color:var(--ink);border:1px solid #525963;border-radius:14px;width:min(840px,96vw);max-height:84vh}
+dialog::backdrop {background:#050608d9}
+.dialog-head {display:flex;position:sticky;top:0;background:var(--panel);align-items:center;justify-content:space-between;gap:14px;z-index:1;border-bottom:1px solid var(--line)}
+.dialog-head button {color:var(--cool);white-space:nowrap;min-height:44px}
+dialog h3 {font:1rem var(--mono);color:var(--accent);margin:1.2rem 0 .65rem}
+dialog pre {font: .88rem/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:1rem;border-radius:6px}
+#contribute {border-top:1px solid var(--line);padding:32px 0 56px}
+#contribute p {color:var(--sub);margin:1rem 0;max-width:75ch}
+#contribute a {color:var(--cool);text-decoration:underline;text-underline-offset:4px}
 .tile-links {padding-top:15px;border-top:1px solid var(--line);font-size:.91rem;gap:10px;flex-wrap:wrap}
 .caps {margin:auto 0 22px;display:flex;gap:6px;flex-wrap:wrap}
 .caps code {background:#25292c;border-radius:5px;padding:3px 8px;font-size:.78rem;color:#dddedf;overflow-wrap:anywhere}

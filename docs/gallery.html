@@ -8,7 +8,7 @@
   <meta property="og:title" content="Mod gallery — Voodoo" />
   <meta property="og:description" content="Explore the mod catalog by app, capability or name." />
   <meta property="og:image" content="https://raw.githubusercontent.com/datphalm/Voodoo/main/docs/assets/social-preview.png" />
-  <meta property="og:image:alt" content="Voodoo. Edit live apps. Undo by ID." />
+  <meta property="og:image:alt" content="Voodoo. Mod anything." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" />
   <title>Mod gallery — Voodoo</title>
@@ -22,7 +22,7 @@
   <header class="wrap mast">
     <a class="brand" href="index.html" aria-label="Voodoo home"><img width="142" height="45" src="assets/voodoo-logo-dark.svg" alt="Voodoo" /></a>
     <nav aria-label="Main">
-      <a href="index.html#play">Playground</a><a href="gallery.html" aria-current="page">Mods</a><a href="index.html#start">Quickstart</a><a href="reference.html">Docs</a>
+      <a href="index.html#showcase">Demos</a><a href="gallery.html" aria-current="page">Mods</a><a href="index.html#start">Quickstart</a><a href="reference.html">Docs</a>
     </nav>
     <a class="repo" href="https://github.com/datphalm/Voodoo">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 15 8.4 22 9.2 16.9 14 18.3 21 12 17.6 5.7 21 7.1 14 2 9.2 9 8.4Z"/></svg>
@@ -37,7 +37,7 @@
         <h1 id="gallery-heading">Mod <em>gallery.</em></h1>
         <p class="lead">Browse the collection by app or capability. Check the source, requirements and permissions before trying a mod.</p>
       </div>
-      <a class="button secondary" href="https://github.com/datphalm/Voodoo/blob/main/CONTRIBUTING.md">Contribute a mod <span aria-hidden="true">↗</span></a>
+      <a class="button secondary" href="#contribute">Contribute a mod <span aria-hidden="true">↓</span></a>
     </section>
     <div class="filters" role="search" hidden="hidden">
       <label for="search">Search
@@ -62,108 +62,574 @@
         <h2>Canvas Companion</h2>
         <p>A tiny hand-drawn sky swimmer that follows your pointer, bobs as you type and waves to nearby peers.</p>
         <div class="caps"><code>state</code> <code>bus</code> <code>room</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/canvas-companion" aria-label="View source for canvas-companion">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-canvas-companion" aria-label="Manifest for canvas-companion">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/canvas-companion" aria-label="View source for canvas-companion">Source ↗</a>
+        </div>
+        <dialog id="code-canvas-companion" aria-labelledby="heading-canvas-companion">
+          <div class="dialog-head"><h2 id="heading-canvas-companion">Canvas Companion</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "canvas-companion"
+name = "Canvas Companion"
+version = "0.2.0"
+description = "A tiny hand-drawn sky swimmer that follows your pointer, bobs as you type and waves to nearby peers."
+entry = "mod.js"
+targets = ["*"]
+capabilities = ["state", "bus", "room"]
+
+[anchors]
+selectors = ["body"]
+globals = ["HTMLCanvasElement", "requestAnimationFrame"]</code></pre>
+        </dialog>
       </li>
       <li id="canvas-xray-shader" data-targets="chrome edge brave" data-caps="dom shader">
         <div class="tile-head"><span class="mono">Chrome · Edge · Brave</span><a aria-label="Permalink for canvas-xray-shader" href="#canvas-xray-shader">#</a></div>
         <h2>Canvas X-Ray</h2>
         <p>Inspect a spinning trefoil and switch between X-Ray, CRT and wireframe without replacing the app’s renderer.</p>
         <div class="caps"><code>dom</code> <code>shader</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/canvas-xray-shader" aria-label="View source for canvas-xray-shader">Source ↗</a><a href="index.html#try-shader-xray">Walkthrough →</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-canvas-xray-shader" aria-label="Manifest for canvas-xray-shader">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/canvas-xray-shader" aria-label="View source for canvas-xray-shader">Source ↗</a><a href="index.html#try-shader-xray">Walkthrough →</a>
+        </div>
+        <dialog id="code-canvas-xray-shader" aria-labelledby="heading-canvas-xray-shader">
+          <div class="dialog-head"><h2 id="heading-canvas-xray-shader">Canvas X-Ray</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "canvas-xray-shader"
+name = "Canvas X-Ray"
+version = "1.0.0"
+schema = 3
+description = "Inspect a spinning trefoil and switch between X-Ray, CRT and wireframe without replacing the app’s renderer."
+entry = "mod.js"
+targets = ["chrome", "edge", "brave"]
+capabilities = ["dom", "shader"]
+
+[anchors]
+selectors = ["canvas"]
+globals = ["HTMLCanvasElement"]
+
+[rules.capture]
+trigger = "apply"
+action = "shader.install"
+
+[lock]
+required = true</code></pre>
+        </dialog>
       </li>
       <li id="cross-app-graft" data-targets="chrome edge brave" data-caps="layer room relay net:127.0.0.1">
         <div class="tile-head"><span class="mono">Chrome · Edge · Brave</span><a aria-label="Permalink for cross-app-graft" href="#cross-app-graft">#</a></div>
         <h2>Cross-app graft</h2>
         <p>Mirror a window beside a live WASM and Protobuf probe, with a private loopback room for inspection counts.</p>
         <div class="caps"><code>layer</code> <code>room</code> <code>relay</code> <code>net:127.0.0.1</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/cross-app-graft" aria-label="View source for cross-app-graft">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-cross-app-graft" aria-label="Manifest for cross-app-graft">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/cross-app-graft" aria-label="View source for cross-app-graft">Source ↗</a>
+        </div>
+        <dialog id="code-cross-app-graft" aria-labelledby="heading-cross-app-graft">
+          <div class="dialog-head"><h2 id="heading-cross-app-graft">Cross-app graft</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "cross-app-graft"
+name = "Cross-app graft"
+version = "0.3.0"
+schema = 3
+description = "Mirror a window beside a live WASM and Protobuf probe, with a private loopback room for inspection counts."
+targets = ["chrome", "edge", "brave"]
+capabilities = ["layer", "room", "relay", "net:127.0.0.1"]
+
+[layer]
+target = "self"
+width = 320
+height = 216
+opacity = 246
+click_through = true
+
+[rules.preview]
+trigger = "apply"
+action = "graft.attach"
+args = '{"destination":{"left":0,"top":36,"right":320,"bottom":216},"clientOnly":true}'
+
+[rules.room]
+trigger = "apply"
+action = "relay.serve"
+
+[rules.scale]
+trigger = "fetch.response"
+action = "wasm.inspect"
+args = '{"url":"http://127.0.0.1:*/cross-app-graft/scale.wasm"}'
+
+[rules.sample]
+trigger = "fetch.response"
+action = "proto.inspect"
+args = '{"url":"http://127.0.0.1:*/cross-app-graft/sample.pb","format":"protobuf"}'</code></pre>
+        </dialog>
       </li>
       <li id="cursor-party" data-targets="*" data-caps="room">
         <div class="tile-head"><span class="mono">Wildcard</span><a aria-label="Permalink for cursor-party" href="#cursor-party">#</a></div>
         <h2>Cursor Party</h2>
         <p>Live 60Hz shared cursors, reaction bursts, and mini-chat across Electron apps</p>
         <div class="caps"><code>room</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/cursor-party" aria-label="View source for cursor-party">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-cursor-party" aria-label="Manifest for cursor-party">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/cursor-party" aria-label="View source for cursor-party">Source ↗</a>
+        </div>
+        <dialog id="code-cursor-party" aria-labelledby="heading-cursor-party">
+          <div class="dialog-head"><h2 id="heading-cursor-party">Cursor Party</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "cursor-party"
+name = "Cursor Party"
+version = "0.1.0"
+description = "Live 60Hz shared cursors, reaction bursts, and mini-chat across Electron apps"
+entry = "mod.js"
+targets = ["*"]
+capabilities = ["room"]
+
+[anchors]
+selectors = ["body"]
+globals = ["WebSocket", "requestAnimationFrame"]</code></pre>
+        </dialog>
       </li>
       <li id="dino-multiverse" data-targets="chrome" data-caps="dom graph state bus">
         <div class="tile-head"><span class="mono">Chrome</span><a aria-label="Permalink for dino-multiverse" href="#dino-multiverse">#</a></div>
         <h2>Dino Multiverse</h2>
         <p>Rewind a running game by three seconds and tune it from a scoped command document.</p>
         <div class="caps"><code>dom</code> <code>graph</code> <code>state</code> <code>bus</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/dino-multiverse" aria-label="View source for dino-multiverse">Source ↗</a><a href="index.html#try-dino">Walkthrough →</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-dino-multiverse" aria-label="Manifest for dino-multiverse">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/dino-multiverse" aria-label="View source for dino-multiverse">Source ↗</a><a href="index.html#try-dino">Walkthrough →</a>
+        </div>
+        <dialog id="code-dino-multiverse" aria-labelledby="heading-dino-multiverse">
+          <div class="dialog-head"><h2 id="heading-dino-multiverse">Dino Multiverse</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "dino-multiverse"
+version = "1.0.0"
+name = "Dino Multiverse"
+description = "Rewind a running game by three seconds and tune it from a scoped command document."
+schema = 3
+entry = "mod.js"
+targets = ["chrome"]
+capabilities = ["dom", "graph", "state", "bus"]
+
+[anchors]
+selectors = ["[data-voodoo-mod=dino-multiverse]"]
+
+[rules.history]
+trigger = "apply"
+action = "branch.start"
+args = '{"globals":["__voodooRun"]}'
+
+[rules.commands]
+trigger = "bus.runner.command"
+action = "bus.deliver"
+args = '{"topic":"runner.command"}'
+
+[lock]
+required = true</code></pre>
+        </dialog>
       </li>
       <li id="discord-obsidian-fusion" data-targets="discord obsidian" data-caps="bus state">
         <div class="tile-head"><span class="mono">Discord · Obsidian</span><a aria-label="Permalink for discord-obsidian-fusion" href="#discord-obsidian-fusion">#</a></div>
         <h2>Discord-Obsidian Fusion</h2>
         <p>Cross-app snippet beaming, status pings, and Time-Machine snapshots across Discord and Obsidian</p>
         <div class="caps"><code>bus</code> <code>state</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/discord-obsidian-fusion" aria-label="View source for discord-obsidian-fusion">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-discord-obsidian-fusion" aria-label="Manifest for discord-obsidian-fusion">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/discord-obsidian-fusion" aria-label="View source for discord-obsidian-fusion">Source ↗</a>
+        </div>
+        <dialog id="code-discord-obsidian-fusion" aria-labelledby="heading-discord-obsidian-fusion">
+          <div class="dialog-head"><h2 id="heading-discord-obsidian-fusion">Discord-Obsidian Fusion</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "discord-obsidian-fusion"
+name = "Discord-Obsidian Fusion"
+version = "0.1.0"
+description = "Cross-app snippet beaming, status pings, and Time-Machine snapshots across Discord and Obsidian"
+entry = "mod.js"
+targets = ["discord", "obsidian"]
+capabilities = ["bus", "state"]
+
+[anchors]
+selectors = ["body"]
+globals = ["getSelection"]</code></pre>
+        </dialog>
       </li>
       <li id="live-api-bridge" data-targets="chrome edge brave" data-caps="dom graph bus">
         <div class="tile-head"><span class="mono">Chrome · Edge · Brave</span><a aria-label="Permalink for live-api-bridge" href="#live-api-bridge">#</a></div>
         <h2>Live API Bridge</h2>
         <p>Pair a tab's QA status with read-only native window details over an authenticated loopback API.</p>
         <div class="caps"><code>dom</code> <code>graph</code> <code>bus</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/live-api-bridge" aria-label="View source for live-api-bridge">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-live-api-bridge" aria-label="Manifest for live-api-bridge">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/live-api-bridge" aria-label="View source for live-api-bridge">Source ↗</a>
+        </div>
+        <dialog id="code-live-api-bridge" aria-labelledby="heading-live-api-bridge">
+          <div class="dialog-head"><h2 id="heading-live-api-bridge">Live API Bridge</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "live-api-bridge"
+name = "Live API Bridge"
+version = "0.3.0"
+description = "Pair a tab's QA status with read-only native window details over an authenticated loopback API."
+schema = 3
+entry = "mod.js"
+targets = ["chrome", "edge", "brave"]
+capabilities = ["dom", "graph", "bus"]
+
+[anchors]
+selectors = ["#voodoo-bridge-status"]
+
+[expose]
+selectors = ["status#voodoo-bridge-status[kind=cdp], window[kind=uia][hwnd], pane[kind=uia][hwnd]"]
+actions = ["setText"]
+topics = ["workspace.status.changed"]
+
+[rules.desktop]
+trigger = "apply"
+action = "uia.attach"
+
+[rules.status]
+trigger = "graph.changed"
+predicate = 'data.attributes.id == "voodoo-bridge-status"'
+selector = "status#voodoo-bridge-status[kind=cdp]"
+action = "bus.publish"
+args = '{"topic":"workspace.status.changed","data":{"provider":"cdp","cell":"text"}}'</code></pre>
+        </dialog>
       </li>
       <li id="multiverse-sandbox" data-targets="chrome" data-caps="dom graph state net:127.0.0.1">
         <div class="tile-head"><span class="mono">Chrome</span><a aria-label="Permalink for multiverse-sandbox" href="#multiverse-sandbox">#</a></div>
         <h2>Multiverse Sandbox</h2>
         <p>Compare two delivery quotes on sibling branches of one isolated tab.</p>
         <div class="caps"><code>dom</code> <code>graph</code> <code>state</code> <code>net:127.0.0.1</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/multiverse-sandbox" aria-label="View source for multiverse-sandbox">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-multiverse-sandbox" aria-label="Manifest for multiverse-sandbox">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/multiverse-sandbox" aria-label="View source for multiverse-sandbox">Source ↗</a>
+        </div>
+        <dialog id="code-multiverse-sandbox" aria-labelledby="heading-multiverse-sandbox">
+          <div class="dialog-head"><h2 id="heading-multiverse-sandbox">Multiverse Sandbox</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "multiverse-sandbox"
+name = "Multiverse Sandbox"
+version = "0.3.0"
+schema = 3
+description = "Compare two delivery quotes on sibling branches of one isolated tab."
+entry = "mod.js"
+targets = ["chrome"]
+capabilities = ["dom", "graph", "state", "net:127.0.0.1"]
+
+[anchors]
+selectors = ["[data-voodoo-mod=multiverse-sandbox]"]
+
+[rules.history]
+trigger = "apply"
+action = "branch.start"
+args = '{"globals":["__voodooParcel"],"localStorage":["voodoo.multiverse.service"]}'
+
+[rules.quotes]
+trigger = "apply"
+action = "replay.serve"
+args = '{"tape":{"exchanges":[{"method":"GET","path":"/quotes/ground","contentType":"application/json","body":"eyJzZXJ2aWNlIjoiZ3JvdW5kIiwiY2VudHMiOjY1MCwiZGF5cyI6NX0="},{"method":"GET","path":"/quotes/express","contentType":"application/json","body":"eyJzZXJ2aWNlIjoiZXhwcmVzcyIsImNlbnRzIjoxNDUwLCJkYXlzIjoyfQ=="}]},"rules":[{"method":"GET","path":"/quotes/express","latencyMs":75}]}'</code></pre>
+        </dialog>
       </li>
       <li id="notepad-multiplayer" data-targets="local" data-caps="graph uia layer room relay">
         <div class="tile-head"><span class="mono">Local</span><a aria-label="Permalink for notepad-multiplayer" href="#notepad-multiplayer">#</a></div>
         <h2>Notepad Multiplayer</h2>
         <p>Share one explicitly selected editor through an authenticated relay room, with tracked cursors and reversible edits.</p>
         <div class="caps"><code>graph</code> <code>uia</code> <code>layer</code> <code>room</code> <code>relay</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/notepad-multiplayer" aria-label="View source for notepad-multiplayer">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-notepad-multiplayer" aria-label="Manifest for notepad-multiplayer">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/notepad-multiplayer" aria-label="View source for notepad-multiplayer">Source ↗</a>
+        </div>
+        <dialog id="code-notepad-multiplayer" aria-labelledby="heading-notepad-multiplayer">
+          <div class="dialog-head"><h2 id="heading-notepad-multiplayer">Notepad Multiplayer</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "notepad-multiplayer"
+name = "Notepad Multiplayer"
+version = "1.0.0"
+description = "Share one explicitly selected editor through an authenticated relay room, with tracked cursors and reversible edits."
+schema = 3
+targets = ["local"]
+capabilities = ["graph", "uia", "layer", "room", "relay"]
+
+[lock]
+required = true
+
+[rules.room]
+trigger = "apply"
+action = "relay.serve"
+
+[rules.sync]
+trigger = "apply"
+action = "room.sync"
+args = '{"name":"You"}'</code></pre>
+        </dialog>
       </li>
       <li id="obsidian-live-coop" data-targets="obsidian" data-caps="room">
         <div class="tile-head"><span class="mono">Obsidian</span><a aria-label="Permalink for obsidian-live-coop" href="#obsidian-live-coop">#</a></div>
         <h2>Obsidian Live Co-op</h2>
         <p>Share the open note between two consenting Obsidian windows with live edits and a peer caret.</p>
         <div class="caps"><code>room</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/obsidian-live-coop" aria-label="View source for obsidian-live-coop">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-obsidian-live-coop" aria-label="Manifest for obsidian-live-coop">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/obsidian-live-coop" aria-label="View source for obsidian-live-coop">Source ↗</a>
+        </div>
+        <dialog id="code-obsidian-live-coop" aria-labelledby="heading-obsidian-live-coop">
+          <div class="dialog-head"><h2 id="heading-obsidian-live-coop">Obsidian Live Co-op</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "obsidian-live-coop"
+name = "Obsidian Live Co-op"
+version = "0.2.0"
+description = "Share the open note between two consenting Obsidian windows with live edits and a peer caret."
+entry = "mod.js"
+targets = ["obsidian"]
+capabilities = ["room"]
+
+[anchors]
+selectors = [".workspace", ".markdown-source-view"]
+globals = ["app", "WebSocket"]</code></pre>
+        </dialog>
       </li>
       <li id="telemetry-shield" data-targets="discord" data-caps="net">
         <div class="tile-head"><span class="mono">Discord</span><a aria-label="Permalink for telemetry-shield" href="#telemetry-shield">#</a></div>
         <h2>Telemetry Shield</h2>
         <p>Real-time fetch/XHR/beacon interceptor neutralizing Discord telemetry &amp; Sentry probes with a live HUD</p>
         <div class="caps"><code>net</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/telemetry-shield" aria-label="View source for telemetry-shield">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-telemetry-shield" aria-label="Manifest for telemetry-shield">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/telemetry-shield" aria-label="View source for telemetry-shield">Source ↗</a>
+        </div>
+        <dialog id="code-telemetry-shield" aria-labelledby="heading-telemetry-shield">
+          <div class="dialog-head"><h2 id="heading-telemetry-shield">Telemetry Shield</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "telemetry-shield"
+name = "Telemetry Shield"
+version = "0.1.0"
+description = "Real-time fetch/XHR/beacon interceptor neutralizing Discord telemetry &amp; Sentry probes with a live HUD"
+entry = "mod.js"
+targets = ["discord"]
+capabilities = ["net"]
+
+[anchors]
+selectors = ["#app-mount"]
+globals = ["webpackChunkdiscord_app", "GLOBAL_ENV"]
+bridges = ["DiscordNative"]</code></pre>
+        </dialog>
       </li>
       <li id="time-sandbox" data-targets="*" data-caps="net state">
         <div class="tile-head"><span class="mono">Wildcard</span><a aria-label="Permalink for time-sandbox" href="#time-sandbox">#</a></div>
         <h2>Time Sandbox</h2>
         <p>Shift a tab's clock and mock the local /api/time endpoint without changing system time.</p>
         <div class="caps"><code>net</code> <code>state</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/time-sandbox" aria-label="View source for time-sandbox">Source ↗</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-time-sandbox" aria-label="Manifest for time-sandbox">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/time-sandbox" aria-label="View source for time-sandbox">Source ↗</a>
+        </div>
+        <dialog id="code-time-sandbox" aria-labelledby="heading-time-sandbox">
+          <div class="dialog-head"><h2 id="heading-time-sandbox">Time Sandbox</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "time-sandbox"
+name = "Time Sandbox"
+version = "0.2.0"
+description = "Shift a tab's clock and mock the local /api/time endpoint without changing system time."
+entry = "mod.js"
+targets = ["*"]
+capabilities = ["net", "state"]
+
+[anchors]
+selectors = ["body"]
+globals = ["Date", "fetch"]
+
+[intercept.clock]
+url = "http://127.0.0.1:*/api/time*"
+resource_type = "Fetch"
+stage = "Request"
+sandbox = "time"
+content_type = "application/json"</code></pre>
+        </dialog>
+      </li>
+      <li id="video-shelf" data-targets="chrome" data-caps="dom">
+        <div class="tile-head"><span class="mono">Chrome</span><a aria-label="Permalink for video-shelf" href="#video-shelf">#</a></div>
+        <h2>Video Shelf</h2>
+        <p>Play local MP4s directly in a Python directory listing. Undo leaves the original links in place.</p>
+        <div class="caps"><code>dom</code></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-video-shelf" aria-label="Code for video-shelf">Code</button><a href="index.html#try-video-shelf">Walkthrough →</a>
+        </div>
+        <dialog id="code-video-shelf" aria-labelledby="heading-video-shelf">
+          <div class="dialog-head"><h2 id="heading-video-shelf">Video Shelf</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "video-shelf"
+name = "Video Shelf"
+version = "1.0.0"
+schema = 3
+description = "Play local MP4s directly in a Python directory listing. Undo leaves the original links in place."
+entry = "mod.js"
+targets = ["chrome"]
+capabilities = ["dom"]
+
+[anchors]
+selectors = ["body &gt; h1", "body &gt; ul"]
+globals = ["HTMLVideoElement"]
+
+[lock]
+required = true</code></pre><h3>mod.js</h3><pre tabindex="0"><code>// A Python HTTP directory listing is the input. Never crawl the filesystem.
+if (location.protocol !== "http:" || location.hostname !== "127.0.0.1" ||
+    location.pathname !== "/" || location.search ||
+    document.querySelector("body &gt; h1")?.textContent !== "Directory listing for /" ||
+    document.querySelector("#video-shelf")) {
+  throw Error("Select the root of a local Python directory listing on 127.0.0.1");
+}
+const files = [];
+for (const link of document.querySelectorAll("body &gt; ul &gt; li &gt; a[href]")) {
+  const name = link.getAttribute("href");
+  if (!/^[a-z0-9][a-z0-9._-]*\.mp4$/i.test(name)) continue;
+  // Build a direct URL from the listing origin, independent of any base tag.
+  files.push({name, url: new URL(name, location.origin).href});
+}
+if (!files.length || files.length &gt; 12) throw Error("Use a folder with 1–12 simple MP4 filenames");
+
+function add(parent, tag, text = "") {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+const shelf = voodoo.mount(document.createElement("section"));
+shelf.id = "video-shelf";
+shelf.dataset.voodooMod = "video-shelf";
+shelf.setAttribute("aria-label", "Video Shelf");
+const header = add(shelf, "header");
+add(header, "strong", "Video Shelf");
+add(header, "span", files.length === 1 ? "1 video" : files.length + " videos");
+const grid = add(shelf, "div");
+const players = [];
+voodoo.onCleanup(() =&gt; {
+  for (const video of players) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+});
+
+for (const {name, url} of files) {
+  const item = add(grid, "figure");
+  const video = add(item, "video");
+  players.push(video);
+  video.controls = video.playsInline = true;
+  video.preload = "metadata";
+  video.setAttribute("aria-label", name);
+  video.src = url;
+  const label = add(item, "figcaption");
+  add(label, "span", String(players.length).padStart(2, "0"));
+  add(label, "a", name).href = url;
+  voodoo.listen(video, "play", () =&gt; {
+    for (const other of players) if (video !== other &amp;&amp; !other.paused) other.pause();
+    item.dataset.playing = "true";
+  });
+  voodoo.listen(video, "pause", () =&gt; { delete item.dataset.playing; });
+}
+
+// Keep the existing heading, links and nodes. All styling belongs to this mod.
+voodoo.style(`
+  body:has(&gt; #video-shelf) {
+    margin:0; background:#101216; color:#f4f3ed; color-scheme:dark;
+    font:16px/1.45 system-ui,sans-serif; padding:clamp(14px,3vh,32px) 5vw;
+  }
+  body:has(&gt; #video-shelf) &gt; :is(hr,ul) { display:none }
+  body:has(&gt; #video-shelf) &gt; h1, #video-shelf {
+    max-width:min(1100px,125vh); margin:0 auto;
+  }
+  body:has(&gt; #video-shelf) &gt; h1 {
+    font:14px/1.5 ui-monospace,Consolas,monospace; color:#93dfd4;
+  }
+  #video-shelf header, #video-shelf figcaption { display:flex; align-items:center; gap:14px }
+  #video-shelf header { justify-content:space-between; margin:4px 0 2vh }
+  #video-shelf strong { font-size:clamp(26px,4.4vh,46px); letter-spacing:-.05em }
+  #video-shelf span { color:#ff946d; font:14px ui-monospace,Consolas,monospace }
+  #video-shelf &gt; div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2vh }
+  #video-shelf figure { background:#1b1e24; border:1px solid #3b414b; border-radius:12px;
+    margin:0; overflow:hidden; min-width:0 }
+  #video-shelf figure[data-playing] { border-color:#90e4d7 }
+  #video-shelf video { display:block; width:100%; aspect-ratio:16/9; background:#07090c }
+  #video-shelf figcaption { padding:9px 16px; font-weight:500; font-size:15px }
+  #video-shelf a { color:inherit; text-underline-offset:3px; overflow-wrap:anywhere }
+  #video-shelf a:hover { color:#93dfd4 }
+  #video-shelf video:focus-visible { outline-offset:-3px; outline:3px solid #93dfd4 }
+  @media(max-width:640px){ #video-shelf &gt; div { grid-template-columns:1fr } }
+`);
+</code></pre>
+        </dialog>
       </li>
       <li id="vscode-live-coop" data-targets="code" data-caps="room">
         <div class="tile-head"><span class="mono">VS Code</span><a aria-label="Permalink for vscode-live-coop" href="#vscode-live-coop">#</a></div>
         <h2>VS Code Live Co-op</h2>
         <p>Co-edit a temporary scratchpad in two VS Code workbenches over a local relay. No files are read or changed.</p>
         <div class="caps"><code>room</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/vscode-live-coop" aria-label="View source for vscode-live-coop">Source ↗</a><a href="index.html#try-vscode-coop">Walkthrough →</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-vscode-live-coop" aria-label="Manifest for vscode-live-coop">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/vscode-live-coop" aria-label="View source for vscode-live-coop">Source ↗</a><a href="index.html#try-vscode-coop">Walkthrough →</a>
+        </div>
+        <dialog id="code-vscode-live-coop" aria-labelledby="heading-vscode-live-coop">
+          <div class="dialog-head"><h2 id="heading-vscode-live-coop">VS Code Live Co-op</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "vscode-live-coop"
+name = "VS Code Live Co-op"
+version = "1.0.0"
+description = "Co-edit a temporary scratchpad in two VS Code workbenches over a local relay. No files are read or changed."
+entry = "mod.js"
+targets = ["code"]
+capabilities = ["room"]
+
+[anchors]
+selectors = ["body"]
+globals = ["WebSocket"]</code></pre>
+        </dialog>
       </li>
       <li id="window-portal" data-targets="local" data-caps="layer graph bus">
         <div class="tile-head"><span class="mono">Local</span><a aria-label="Permalink for window-portal" href="#window-portal">#</a></div>
         <h2>Window Portal</h2>
         <p>Dock a live, center-cropped DWM thumbnail in a target window's lower-right corner.</p>
         <div class="caps"><code>layer</code> <code>graph</code> <code>bus</code></div>
-        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/window-portal" aria-label="View source for window-portal">Source ↗</a><a href="index.html#try-window-portal">Walkthrough →</a></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-window-portal" aria-label="Manifest for window-portal">Manifest</button><a href="https://github.com/datphalm/Voodoo/tree/main/mods/window-portal" aria-label="View source for window-portal">Source ↗</a><a href="index.html#try-window-portal">Walkthrough →</a>
+        </div>
+        <dialog id="code-window-portal" aria-labelledby="heading-window-portal">
+          <div class="dialog-head"><h2 id="heading-window-portal">Window Portal</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "window-portal"
+name = "Window Portal"
+version = "1.0.0"
+schema = 3
+description = "Dock a live, center-cropped DWM thumbnail in a target window's lower-right corner."
+targets = ["local"]
+capabilities = ["layer", "graph", "bus"]
+
+[layer]
+target = "self"
+width = 352
+height = 237
+opacity = 255
+click_through = true
+dock = "bottom-right"
+frame = "portal"
+
+[rules.access]
+trigger = "apply"
+action = "uia.attach"
+
+[rules.preview]
+trigger = "apply"
+action = "graft.attach"
+args = '{"destination":{"left":8,"top":40,"right":344,"bottom":229},"fit":"cover","clientOnly":true,"opacity":255}'
+
+[rules.ready]
+trigger = "apply"
+action = "bus.publish"
+args = '{"topic":"portal.ready","data":{"dock":"bottom-right","fit":"cover"}}'
+
+[rules.tracking]
+trigger = "uia.changed"
+action = "bus.publish"
+args = '{"topic":"portal.target","data":{"changed":true}}'</code></pre>
+        </dialog>
       </li>
       <!-- end catalog -->
     </ul>
     <p id="empty" hidden="hidden">No matching mods. Try fewer filters or a different keyword.</p>
     <p class="note">Targets and capabilities come from each mod’s manifest. A wildcard target does not guarantee compatibility. Always review the code before use.</p>
+    <section id="contribute" aria-labelledby="contribute-heading">
+      <h2 id="contribute-heading">What would you mod?</h2>
+      <p>Start with two apps you can test. Describe one event in the first and the change it should trigger in the second. Write down what undo can restore. Include a short recording using disposable data.</p>
+      <p>For a new mod, add <code>mods/&lt;id&gt;/mod.toml</code>, request only the capabilities you need and test cleanup. Review the files, verify the package and run <code>node site/refresh.js</code>. See <code>CONTRIBUTING.md</code> in your checkout.</p>
+      <a href="https://github.com/datphalm/Voodoo">Open the repository ↗</a>
+    </section>
   </main>
   <footer class="wrap">
     <a class="brand" href="index.html"><img width="26" height="26" src="assets/mark.svg" alt="" />Voodoo</a>
     <p>Use on systems and apps you have permission to modify.</p>
-    <a href="https://github.com/datphalm/Voodoo/blob/main/CONTRIBUTING.md">Contribute ↗</a>
+    <a href="#contribute">Contribute ↑</a>
     <a href="https://github.com/datphalm/Voodoo">Source ↗</a>
   </footer>
 </body>

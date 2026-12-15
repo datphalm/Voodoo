@@ -35,7 +35,7 @@ func readSite(t *testing.T, name string) string {
 
 func TestSiteIntegrity(t *testing.T) {
 	markup, css, js := readSite(t, "index.html"), readSite(t, "styles.css"), readSite(t, "app.js")
-	if !strings.HasPrefix(markup, "<!doctype html>") || !strings.Contains(markup, "Voodoo — Make live apps programmable.") {
+	if !strings.HasPrefix(markup, "<!doctype html>") || !strings.Contains(markup, "Voodoo — Mod anything.") {
 		t.Fatal("missing doctype or brand")
 	}
 	ids := map[string]bool{}
@@ -70,7 +70,7 @@ func TestSiteIntegrity(t *testing.T) {
 					ids[value] = true
 				case "for", "aria-labelledby", "aria-controls", "data-copy":
 					refs = append(refs, strings.Fields(value)...)
-				case "src", "href":
+				case "src", "href", "poster":
 					u, err := url.Parse(value)
 					if err != nil || value == "" {
 						t.Fatalf("bad URL %q", value)
@@ -94,7 +94,7 @@ func TestSiteIntegrity(t *testing.T) {
 			}
 		}
 	}
-	if count["html"] != 1 || count["h1"] != 1 || count["script"] != 3 || count["article"] != 4 || count["table"] != 1 {
+	if count["html"] != 1 || count["h1"] != 1 || count["script"] != 1 || count["video"] != 6 || count["article"] != 4 || count["table"] != 1 {
 		t.Fatal(count)
 	}
 	for _, match := range regexp.MustCompile("byID\\(\"([^\"]+)\"\\)").FindAllStringSubmatch(js, -1) {
@@ -108,7 +108,7 @@ func TestSiteIntegrity(t *testing.T) {
 			t.Errorf("unknown element %q", id)
 		}
 	}
-	scripts := js + readSite(t, "runner.js") + readSite(t, "play.js") + readSite(t, "gallery.js")
+	scripts := js + readSite(t, "gallery.js")
 	css += readSite(t, "gallery.css")
 	for _, forbidden := range []string{"@import", "url(", "https://", "http://", "innerHTML", "outerHTML", "new Function", "eval(", "fetch("} {
 		if strings.Contains(css, forbidden) || strings.Contains(scripts, forbidden) {
@@ -125,12 +125,12 @@ func TestSiteScript(t *testing.T) {
 	if err != nil {
 		t.Skip("install Node to check the site script")
 	}
-	for _, file := range []string{"app.js", "play.js", "runner.js", "gallery.js", "reference.js"} {
+	for _, file := range []string{"app.js", "gallery.js", "reference.js"} {
 		if out, err := exec.CommandContext(t.Context(), node, "--check", docs+file).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
 	}
-	if out, err := exec.CommandContext(t.Context(), node, "--test", "../../site/site.test.js", "../../site/play.test.js").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), node, "--test", "../../site/site.test.js", "../../site/media.test.js").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 }

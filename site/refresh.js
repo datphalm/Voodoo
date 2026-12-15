@@ -7,8 +7,6 @@ const path = require("node:path");
 const docs = path.join(__dirname, "../docs");
 const html = path.join(docs, "reference.html");
 const home = path.join(docs, "index.html");
-const runner = path.join(docs, "runner.js");
-const fixture = path.join(__dirname, "../mods/dino-multiverse/fixture/dino.html");
 const gallery = path.join(docs, "gallery.html");
 const mods = path.join(__dirname, "../mods");
 const report = path.join(__dirname, "../benchmarks/RESULTS.md");
@@ -49,37 +47,6 @@ ${rows.join("\n")}
   return page.replace(section, () => table);
 }
 
-// Use only the original fixture's simulation and drawing code. The page has
-// its own input, history and animation lifecycle. No adapter or mod is loaded.
-function runnerSource(source) {
-  const cut = (start, end) => {
-    const a = source.indexOf(start), b = source.indexOf(end, a);
-    if (a < 0 || b < 0) throw Error("Sunskipper changed near " + start);
-    return source.slice(a, b).trimEnd();
-  };
-  const model = cut("  const initial = ", "\n})();");
-  const drawing = cut("  const ink = ", "  let previous = ");
-  const scene = cut("    sky(s.night", "    const label = game.frozen");
-  return `// Generated from the Sunskipper fixture by node site/refresh.js.
-"use strict";
-
-function createSunskipper() {
-${model}
-}
-
-function sunskipperScene(game, canvas, invalidate) {
-  const g = canvas.getContext("2d", {alpha: false}), ground = 477;
-${drawing.replace("new ResizeObserver(resize)", "new ResizeObserver(() => { resize(); invalidate(); })")}
-  return function draw(s) {
-    const t = s.tick / 120;
-${scene}
-  };
-}
-
-if (typeof module !== "undefined") module.exports = {createSunskipper};
-`;
-}
-
 function read(name) {
   return fs.readFileSync(name, "utf8").replaceAll("\r", "");
 }
@@ -105,9 +72,13 @@ function catalogItem(id, text) {
       throw Error("Invalid mod metadata for " + id);
     }
   }
-  const url = "https://github.com/datphalm/Voodoo/tree/main/mods/" + id;
+  // Include Video Shelf's complete entry point as text in the offline walkthrough.
+  const source = id === "video-shelf" ?
+    `<h3>mod.js</h3><pre tabindex="0"><code>${escapeText(read(path.join(mods, id, "mod.js")))}</code></pre>` : "";
+  const link = source ? "" :
+    `<a href="https://github.com/datphalm/Voodoo/tree/main/mods/${id}" aria-label="View source for ${id}">Source ↗</a>`;
   const demos = {"dino-multiverse":"dino", "canvas-xray-shader":"shader-xray",
-    "window-portal":"window-portal", "vscode-live-coop":"vscode-coop"};
+    "window-portal":"window-portal", "vscode-live-coop":"vscode-coop", "video-shelf":"video-shelf"};
   const targetNames = targets.map(t => ({"*":"Wildcard", "code":"VS Code", "local":"Local"})[t] ||
     t.charAt(0).toUpperCase() + t.slice(1));
   const tags = caps.map(c => '<code>' + c + '</code>').join(" ");
@@ -118,7 +89,13 @@ function catalogItem(id, text) {
         <h2>${escapeText(name)}</h2>
         <p>${escapeText(description)}</p>
         <div class="caps">${tags}</div>
-        <div class="tile-links"><a href="${url}" aria-label="View source for ${id}">Source ↗</a>${demo}</div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-${id}" aria-label="${source ? "Code" : "Manifest"} for ${id}">${source ? "Code" : "Manifest"}</button>${link}${demo}
+        </div>
+        <dialog id="code-${id}" aria-labelledby="heading-${id}">
+          <div class="dialog-head"><h2 id="heading-${id}">${escapeText(name)}</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>${escapeText(text.trimEnd())}</code></pre>${source}
+        </dialog>
       </li>`;
 }
 
@@ -132,8 +109,7 @@ function catalog(page) {
 
 if (require.main === module) {
   update(html, refresh(read(html), read(process.argv[2] || report)));
-  update(runner, runnerSource(read(fixture)));
   update(gallery, catalog(read(gallery)));
 }
 
-module.exports = {refresh, html, home, report, runner, runnerSource, fixture, gallery, catalog, catalogItem};
+module.exports = {refresh, html, home, report, gallery, catalog, catalogItem};

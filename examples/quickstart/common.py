@@ -1,4 +1,4 @@
-"""Shared setup for the four local examples. No external Python packages."""
+"""Shared setup for the local examples. No external Python packages."""
 import json
 import os
 from contextlib import contextmanager

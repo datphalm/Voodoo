@@ -29,9 +29,9 @@ a:hover,button:hover {color:var(--accent)}
 .mast nav {gap:clamp(22px,3.2vw,50px);margin-left:auto}
 .repo {gap:10px;border:1px solid #55585b;border-radius:7px;padding:7px 15px;font-weight:550;color:var(--ink)}
 .repo:hover,.secondary:hover {background:#222427;border-color:#777b80}
-.repo span,.demo-name span {font-size:1.15rem;line-height:1}
-.hero,.architecture {display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:4%;align-items:center;padding-block:clamp(60px,7vw,106px)}
-.mono,.eyebrow,.platform,pre,code,.svg-labels,.art text {font-family:var(--mono)}
+.repo span {font-size:1.15rem;line-height:1}
+.hero,.architecture,.shelf-example {display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:4%;align-items:center;padding-block:clamp(60px,7vw,106px)}
+.mono,.eyebrow,.platform,pre,code,.svg-labels {font-family:var(--mono)}
 .eyebrow,.mono {font-size:.73rem;line-height:1.6;text-transform:uppercase;font-weight:500;letter-spacing:.095em}
 .eyebrow {display:flex;align-items:center;gap:13px;color:var(--accent);margin-bottom:22px}
 .slash,.drawing-label span {color:#536057}
@@ -49,33 +49,32 @@ h1 em {font-family:Georgia,"Times New Roman",serif;font-weight:400;color:var(--a
 .secondary {border-color:#424548}
 .platform {font-size:.78rem;color:var(--sub);margin-top:25px}
 .platform span {color:#758577;padding-inline:5px}
-.arcade {min-width:0;overflow:hidden;background:#181b1e;border:1px solid #3b3f43;border-radius:16px;box-shadow:0 24px 65px #0004}
-.arcade-head,.game-controls,.game-foot,.game-title,.game-controls button,#start-run,.reproduce,.more {display:flex;align-items:center;gap:10px}
-.arcade-head,.game-foot {justify-content:space-between;padding:14px 19px}
-.arcade-head {gap:18px}
-.arcade-head .mono {font-size:.67rem;letter-spacing:.09em;color:#b4b7ba}
-.game-title {font-size:1rem;font-weight:650;letter-spacing:-.02em}
-.game-title svg {color:#ffb285}
-#meters {font-size:.78rem;color:#ffcca6;margin-left:auto;font-variant-numeric:tabular-nums;text-transform:none}
-.viewport {position:relative;isolation:isolate;background:#30283e}
-.viewport canvas {display:block;width:100%;height:auto;aspect-ratio:1280/600;cursor:pointer;touch-action:manipulation}
-.viewport canvas:focus-visible {outline-offset:-4px;outline-color:#fff}
-#start-run,#rewinding {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#13141aee;border:1px solid #ffffff55;color:#fff9eb;box-shadow:0 6px 24px #15112b33;border-radius:30px;padding:12px 20px;font-weight:600;white-space:nowrap;font-size:.95rem}
-#start-run:hover {background:#2c2336;scale:1.01}
-#start-run svg {color:#ff9c70}
-#rewinding {pointer-events:none;font-family:var(--mono);font-size:.85rem}
-.game-controls {padding:16px 18px 0;gap:8px;display:grid;grid-template-columns:1.35fr 1.2fr .77fr .86fr}
-.game-controls button {justify-content:center;gap:6px;border:1px solid #414347;padding:10px 2px;border-radius:7px;font-size:.88rem;background:#202327;min-height:44px;white-space:nowrap}
-.game-controls button:hover:enabled {border-color:#999}
-.game-controls button[aria-pressed=true] {background:#392b25;border-color:var(--accent);color:#ffc2a6}
-.game-controls button:disabled {color:#a1a4ac;cursor:default;background:#1a1c1f;border-color:#383a3d}
-#rewind:enabled {color:#131518;background:#ff966f;border-color:#ff966f;font-weight:600}
-#rewind:enabled:hover {background:#ffac8a}
-#duration {font-variant-numeric:tabular-nums}
-.game-foot {font-size:.84rem;color:#b9bbbe;gap:1rem;padding-block:10px 14px}
-.game-foot button {padding:5px 0;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
-#save-run {margin-left:auto;color:#ffac8a}
-#save-run:hover {color:var(--ink)}
+.hero {grid-template-columns:minmax(0,.76fr) minmax(0,1.24fr);padding-block:clamp(45px,5vw,80px)}
+.hero h1 {font-size:min(21cqw,6.7rem)}
+.hero h1 em {display:block;font-weight:bold;letter-spacing:-.06em}
+.shelf-example {border-bottom:1px solid var(--line);align-items:start}
+.shelf-example>div {min-width:0}
+.shelf-example summary {padding:16px 0;font-size:.95rem;color:var(--cool)}
+.shelf-example pre {padding:13px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;border:0;line-height:1.5}
+.shelf-example .copy {color:var(--accent)}
+.shelf-example .film {margin-block:auto}
+.film {min-width:0;border-radius:14px;overflow:hidden;border:1px solid #3c4044;background:var(--panel);box-shadow:0 22px 65px #0005}
+video {display:block;background:#0d1013;width:100%;height:auto;aspect-ratio:16/9}
+video:focus-visible {outline-offset:-3px}
+.film figcaption,.languages,.demo-meta,.reproduce,.more {display:flex;align-items:center;gap:10px}
+.film figcaption {padding:12px 18px;flex-wrap:wrap;gap:10px 16px;font-size:.84rem;color:var(--sub)}
+.film .mono {margin-right:auto}
+.languages {gap:3px}
+.languages a {padding:6px 11px;border-radius:6px;font-weight:600}
+.languages a[aria-current] {color:var(--ink);background:#363b41}
+.demo-meta {justify-content:space-between;color:var(--cool);font-size:.85rem;margin-bottom:12px}
+.demo-meta a,.transcript,.note a {text-decoration:underline;text-underline-offset:4px}
+.demo-meta a {color:var(--ink)}
+.demo-meta a:hover,.note a:hover {color:var(--accent)}
+#studio,.architecture {border-top:1px solid var(--line)}
+#showcase .note {text-align:center}
+#showcase article:target {border-color:var(--accent)}
+#commands code {white-space:pre-wrap;overflow-wrap:anywhere}
 .reproduce {justify-content:space-between;padding:13px 22px;border-top:1px solid var(--line)}
 .reproduce code {overflow-wrap:anywhere;font-size:.87rem}
 .reproduce button {white-space:nowrap;flex-shrink:0}
@@ -158,17 +157,9 @@ details pre {border-top:1px solid var(--line);font-size:.84rem}
 .note code {color:#d2dfd4}
 .gallery {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
 .gallery article {background:#191c1f;border-color:#34383c}
-.art {overflow:hidden;border-bottom:1px solid var(--line)}
-.art svg {width:100%;display:block}
-.art text {font-size:13px;font-weight:500}
-.sunset {background:linear-gradient(#7a3c59,#ff8155 65%,#ffbe74)}
-.paper {background:radial-gradient(ellipse at 30% 0%,#629790,#2a5051)}
-.shader {background:radial-gradient(ellipse at 70% 40%,#174054,#15182e 85%)}
-.portal {background:linear-gradient(125deg,#2e4024,#5f763a)}
 .caption {padding:24px 27px 19px}
 .demo-name {font-size:1.35rem;letter-spacing:-.032em;font-weight:600;justify-content:space-between}
-.demo-name span {color:var(--accent)}
-.caption p {margin:10px 0 14px;max-width:445px}
+.caption p {margin:10px 0 14px;max-width:55ch}
 .caption .copy {color:var(--accent)}
 .caption summary {padding:14px 0 6px;color:var(--sub)}
 .caption pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 0;border:0}
@@ -186,10 +177,6 @@ footer {border-top:1px solid var(--line);gap:28px;flex-wrap:wrap;padding-block:4
 footer .brand {font-size:1.2rem;color:var(--ink)}
 footer p {margin-right:auto}
 @media (max-width:990px) {
-  .game-controls {padding:12px 11px 0;gap:6px}
-  .game-controls button {font-size:.78rem;gap:4px}
-  .game-foot {font-size:.77rem;padding:8px 13px}
-  .arcade-head {padding:12px 14px}
   .hero .actions {gap:8px}
   .hero .button {padding:12px;gap:10px}
   .hero {gap:3%}
@@ -208,8 +195,12 @@ footer p {margin-right:auto}
   .hero .lead {max-width:100%}
   .hero .actions {gap:12px}
   .hero .platform {display:none}
-  .arcade {width:100%}
-  .arcade-head .mono:not(#meters) {display:none}
+  .hero h1 {font-size:min(14.5cqw,4.65rem)}
+  .hero h1 em {display:inline}
+  .film figcaption {padding:10px;gap:8px;font-size:.79rem}
+  .film .mono {font-size:.62rem}
+  .languages a {padding:7px}
+  .switch button {padding-inline:7px}
   .reproduce {align-items:start;flex-direction:column;gap:4px;padding:14px 16px}
   #share-note {flex:auto}
   .mast .brand img {width:115px;height:auto}
@@ -224,9 +215,8 @@ footer p {margin-right:auto}
   .mast nav a:not([href="gallery.html"]) {display:none}
   .brand {font-size:1.25rem}
   .repo {padding:6px 10px}
-  .hero,.architecture,.setup,.gallery {grid-template-columns:1fr;gap:34px}
+  .hero,.architecture,.shelf-example,.setup,.gallery {grid-template-columns:1fr;gap:34px}
   .hero {padding-block:38px 46px}
-  h1 {font-size:min(14cqw,4.75rem)}
   .lead {font-size:1.09rem;margin-block:22px 26px}
   .platform {font-size:.73rem}
   .diagram {max-width:480px;margin-inline:auto}
@@ -259,20 +249,15 @@ footer p {margin-right:auto}
   footer .brand {margin-right:auto}
 }
 @media (max-width:420px) {
-  .game-foot {flex-wrap:wrap;gap:4px 20px}
-  .game-foot:has(#save-run:not([hidden])) #play-hint {flex-basis:100%}
-  #save-run {margin-left:0}
-  #reset {margin-left:auto}
-  .game-controls {grid-template-columns:1fr 1fr;padding:10px 10px 0}
-  .game-controls button {font-size:.83rem}
+  .film .mono {display:none}
+  .film figcaption {justify-content:space-between}
+  .terminal .bar {flex-wrap:wrap;gap:0 5px;padding:0 10px}
   .mast .brand img {width:103px}
   .mast .repo {padding:6px 8px}
   .mast .repo svg {width:14px}
   .hero .actions {gap:8px}
-  #start-run {font-size:.85rem;padding:10px 15px}
   .switch button {font-size:.78rem;padding:11px 7px}
   .mast nav {margin-left:0}
-  #commands pre {white-space:pre-wrap;overflow-wrap:anywhere}
   .bar {gap:6px}
   .workbench .bar {flex-wrap:wrap}
   .button {padding:12px 14px;gap:14px;font-size:.86rem}

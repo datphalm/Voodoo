@@ -316,17 +316,20 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(archive.read(release.LICENSE), (release.HERE.parent / "LICENSE").read_bytes())
             for name in archive.namelist():
                 if name != release.LICENSE:
-                    self.assertIn(Path(name).suffix, (".html", ".css", ".js", ".json", ".svg"))
+                    self.assertIn(Path(name).suffix, (".html", ".css", ".js", ".json", ".svg",
+                                                      ".vtt", ".jpg", ".mp4", ".md"))
+                if name.endswith((".jpg", ".mp4")):
+                    self.assertEqual(archive.read(name), (release.HERE.parent / "docs" / name).read_bytes())
                 self.assertFalse(archive.getinfo(name).external_attr >> 16 & 0o111)
                 if name.endswith(".html"):
                     body = archive.read(name).decode()
-                    for link in re.findall(r'(?:src|href)="([^"#]+)', body):
+                    for link in re.findall(r'(?:src|href|poster)="([^"#]+)', body):
                         if not link.startswith("https://"):
                             self.assertIn(link, archive.namelist())
         # A matching checksum list alone does not establish that the
         # release carries exactly the reviewed browser assets.
         files = release.playground_files()
-        files["play.js"] += b"// unexpected"
+        files["media/voodoo-vi.mp4"] += b"unexpected"
         release.zip_files(path, files)
         self.sums.unlink()
         release.write_checksums(self.dist)

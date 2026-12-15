@@ -4,7 +4,7 @@ The existing `v1.0.0` tag predates these installers. Until a new release include
 
 ## Offline playground
 
-Run `python3 -B packaging/release.py --playground .artifacts-playground` from the checkout to build only the web preview in a new directory. Extract `playground.zip` and open `index.html`. It includes the game, rule builder, catalog and developer guide. No executable or network is needed. Links to the GitHub repository need internet access.
+Run `python3 -B packaging/release.py --playground .artifacts-playground` from the checkout to build only the web preview in a new directory. Extract `playground.zip` and open `index.html`. It includes two narrated walkthroughs in English and Vietnamese, all four original recordings, [media credits](../docs/media/README.md), the rule builder, catalog and developer guide. No executable or network is needed. Links to the GitHub repository need internet access.
 
 ## Install or remove a verified bundle
 

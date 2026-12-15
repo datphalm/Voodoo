@@ -28,7 +28,7 @@ For a new integration, start with the [driver walkthrough](docs/WRITING_A_DRIVER
 | Area | Checks from the repo root |
 | --- | --- |
 | CLI and package output | `go test ./cmd/voodoo ./internal/pkgmgr` |
-| Playground and gallery | `node --test site/site.test.js site/play.test.js` and `go test -count=1 ./internal/bench` |
+| Playground and gallery | `node --test site/site.test.js site/media.test.js` and `go test -count=1 ./internal/bench` |
 | Python SDK | `python -B -E -S -m unittest discover -s sdk/vdp/python` |
 | Distribution | `python -B packaging/test_release.py` |
 | Go modules and formatting | `go mod verify`, `go vet ./...` and `gofmt` on edited Go files |
