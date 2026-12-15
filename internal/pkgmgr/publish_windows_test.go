@@ -60,7 +60,8 @@ func TestPullPublication(t *testing.T) {
 	ref := PackageRef{Source: archive.Path, SHA256: archive.SHA256}
 	for _, change := range []string{"brief", "blocked", "cancel", "competing destination", "edited", "replaced"} {
 		t.Run(change, func(t *testing.T) {
-			parent := t.TempDir()
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			check(t, err)
 			dest := filepath.Join(parent, "demo")
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
