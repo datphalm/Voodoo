@@ -162,3 +162,24 @@ test("filter uses all terms and intersects exact target and capability", () => {
   assert.ok(!matchesMod(card,"", "code", ""));
   assert.ok(!matchesMod(card,"", "", "dom2"));
 });
+
+test("the rule builder accepts exactly one integer per setting in the CLI range", () => {
+  const {ruleSettings} = require("../docs/app");
+  assert.deepEqual(ruleSettings("?sample=64&budget=1&extra=omit"), {sample:64, budget:1});
+  assert.deepEqual(ruleSettings("?sample=1&sample=1&budget=8"), {budget:8});
+  for (const input of ["", "0", "65", "-1", "01", "1e1", "0x10", "2.5", " 16", "1\n", "1 --out dir"]) {
+    assert.deepEqual(ruleSettings("?budget=" + encodeURIComponent(input)), {});
+  }
+});
+
+test("links round-trip only the settings and offline examples never copy a path", () => {
+  const {ruleSettings, shareBase, ruleExample} = require("../docs/app");
+  const page = new URL("https://tester@example.org/Voodoo/?extra=omit#play");
+  const {link, command} = ruleExample(shareBase(page), 12, 16);
+  assert.equal(link, "https://example.org/Voodoo/?sample=12&budget=16#studio");
+  assert.deepEqual(ruleSettings(new URL(link).search), {sample:12, budget:16});
+  assert.equal(command, "go run ./cmd/voodoo demo --sample 12 --budget 16");
+  assert.equal(shareBase(new URL("http://localhost:8080/demo/")), "http://localhost:8080/demo/");
+  const disk = new URL("file:///private/local/playground/index.html");
+  assert.deepEqual(ruleExample(shareBase(disk), 12, 16), {link:null, command});
+});

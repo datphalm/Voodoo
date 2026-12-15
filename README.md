@@ -55,6 +55,8 @@ go run ./cmd/voodoo verify frame-budget
 
 Open `frame-budget/mod.toml` to see the rule. Try a smaller sample with `go run ./cmd/voodoo demo --sample 12`. Use `--json` for observed alert counts.
 
+**Share an experiment.** Open `docs/index.html` in your browser, scroll to the rule builder and change the sliders. **Copy example** gives you a command that reproduces both values without writing files. When the page is served over HTTP, **Copy link** shares just the two slider values.
+
 <details>
 <summary>Install from source and check the CLI</summary>
 

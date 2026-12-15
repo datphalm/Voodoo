@@ -31,83 +31,123 @@ function tabs(selector, changed) {
   return select;
 }
 
-const layers = [
-  byID("layer-info").textContent,
-  "React to a bus event, a cell change, or a timer. Each rule checks its predicate and the mod’s declared capabilities before acting.",
-  "Query pages, UI Automation controls, and driver state with one selector syntax. Each node keeps its provider’s identity.",
-  "Connect to a browser over loopback CDP, inspect a Windows app through UI Automation, or add a driver over VDP v1."
-];
-const sheets = document.querySelectorAll(".sheet");
-const labels = document.querySelectorAll(".svg-labels text");
-const selectLayer = tabs(".layer-tabs", index => {
-  sheets.forEach((sheet, i) => {
-    sheet.classList.toggle("active", i === index);
-    labels[i].classList.toggle("active", i === index);
-  });
-  byID("layer-info").textContent = layers[index];
-});
-sheets.forEach(sheet => {
-  sheet.addEventListener("click", () => selectLayer(Number(sheet.dataset.sheet), false));
-});
-
-const setup = [
-  {text: byID("snippet").textContent, note: byID("setup-note").textContent, shell: "PowerShell or shell"},
-  {
-    text: "voodoo demo\nvoodoo doctor",
-    note: "With voodoo on PATH, test a rule and check local prerequisites. Live desktop demos require the source files and Windows.",
-    shell: "Installed CLI"
-  },
-  {
-    text: JSON.stringify({mcpServers: {voodoo: {command: "voodoo", args: ["mcp"]}}}, null, 2),
-    note: "Install voodoo on your client’s PATH or replace the command with the absolute path to your build. Restart the client and try doctor_report.",
-    shell: "mcp.json"
-  }
-];
-tabs(".switch", index => {
-  const selected = setup[index];
-  byID("snippet").textContent = selected.text;
-  byID("setup-note").textContent = selected.note;
-  byID("shell").textContent = selected.shell;
-});
-
-// Only the budget is part of a rule. The sample value belongs to a single event.
-const template = byID("manifest").textContent;
-function preview() {
-  const value = byID("sample").valueAsNumber;
-  const budget = byID("budget").valueAsNumber;
-  const pass = value >= budget;
-  byID("sample-output").textContent = value + " ms";
-  byID("budget-output").textContent = budget + " ms";
-  byID("threshold").textContent = budget;
-  byID("manifest").textContent = template.replace(">= 16", ">= " + budget);
-  byID("reproduce").textContent = "go run ./cmd/voodoo demo --sample " + value + " --budget " + budget + " --out frame-budget";
-  byID("result").textContent = pass ? "Pass · " + value + " ms" : "Blocked · below budget";
-  document.querySelector(".wiring").classList.toggle("blocked", !pass);
-}
-for (const id of ["sample", "budget"]) byID(id).addEventListener("input", preview);
-preview();
-
-for (const button of document.querySelectorAll(".copy")) {
-  const label = button.textContent;
-  let timer;
-  button.addEventListener("click", async () => {
-    const source = byID(button.dataset.copy);
-    const text = source.textContent;
-    clearTimeout(timer);
-    try {
-      await navigator.clipboard.writeText(text);
-      button.textContent = "Copied";
-    } catch {
-      const details = source.closest("details");
-      if (details) details.open = true;
-      const range = document.createRange();
-      range.selectNodeContents(source);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      source.scrollIntoView({block: "nearest"});
-      button.textContent = "Selected · copy manually";
+function ruleSettings(search) {
+  const query = new URLSearchParams(search);
+  const settings = {};
+  for (const name of ["sample", "budget"]) {
+    const values = query.getAll(name);
+    if (values.length === 1 && /^[1-9][0-9]?$/.test(values[0]) && Number(values[0]) <= 64) {
+      settings[name] = Number(values[0]);
     }
-    timer = setTimeout(() => { button.textContent = label; }, 2200);
-  });
+  }
+  return settings;
 }
+
+function shareBase(page) {
+  // Rebuild from just the public origin and pathname. Offline paths stay local.
+  return ["https:", "http:"].includes(page.protocol) ? page.origin + page.pathname : null;
+}
+
+function ruleExample(base, sample, budget) {
+  const command = "go run ./cmd/voodoo demo --sample " + sample + " --budget " + budget;
+  const link = base ? base + "?sample=" + sample + "&budget=" + budget + "#studio" : null;
+  return {command, link};
+}
+
+function startPage() {
+  const layers = [
+    byID("layer-info").textContent,
+    "React to a bus event, a cell change, or a timer. Each rule checks its predicate and the mod’s declared capabilities before acting.",
+    "Query pages, UI Automation controls, and driver state with one selector syntax. Each node keeps its provider’s identity.",
+    "Connect to a browser over loopback CDP, inspect a Windows app through UI Automation, or add a driver over VDP v1."
+  ];
+  const sheets = document.querySelectorAll(".sheet");
+  const labels = document.querySelectorAll(".svg-labels text");
+  const selectLayer = tabs(".layer-tabs", index => {
+    sheets.forEach((sheet, i) => {
+      sheet.classList.toggle("active", i === index);
+      labels[i].classList.toggle("active", i === index);
+    });
+    byID("layer-info").textContent = layers[index];
+  });
+  sheets.forEach(sheet => {
+    sheet.addEventListener("click", () => selectLayer(Number(sheet.dataset.sheet), false));
+  });
+
+  const setup = [
+    {text: byID("snippet").textContent, note: byID("setup-note").textContent, shell: "PowerShell or shell"},
+    {
+      text: "voodoo demo\nvoodoo doctor",
+      note: "With voodoo on PATH, test a rule and check local prerequisites. Live desktop demos require the source files and Windows.",
+      shell: "Installed CLI"
+    },
+    {
+      text: JSON.stringify({mcpServers: {voodoo: {command: "voodoo", args: ["mcp"]}}}, null, 2),
+      note: "Install voodoo on your client’s PATH or replace the command with the absolute path to your build. Restart the client and try doctor_report.",
+      shell: "mcp.json"
+    }
+  ];
+  tabs(".switch", index => {
+    const selected = setup[index];
+    byID("snippet").textContent = selected.text;
+    byID("setup-note").textContent = selected.note;
+    byID("shell").textContent = selected.shell;
+  });
+
+  // Only the budget is part of a rule. The sample value belongs to a single event.
+  const template = byID("manifest").textContent;
+  const base = shareBase(location);
+  if (base) {
+    byID("share-rule").textContent = "Copy link";
+    byID("share-note").textContent = "Share a link to these two slider values. It opens the builder without running a command.";
+  }
+  function preview() {
+    const value = byID("sample").valueAsNumber;
+    const budget = byID("budget").valueAsNumber;
+    const pass = value >= budget;
+    byID("sample-output").textContent = value + " ms";
+    byID("budget-output").textContent = budget + " ms";
+    byID("threshold").textContent = budget;
+    byID("manifest").textContent = template.replace(">= 16", ">= " + budget);
+    const {command, link} = ruleExample(base, value, budget);
+    byID("reproduce").textContent = command + " --out frame-budget";
+    byID("share-value").textContent = link || command;
+    byID("share-value").hidden = true;
+    byID("result").textContent = pass ? "Pass · " + value + " ms" : "Blocked · below budget";
+    document.querySelector(".wiring").classList.toggle("blocked", !pass);
+  }
+  for (const [name, value] of Object.entries(ruleSettings(location.search))) {
+    byID(name).value = value;
+  }
+  for (const id of ["sample", "budget"]) byID(id).addEventListener("input", preview);
+  preview();
+
+  for (const button of document.querySelectorAll(".copy")) {
+    const label = button.textContent;
+    let timer;
+    button.addEventListener("click", async () => {
+      const source = byID(button.dataset.copy);
+      const text = source.textContent;
+      clearTimeout(timer);
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Copied";
+      } catch {
+        source.hidden = false;
+        const details = source.closest("details");
+        if (details) details.open = true;
+        const range = document.createRange();
+        range.selectNodeContents(source);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        source.scrollIntoView({block: "nearest"});
+        button.textContent = "Selected · copy manually";
+      }
+      timer = setTimeout(() => { button.textContent = label; }, 2200);
+    });
+  }
+}
+
+if (typeof module !== "undefined") module.exports = {ruleSettings, shareBase, ruleExample};
+else startPage();

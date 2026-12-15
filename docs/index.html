@@ -127,6 +127,11 @@ go run ./cmd/voodoo demo</code></pre></div>
           <code id="reproduce">go run ./cmd/voodoo demo --sample 24 --budget 16 --out frame-budget</code>
           <button class="copy" data-copy="reproduce">Copy command</button>
         </div>
+        <div class="reproduce share">
+          <span id="share-note">Share the sample and budget. The recipient can run this command from a Voodoo checkout.</span>
+          <button class="copy" data-copy="share-value" id="share-rule">Copy example</button>
+          <code id="share-value" hidden="hidden">go run ./cmd/voodoo demo --sample 24 --budget 16</code>
+        </div>
         <details>
           <summary>View generated mod.toml</summary>
           <pre><code id="manifest">[mod]

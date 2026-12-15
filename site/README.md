@@ -8,6 +8,8 @@ Open [docs/index.html](../docs/index.html) from disk. The same files work at a p
 | [Gallery](../docs/gallery.html) | All mod manifests, filterable by app and capability. Link directly with a fragment like `gallery.html#window-portal`. |
 | [Developer guide](../docs/reference.html) | Build instructions, walkthroughs, 11 local fixture recipes, downloadable trace and benchmark chart |
 
+For example, open `index.html?sample=12&budget=16#studio` on a web server. Only single integers from 1 to 64 are accepted. **Copy link** creates a URL with those two settings. The offline version provides the equivalent CLI command without copying the local path.
+
 ## Refresh after changing source data
 
 Use Node 24 or later from the repository root.

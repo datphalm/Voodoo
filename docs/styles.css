@@ -77,6 +77,9 @@ h1 em {font-family:Georgia,"Times New Roman",serif;font-weight:400;color:var(--a
 .reproduce {justify-content:space-between;padding:13px 22px;border-top:1px solid var(--line)}
 .reproduce code {overflow-wrap:anywhere;font-size:.87rem}
 .reproduce button {white-space:nowrap;flex-shrink:0}
+.reproduce.share {flex-wrap:wrap;gap:8px 18px;font-size:.9rem;color:var(--sub)}
+#share-note {flex:1 1 320px}
+#share-value {width:100%;color:var(--ink)}
 .more {margin-top:32px;gap:24px;flex-wrap:wrap;justify-content:center;font-size:.95rem}
 .architecture .button {display:inline-flex;margin-top:24px}
 .architecture .lead {margin-bottom:16px}
@@ -206,6 +209,7 @@ footer p {margin-right:auto}
   .arcade {width:100%}
   .arcade-head .mono:not(#meters) {display:none}
   .reproduce {align-items:start;flex-direction:column;gap:4px;padding:14px 16px}
+  #share-note {flex:auto}
   .mast .brand img {width:115px;height:auto}
   .mast .repo {gap:6px;font-size:.83rem}
   .architecture {padding-block:50px}
