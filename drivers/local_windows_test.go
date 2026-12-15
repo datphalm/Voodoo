@@ -266,7 +266,7 @@ func TestLocalDriverRecipes(t *testing.T) {
 			check(t)
 		})
 	}
-	for _, recipe := range []string{"native", "gfx-dx11", "gfx-opengl", "gfx-vulkan", "vm-jvm", "vm-python", "vm-dotnet", "vm-unity", "vm-unreal", "net"} {
+	for _, recipe := range []string{"native", "gfx-dx11", "gfx-dx12", "gfx-opengl", "gfx-vulkan", "vm-jvm", "vm-python", "vm-dotnet", "vm-unity", "vm-unreal", "net"} {
 		run(recipe, func(t *testing.T) {
 			path := recipePath(t, recipe)
 			var stale string
@@ -371,14 +371,6 @@ func (c hostCLI) checkGuardrails(t *testing.T) {
 	c.reject(t, "apply", file, "local")
 	// A syntactically valid recipe reaches the live compiler. A failed
 	// compilation must tear down the new driver, including its WAL claim.
-	gfx, err := os.ReadFile(recipePath(t, "gfx-dx11"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(bytes.Replace(gfx, []byte("float4(0,1,0,1)"), []byte("undefinedFunction()"), 1))
-	if _, err := session.LocalDriverRequest(t.Context(), file, false); err != nil {
-		t.Fatalf("test did not reach compiler: %v", err)
-	}
 	// A rejected preflight alone would also leave zero pending claims.
 	// Require the authenticated ledger to show an actual driver lifecycle.
 	ledgerSize := func() int64 {
@@ -389,13 +381,27 @@ func (c hostCLI) checkGuardrails(t *testing.T) {
 		}
 		return file.Size()
 	}
-	before := ledgerSize()
-	c.reject(t, "apply", file, "local")
-	driverClaims(t, 0)
-	if ledgerSize() <= before {
-		t.Fatal("invalid shader did not reach a journal-owned driver")
+	for _, recipe := range []string{"gfx-dx11", "gfx-dx12"} {
+		gfx, err := os.ReadFile(recipePath(t, recipe))
+		if err != nil {
+			t.Fatal(err)
+		}
+		invalid := bytes.Replace(gfx, []byte("float4(0,1,0,1)"), []byte("undefinedFunction()"), 1)
+		if bytes.Equal(invalid, gfx) {
+			t.Fatalf("could not corrupt %s HLSL", recipe)
+		}
+		write(invalid)
+		if _, err := session.LocalDriverRequest(t.Context(), file, false); err != nil {
+			t.Fatalf("%s test did not reach compiler: %v", recipe, err)
+		}
+		before := ledgerSize()
+		c.reject(t, "apply", file, "local")
+		driverClaims(t, 0)
+		if ledgerSize() <= before {
+			t.Fatalf("invalid %s shader did not reach a journal-owned driver", recipe)
+		}
+		checkProviders(t, c.cli(t, "vdp", "list"), nil)
 	}
-	checkProviders(t, c.cli(t, "vdp", "list"), nil)
 }
 
 func (c hostCLI) checkScanner(t *testing.T) {

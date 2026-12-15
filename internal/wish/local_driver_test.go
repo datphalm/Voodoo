@@ -13,10 +13,15 @@ func TestCompileLocalDriver(t *testing.T) {
 	for _, tc := range []struct{ driver, backend, payload string }{
 		{"native", "", `{"pattern":"56 44 50 31 ?? ?? ?? ?? 53 43 4F 52","score":123}`},
 		{"gfx", "dx11", `{"source":"float4 main() : SV_Target { return float4(0,1,0,1); }"}`},
+		{"gfx", "dx12", `{"source":"float4 main() : SV_Target { return float4(0,1,0,1); }"}`},
 		{"vm", "jvm", `{"path":"/root/player/score","value":123}`},
 		{"net", "", `{"rules":[{"field":"message","scope":"both","from":"one","to":"two"}]}`},
 	} {
-		t.Run(tc.driver, func(t *testing.T) {
+		name := tc.driver
+		if tc.backend != "" {
+			name += "-" + tc.backend
+		}
+		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			s := Spec{ID: "demo", Target: "local", Action: "vdp.invoke", Name: "recipe.apply", Driver: tc.driver, Backend: tc.backend, Args: []byte(tc.payload)}
 			bundle, err := Compile(ctx, s, nil)

@@ -31,7 +31,7 @@ type graphics struct {
 }
 
 func main() {
-	backend := flag.String("backend", "dx11", "dx11, vulkan or opengl")
+	backend := flag.String("backend", "dx11", "dx11, dx12, vulkan or opengl")
 	explicit := flag.Bool("vk-explicit", false, "activate the Vulkan layer by name on loaders without VK_IMPLICIT_LAYER_PATH")
 	launch := kit.LaunchFlags()
 	flag.Parse()
@@ -39,7 +39,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "launch requires an approved DX11 or Vulkan executable and its SHA-256")
 		os.Exit(2)
 	}
-	if flag.NArg() != 0 || *backend != "dx11" && *backend != "vulkan" && *backend != "opengl" || *explicit && *backend != "vulkan" {
+	if flag.NArg() != 0 || !slices.Contains([]string{"dx11", "dx12", "vulkan", "opengl"}, *backend) || *explicit && *backend != "vulkan" {
 		os.Exit(2)
 	}
 	kit.Main("gfx", &graphics{backend: *backend, explicitLayer: *explicit, launch: launch}, true)

@@ -147,7 +147,7 @@ func run(argv []string) (err error) {
 		demo = func(c client) error { return managed(c, argv[1]) }
 	case "gfx":
 		if len(argv) != 2 || green[argv[1]] == "" {
-			return errors.New("usage: demo gfx dx11|vulkan|opengl")
+			return errors.New("usage: demo gfx dx11|dx12|vulkan|opengl")
 		}
 		node = "pipeline"
 		options = []string{"-backend", argv[1]}
