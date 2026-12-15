@@ -101,6 +101,12 @@ To detach, run `.\voodoo.exe undo --mod dino-multiverse --app chrome --isolated`
 powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1
 ```
 
+To choose your own windows, use the picker. Select the preview first and the host second. **Esc** cancels before any changes. Use **Ctrl+C** to end early.
+
+```powershell
+powershell -STA -NoProfile -File .\scripts\demos\demo-window-portal.ps1 -Pick -Seconds 120
+```
+
 ### Switch WebGL2 effects live in Three.js
 
 <details>

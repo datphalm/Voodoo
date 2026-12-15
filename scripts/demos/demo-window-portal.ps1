@@ -1,20 +1,30 @@
-# Run with powershell or pwsh. Supply both HWNDs to use your own windows instead of the two demo views.
+# Use -Pick to choose two windows, or omit it to try the demo views.
 [CmdletBinding()]
 param(
     [string]$Voodoo = '',
     [ValidateRange(1, 3600)][int]$Seconds = 15,
     [uint32]$Source = 0,
     [uint32]$Target = 0,
+    [switch]$Pick,
     [switch]$Verify
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -and !$IsWindows) { throw 'Window Portal needs Windows DWM.' }
 if (([bool]$Source -ne [bool]$Target) -or ($Verify -and $Target)) { throw 'Supply both window handles, or neither. Verification uses only the demo windows.' }
 . (Join-Path $PSScriptRoot 'common.ps1')
+if ($Pick) {
+    if ($Verify -or $Source -or $Target) { throw 'Use -Pick without -Verify, -Source or -Target.' }
+    . (Join-Path $PSScriptRoot 'portal-picker.ps1')
+    $pair = Select-VoodooPortalPair $Seconds
+    if (!$pair) { return }
+    $Source = $pair.From.Handle
+    $Target = $pair.To.Handle
+}
 $Voodoo = Initialize-VoodooDemo -Voodoo $Voodoo
 $package = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../mods/window-portal')).Path
 $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('verify', $package)
-if (!$Verify) { Clear-VoodooLocalDemo -Voodoo $Voodoo }
+# Never tear down an existing demo on behalf of a picker session.
+if (!$Verify -and !$Pick) { Clear-VoodooLocalDemo -Voodoo $Voodoo }
 Add-Type -AssemblyName UIAutomationClient
 function Get-PortalWindow([uint32]$Handle) {
     [Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$Handle)).Current
@@ -95,6 +105,7 @@ try {
         $Source = $state.Source
         $Target = $state.Target
     }
+    if ($Pick) { Assert-VoodooPortalPair $pair.From $pair.To @(Get-VoodooPortalChoices) }
     $targetInfo = Get-PortalWindow $Target
     if ($Target -eq $Source -or $targetInfo.ProcessId -le 0) { throw 'Two distinct windows are required.' }
     $sidecar = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('sidecar','start')
@@ -105,6 +116,10 @@ try {
     if ($Verify) {
         $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('trace','start')
         $tracing = $true
+    }
+    if ($Pick) {
+        Assert-VoodooPortalPair $pair.From $pair.To @(Get-VoodooPortalChoices)
+        if ($targetInfo.ProcessId -ne $pair.To.ProcessId) { throw 'Host window changed. Choose again.' }
     }
     $null = Invoke-Voodoo -Voodoo $Voodoo -Arguments @('apply',$package,'local','--lock','--pid',$targetInfo.ProcessId,'--hwnd',$Target,'--source',$Source)
     $applied = $true
@@ -132,6 +147,7 @@ try {
         if ($trace.events.topic -notcontains 'portal.ready') { throw 'Expected portal.ready on the bus.' }
     }
     $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    if ($Pick) { Write-Host "Window Portal is active for $Seconds s. Press Ctrl+C here to end early." }
     $demonstrate = $views -and !$Verify
     while (!$state.Stop -and [DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 200
@@ -141,7 +157,9 @@ try {
         }
         try {
             $null = Get-PortalWindow $live.hwnd
-            $null = Get-PortalWindow $Source
+            $sourceInfo = Get-PortalWindow $Source
+            if ($Pick -and ($sourceInfo.ProcessId -ne $pair.From.ProcessId -or
+                (Get-PortalWindow $Target).ProcessId -ne $pair.To.ProcessId)) { break }
         } catch { break }
     }
 } finally {

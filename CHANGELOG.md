@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Window Portal can now pick a source and host with `-Pick`. Esc cancels before any setup. The picker leaves an existing overlay alone.
+
 - Run `voodoo demo` to try an in-memory frame alert on Windows, Linux or macOS. Customize the threshold, export a locked mod with `--out` or inspect observed counts with `--json`.
 - [The offline playground](site/README.md) now includes a playable Sunskipper preview, a rule builder that produces the same manifest as the CLI, a searchable mod gallery and a developer reference. The release workflow packages it separately as `playground.zip`.
 - Added [contribution guidance](CONTRIBUTING.md) and GitHub forms for bug reports and mod ideas.

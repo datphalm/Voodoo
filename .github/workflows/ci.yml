@@ -72,6 +72,13 @@ jobs:
           test "$deps" = github.com/coder/websocket
       - name: Run JavaScript tests
         run: node --test
+      - name: Test Window Portal picker with synthetic windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -File ./scripts/demos/portal-picker.test.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pwsh.exe -NoProfile -NonInteractive -STA -File ./scripts/demos/portal-picker.test.ps1
       - name: Test the Python SDK without site packages
         shell: bash
         run: |

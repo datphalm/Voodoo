@@ -278,10 +278,14 @@ required = true
             </div>
             <div class="caption">
               <a class="demo-name" href="https://github.com/datphalm/Voodoo/tree/main/mods/window-portal">Window Portal <span aria-hidden="true">↗</span></a>
-              <p>Crop a live window into a floating DWM thumbnail. Move the destination window and the portal follows.</p>
+              <p>Dock a live DWM thumbnail for 15 seconds, or pick your own windows for a two-minute preview. Press Ctrl+C in the launcher to stop early.</p>
               <details><summary>View launcher</summary>
                 <pre><code id="demo-window-portal">powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1</code></pre>
                 <button class="copy" data-copy="demo-window-portal">Copy launcher</button>
+              </details>
+              <details><summary>Pick my own windows</summary>
+                <pre><code id="pick-portal">powershell -STA -NoProfile -File .\scripts\demos\demo-window-portal.ps1 -Pick -Seconds 120</code></pre>
+                <button class="copy" data-copy="pick-portal">Copy picker command</button>
               </details>
             </div>
           </article>

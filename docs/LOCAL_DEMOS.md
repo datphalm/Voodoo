@@ -81,6 +81,14 @@ To detach the mod, run `.\voodoo.exe undo --mod dino-multiverse --app chrome --i
 powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1
 ```
 
+To use your own windows, choose the source and host in the local picker.
+
+```powershell
+powershell -STA -NoProfile -File .\scripts\demos\demo-window-portal.ps1 -Pick -Seconds 120
+```
+
+The picker lists visible, titled windows in the current session. It excludes the launcher process. Open both windows before launching, or click **Refresh**. Choose a source you can safely show on screen and a different host. Press **Esc** to cancel or **Start preview** to dock the thumbnail. The launcher uses 15 seconds by default. Use `-Seconds` for 1 to 3600 seconds or press **Ctrl+C** in the launcher to stop early. If the overlay slot is in use, end the previous session first. You can still supply both `-Source` and `-Target` handles instead of `-Pick`.
+
 ### 3. Switch WebGL passes
 
 Open the [local shader scene](../mods/canvas-xray-shader/) in an isolated Chrome profile. Press **1** for X-ray, **2** for CRT, **3** for wireframe or **0** for the original view.

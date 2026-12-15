@@ -79,6 +79,8 @@ test("README uses the same installer, demo and MCP examples", () => {
   const demos = [...landing.matchAll(/<code id="demo-[\w-]+">([^<]+)<\/code>/g)];
   assert.equal(demos.length, 4);
   for (const [, command] of demos) assert.ok(readme.includes(command), command);
+  const picker = landing.match(/<code id="pick-portal">([^<]+)<\/code>/)[1];
+  assert.ok(readme.includes(picker) && picker.includes("-Pick -Seconds"));
 });
 
 test("fixture selector covers every saved driver recipe with the correct build and replay commands", () => {
