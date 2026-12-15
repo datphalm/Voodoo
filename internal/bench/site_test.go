@@ -35,7 +35,7 @@ func readSite(t *testing.T, name string) string {
 
 func TestSiteIntegrity(t *testing.T) {
 	markup, css, js := readSite(t, "index.html"), readSite(t, "styles.css"), readSite(t, "app.js")
-	if !strings.HasPrefix(markup, "<!doctype html>") || !strings.Contains(markup, "Voodoo — The runtime is yours.") {
+	if !strings.HasPrefix(markup, "<!doctype html>") || !strings.Contains(markup, "Voodoo — Make live apps programmable.") {
 		t.Fatal("missing doctype or brand")
 	}
 	ids := map[string]bool{}
@@ -94,7 +94,7 @@ func TestSiteIntegrity(t *testing.T) {
 			}
 		}
 	}
-	if count["html"] != 1 || count["h1"] != 1 || count["script"] != 1 || count["article"] != 4 || count["table"] != 1 {
+	if count["html"] != 1 || count["h1"] != 1 || count["script"] != 3 || count["article"] != 4 || count["table"] != 1 {
 		t.Fatal(count)
 	}
 	for _, match := range regexp.MustCompile("byID\\(\"([^\"]+)\"\\)").FindAllStringSubmatch(js, -1) {
@@ -108,8 +108,10 @@ func TestSiteIntegrity(t *testing.T) {
 			t.Errorf("unknown element %q", id)
 		}
 	}
+	scripts := js + readSite(t, "runner.js") + readSite(t, "play.js") + readSite(t, "gallery.js")
+	css += readSite(t, "gallery.css")
 	for _, forbidden := range []string{"@import", "url(", "https://", "http://", "innerHTML", "outerHTML", "new Function", "eval(", "fetch("} {
-		if strings.Contains(css, forbidden) || strings.Contains(js, forbidden) {
+		if strings.Contains(css, forbidden) || strings.Contains(scripts, forbidden) {
 			t.Errorf("external resource or unsafe script %q", forbidden)
 		}
 	}
@@ -123,17 +125,19 @@ func TestSiteScript(t *testing.T) {
 	if err != nil {
 		t.Skip("install Node to check the site script")
 	}
-	if out, err := exec.CommandContext(t.Context(), node, "--check", docs+"app.js").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
+	for _, file := range []string{"app.js", "play.js", "runner.js", "gallery.js", "reference.js"} {
+		if out, err := exec.CommandContext(t.Context(), node, "--check", docs+file).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
 	}
-	if out, err := exec.CommandContext(t.Context(), node, "--test", "../../site/site.test.js").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), node, "--test", "../../site/site.test.js", "../../site/play.test.js").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
 
 func TestPublishedTrace(t *testing.T) {
 	var recording trace.TraceSession
-	if err := json.Unmarshal([]byte(readSite(t, "../site/trace.json")), &recording); err != nil {
+	if err := json.Unmarshal([]byte(readSite(t, "trace.json")), &recording); err != nil {
 		t.Fatal(err)
 	}
 	bundle, err := trace.Compile(t.Context(), recording, "", "", 1)

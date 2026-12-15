@@ -8,19 +8,16 @@
 
 <br />
 
-**Closed-source software is no longer read-only.**
+**Make live apps programmable.**
 
-Treat every running app, game, browser, and terminal on your machine like live, programmable clay. Bend physics, bridge unrelated apps, swap GPU shaders, add multiplayer, or turn a recorded action into a mod that runs with zero model calls.
+Rewind a game from Notepad, dock a live preview in your terminal, or share a scratchpad between two VS Code windows. Voodoo connects supported apps through a local Go CLI and MCP server.
 
-[![CI](https://img.shields.io/badge/CI-win_%C2%B7_linux_%C2%B7_macos-22C55E?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
-[![CLI and MCP 2.0.0](https://img.shields.io/badge/CLI_%26_MCP-2.0.0-0EA5E9?style=flat-square)](CHANGELOG.md)
+[![CI](https://github.com/datphalm/Voodoo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/datphalm/Voodoo/actions/workflows/ci.yml)
 [![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![VDP v1](https://img.shields.io/badge/VDP-v1-475569?style=flat-square)](docs/VDP_V1_SPEC.md)
 [![30 MCP tools](https://img.shields.io/badge/MCP-30_tools-334155?style=flat-square)](mcp.json)
 
-[Showcases](#showcases) · [Quickstart](#60-second-quickstart) · [Examples](examples/quickstart/) · [Driver guide](docs/WRITING_A_DRIVER.md) · [Benchmarks](docs/BENCHMARKS.md)
-
-<br />
+[Quickstart](#quickstart) · [Windows demos](#showcases) · [Mods](mods/) · [Coding agents](#connect-a-coding-agent) · [Contribute](#contribute)
 
 <img src="https://github.com/user-attachments/assets/0d861b3d-eeaa-4756-936e-0307ce72291b" alt="chrome://dino/ rewound 3 seconds and controlled live from Windows 11 Notepad" width="960" />
 
@@ -28,11 +25,54 @@ Treat every running app, game, browser, and terminal on your machine like live, 
 
 </div>
 
-Voodoo gives your terminal, Studio and coding agent a shared view of live state. Query a node, write a value at a known revision, then compare snapshots or turn a recorded action into a reusable rule. A local Sidecar keeps the session alive between commands.
+## Quickstart
+
+**Just want to play?** Download the repository with **Code → Download ZIP**, extract it and open `docs/index.html` in a browser. Click **Play demo**, let the rider hit a cactus and press **Rewind**. Try low gravity, explore the 14 mods or build a rule. The playground uses the original Sunskipper game in the current tab. No CLI, account or running desktop app is needed.
+
+**Want the Notepad demo in the recording?** Follow the [Chrome + Notepad instructions](#showcases) on Windows.
+
+**Want to run a real rule?** From a checkout with [Go 1.27](https://go.dev/dl/), run this on Windows, macOS or Linux. The first build may download [one dependency](go.mod).
+
+```sh
+go run ./cmd/voodoo demo
+```
+
+The CLI sends a 24 ms frame through the runtime three times. Only the active rule reports frames at or above 16 ms. This example runs in memory and leaves your apps and profiles untouched.
+
+```text
+Before       frame.tick  ->  quiet
+Rule on      frame.tick  ->  frame.slow
+After undo   frame.tick  ->  quiet
+```
+
+Change the threshold and save your first mod to a new directory.
+
+```sh
+go run ./cmd/voodoo demo --sample 24 --budget 20 --out frame-budget
+go run ./cmd/voodoo verify frame-budget
+```
+
+Open `frame-budget/mod.toml` to see the rule. Try a smaller sample with `go run ./cmd/voodoo demo --sample 12`. Use `--json` for observed alert counts.
+
+<details>
+<summary>Install from source and check the CLI</summary>
+
+Run `go install ./cmd/voodoo` and put your Go bin directory on PATH. Run `voodoo demo`, then `voodoo doctor`. A redirected report defaults to JSON. Use `voodoo doctor --human` for a checklist in a pipe.
+
+The CLI and MCP server report 2.0.0 in this checkout. See [release status](CHANGELOG.md) before using binary installers. Press `?` in `voodoo top` for help. Run `voodoo studio start` to open the local dashboard with the printed URL and token. Keep the token private.
+
+</details>
 
 ## Showcases
 
-Run the [Windows demos](docs/LOCAL_DEMOS.md#four-demos) from the checkout root in PowerShell 5.1 or later. Each launcher uses `voodoo.exe` or builds it with Go 1.27. Use disposable sessions on systems you have permission to modify.
+Run the [Windows demos](docs/LOCAL_DEMOS.md#four-demos) from a checkout in PowerShell 5.1+. Launchers use a local `voodoo.exe` or build it with Go 1.27. Work in disposable sessions on systems you control. Review the [trust boundaries](SECURITY.md) and [undo limits](DISCLAIMER.md) first.
+
+| Try | Requires | How to stop |
+| --- | --- | --- |
+| [Rewind](mods/dino-multiverse/) | Chrome + Notepad | Use the scoped undo below |
+| [Dock a preview](mods/window-portal/) | Windows DWM | Closes after 15 seconds |
+| [Swap effects](mods/canvas-xray-shader/) | Chrome + WebGL2 | Use the scoped undo below |
+| [Share a scratchpad](mods/vscode-live-coop/) | VS Code desktop | Ctrl+C or wait two minutes |
 
 ### Rewind `chrome://dino/` from Notepad
 
@@ -46,9 +86,14 @@ To detach, run `.\voodoo.exe undo --mod dino-multiverse --app chrome --isolated`
 
 ### Dock a live window inside Windows Terminal
 
+<details>
+<summary>See the live window preview</summary>
+
 <p align="center">
   <img src="https://github.com/user-attachments/assets/bca43b50-0865-4998-947f-d349219ec83d" alt="Live DWM window portal grafted inside Windows Terminal" width="820" />
 </p>
+
+</details>
 
 [Window Portal](mods/window-portal/) docks a live DWM thumbnail inside another window. Move or resize the host and the portal follows. The launcher opens two demo windows and detaches the thumbnail after 15 seconds. To use Windows Terminal as the host, pass the source window handle with `-Source` and the terminal window handle with `-Target`.
 
@@ -58,9 +103,14 @@ powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1
 
 ### Switch WebGL2 effects live in Three.js
 
+<details>
+<summary>See the shader recording</summary>
+
 <p align="center">
   <img src="https://github.com/user-attachments/assets/461486b4-0225-4d34-8a9b-1498a79cb950" alt="Live WebGL2 X-Ray, CRT, and Wireframe overrides on public threejs.org" width="820" />
 </p>
+
+</details>
 
 Try the effects shown on threejs.org in a [local WebGL2 scene](mods/canvas-xray-shader/). The launcher opens it in an isolated Chrome profile. Drag to orbit, then press **1** for X-Ray, **2** for CRT, **3** for Wireframe or **0** for the original view.
 
@@ -72,9 +122,14 @@ To detach, run `.\voodoo.exe undo --mod canvas-xray-shader --app chrome --isolat
 
 ### Pair in VS Code without extensions
 
+<details>
+<summary>See two cursors editing the scratchpad</summary>
+
 <p align="center">
   <img src="https://github.com/user-attachments/assets/392946a2-ffd2-4933-9dfa-aeccf1be986a" alt="Simultaneous multi-cursor editing across two stock VS Code windows over voodoo relay" width="820" />
 </p>
+
+</details>
 
 The [co-op demo](mods/vscode-live-coop/) opens two isolated VS Code windows in a local `voodoo relay` room. Type in either scratchpad to share edits and cursors. Your project files stay separate. Copy anything you want to keep before the two-minute timer expires, or press **Ctrl+C** in PowerShell to end early.
 
@@ -82,28 +137,9 @@ The [co-op demo](mods/vscode-live-coop/) opens two isolated VS Code windows in a
 powershell -NoProfile -File .\scripts\demos\demo-vscode-coop.ps1
 ```
 
-## 60-second quickstart
-
-From this checkout, use Go 1.27 and Python 3.10 or later. On Windows replace `python3` with `python`. The first Go build may need time to download [one Go module](go.mod).
-
-```sh
-python3 -B examples/quickstart/wish.py
-```
-
-The example builds the CLI, starts an in-memory lamp and compiles [a six-field wish](examples/quickstart/lamp.json). Verification switches the lamp on, then restores its previous value. The example prints the generated rule between these two readings and removes its temporary profile on exit.
-
-```text
-demo/lamp power = false (revision 0)
-demo/lamp power = false (revision 2)
-```
-
-For a persistent CLI, run `go install ./cmd/voodoo` and put your Go bin directory on PATH. The CLI (`voodoo version`) and MCP server both report `2.0.0`. Drivers use VDP v1.
-
-Run `voodoo doctor` for a terminal checklist or `voodoo doctor --json` for a report. Redirected output defaults to JSON. Use `voodoo doctor --human` to pipe the checklist.
-
-Press `?` in `voodoo top` for keys. Run `voodoo studio start` to open the local dashboard with the printed URL and token.
-
 ## How it works
+
+Voodoo gives the CLI, Studio and coding agents a shared view of live state. A local Sidecar keeps live sessions available across commands. Query a node, write at a known revision, then compare snapshots or turn a recorded action into a reusable rule. Replaying a saved local rule needs no model calls.
 
 ```mermaid
 flowchart LR
@@ -121,6 +157,15 @@ flowchart LR
 | [MCP](examples/quickstart/mcp.py) | A client negotiates stdio and finds the lamp via `inspect_vdp` |
 | [Trace, diff and replay](examples/quickstart/debug.py) | A recorded HTTP response drives one write. The trace names the action and the diff shows the value change. |
 | [Three VDP drivers](examples/quickstart/vdp.py) | The same revision-checked write in Go, Python and TypeScript |
+
+<details>
+<summary>Try the Python lamp and check the rollback</summary>
+
+Run `python3 -B examples/quickstart/wish.py` from this checkout with Go 1.27 and Python 3.10+. On Windows, use `python` instead of `python3`. The example builds the CLI, starts an in-memory lamp and compiles [a six-field wish](examples/quickstart/lamp.json).
+
+The lamp starts off at revision 0. Verification turns it on and rolls the change back. The second reading shows it off again at revision 2. The script prints the generated rule and removes its temporary profile on exit.
+
+</details>
 
 ## Write a driver
 
@@ -175,6 +220,10 @@ curl -fsSL https://github.com/datphalm/Voodoo/releases/latest/download/install.s
 ```
 
 </details>
+
+## Contribute
+
+Which two apps would you connect? [Suggest a mod](https://github.com/datphalm/Voodoo/issues/new?template=mod_idea.yml), [report a bug](https://github.com/datphalm/Voodoo/issues/new?template=bug_report.yml) or [contribute an example](CONTRIBUTING.md). A short recording with sample data and a cleanup step helps others reproduce your idea.
 
 ## Undo and recovery
 

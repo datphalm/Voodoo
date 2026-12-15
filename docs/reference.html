@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#101214" />
+  <meta name="description" content="Edit a running app from a Go CLI or MCP client. Compile a trace into a local mod and recover tracked changes from a write-ahead log." />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta property="og:title" content="Developer guide — Voodoo" />
+  <meta property="og:description" content="Try a replay, inspect a trace and compare measured timings." />
+  <meta property="og:image" content="https://raw.githubusercontent.com/datphalm/Voodoo/main/docs/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <title>Developer guide — Voodoo</title>
+  <link rel="stylesheet" href="reference.css" />
+  <link rel="icon" href="assets/mark.svg" />
+  <script src="reference.js" defer="defer"></script>
+</head>
+<body>
+  <a href="#main" class="skip">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="32" height="40" />voodoo</a>
+    <nav aria-label="On this page">
+      <a href="#start">Setup</a>
+      <a href="#guide">Walkthroughs</a>
+      <a href="index.html#showcase">Demos</a>
+      <a href="#benchmarks">Benchmarks</a>
+    </nav>
+    <a class="github" href="https://github.com/datphalm/Voodoo">GitHub <span aria-hidden="true">↗</span></a>
+  </header>
+  <main id="main">
+    <section class="hero wrap">
+      <div>
+        <p class="eyebrow"><span class="dot"></span> Voodoo / Developer guide</p>
+        <h1>Build a mod.<br /><span>Trace the result.</span></h1>
+        <p class="lead">Set up the CLI and your coding agent. Follow a recorded event into a reusable rule and learn what happens during recovery.</p>
+        <div class="actions">
+          <a class="primary" href="#start">Build locally <span aria-hidden="true">↓</span></a>
+          <a href="index.html#studio">Try a rule <span aria-hidden="true">↘</span></a>
+        </div>
+        <small>Go CLI <b>/</b> 8 drivers <b>/</b> 30 MCP tools</small>
+      </div>
+      <figure class="preview">
+        <svg viewBox="0 0 596 480" class="field" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="An orange pin over a reversible contour grid.">
+    <defs>
+      <pattern id="dots" patternUnits="userSpaceOnUse" width="16" height="16">
+        <circle cx="1" cy="1" r="0.85" fill="#474a4b"/>
+      </pattern>
+      <pattern id="grid" width="32" height="16" patternUnits="userSpaceOnUse">
+        <path d="M0 8 16 0 32 8 16 16Z" stroke="#373a3e" stroke-width=".8" fill="none"/>
+      </pattern>
+      <path id="layer" d="M12 260 282 125 552 260 282 395Z"/>
+      <linearGradient id="pin-head" x1="0" y1="0" x2=".6" y2="1">
+        <stop stop-color="#ffab86"/><stop offset=".35" stop-color="#ff6a3e"/><stop offset="1" stop-color="#ed3c0b"/>
+      </linearGradient>
+    </defs>
+    <rect width="596" height="480" fill="url(#dots)"/>
+    <g fill="none" stroke="#737577" stroke-width="1">
+      <path d="M12 73h13m-6-6v12M563 73h13m-6-6v12M12 423h13m-6-6v12M563 423h13m-6-6v12"/>
+      <path d="M12 260v48m540-48v48M282 80v362" stroke-dasharray="2 5"/>
+      <use href="#layer" y="44" fill="#121416"/>
+      <use href="#layer" y="44" fill="url(#grid)"/>
+      <path d="M12 304 552 304M282 169v270" stroke-dasharray="3 4"/>
+    </g>
+    <g transform="translate(282 260) scale(1 .5)">
+      <circle r="28" stroke="#ff6335" stroke-width="3" fill="none"/>
+      <circle r="8" fill="#ff6335"/>
+    </g>
+    <g id="cloth" fill="none" stroke="#e8e7de" stroke-width="1">
+
+    </g>
+    <g id="pin">
+      <path d="m282 128 80-109" stroke="#fc5924" stroke-width="5"/>
+      <circle cx="362" cy="19" r="17" fill="url(#pin-head)"/>
+      <circle cx="282" cy="128" r="5" fill="#ff6238"/>
+    </g>
+  </svg>
+        <figcaption>
+          <span role="status" id="surface">Preview · mod applied</span>
+          <button type="button" id="toggle">Undo mod</button>
+        </figcaption>
+      </figure>
+    </section>
+    <div class="band">
+      <section id="start" class="wrap pair">
+        <div>
+          <p class="eyebrow"><b>01</b> Get started</p>
+          <h2>Run it locally.</h2>
+          <p>Start in a checkout with Go 1.27. Build the CLI first. Drivers run as separate executables.</p>
+          <p class="detail">The CLI and eight Go drivers build for macOS on Intel and Apple silicon, Linux x64 and Windows x64. Live support depends on the OS. The <a href="#fixtures">local recipes</a> need separate Windows fixture builds.</p>
+        </div>
+        <div class="terminal">
+          <div class="bar">
+            <label for="system">Platform</label>
+            <select id="system">
+              <option value="mac">macOS</option>
+              <option value="linux">Linux</option>
+              <option value="win">Windows</option>
+            </select>
+            <button class="copy" data-copy="snippet">Copy</button>
+          </div>
+          <div class="options" role="group" aria-label="Command">
+            <button aria-pressed="true" data-mode="source">Build</button>
+            <button aria-pressed="false" data-mode="release">Install</button>
+            <button aria-pressed="false" data-mode="cli">CLI</button>
+            <button aria-pressed="false" data-mode="mcp">MCP</button>
+          </div>
+          <label class="path" hidden="hidden" id="path-label">Executable path
+            <input id="path" type="text" value="voodoo" spellcheck="false" autocomplete="off" />
+          </label>
+          <pre><code id="snippet">CGO_ENABLED=0 go build -o voodoo ./cmd/voodoo
+./voodoo doctor</code></pre>
+          <p id="hint" role="status">From the repository root. Read the doctor report for missing prerequisites.</p>
+        </div>
+      </section>
+    </div>
+    <section class="wrap pair" id="guide">
+      <div>
+        <p class="eyebrow"><b>02</b> Walkthroughs</p>
+        <h2>From edit to rule.</h2>
+        <p>Follow one replayable event through the compiler or see how the write-ahead log (WAL) handles an interrupted edit.</p>
+        <p class="detail">These are local illustrations. Your apps stay untouched.</p>
+        <div class="options" role="group" aria-label="Walkthrough">
+          <button aria-pressed="true" data-flow="wish">Trace → Wish</button>
+          <button aria-pressed="false" data-flow="wal">WAL undo</button>
+        </div>
+      </div>
+      <div class="walk">
+        <div aria-live="polite" aria-atomic="true">
+          <small id="step"></small>
+          <h3 id="action"></h3>
+          <p id="detail"></p>
+          <pre><code id="example"></code></pre>
+        </div>
+        <div class="bar">
+          <a id="related" href="trace.json" download="trace.json">Download trace.json ↓</a>
+          <button id="prev" disabled="disabled">Back</button>
+          <button id="next">Next →</button>
+        </div>
+        <noscript>Enable JavaScript to step through the examples.</noscript>
+      </div>
+    </section>
+    <section class="wrap pair" id="fixtures">
+      <div>
+        <p class="eyebrow"><b>VDP v1</b> 11 local recipes</p>
+        <h2>Try an edit and undo it.</h2>
+        <p>Select a test program to build in PowerShell from the checkout on Windows x64. Each replay starts its own child, applies one saved rule and checks the restored value.</p>
+        <p class="detail">Use Go 1.27 and MSYS2 UCRT64 at <code>C:\msys64\ucrt64</code>. Review the <a href="https://github.com/datphalm/Voodoo/tree/main/examples/drivers/recipes">saved rules</a> and <a href="https://github.com/datphalm/Voodoo/blob/main/docs/VDP_V1_SPEC.md">driver contracts</a>. This page only generates commands.</p>
+      </div>
+      <div class="terminal">
+        <div class="bar">
+          <label for="fixture">Fixture</label>
+          <select id="fixture">
+            <optgroup label="Graphics">
+              <option value="gfx-dx12">DirectX 12 · WARP</option>
+              <option value="gfx-dx11">DirectX 11 · WARP</option>
+              <option value="gfx-opengl">OpenGL</option>
+              <option value="gfx-vulkan">Vulkan</option>
+            </optgroup>
+            <optgroup label="VM">
+              <option value="vm-jvm">JVM</option>
+              <option value="vm-python">CPython</option>
+              <option value="vm-dotnet">CoreCLR</option>
+              <option value="vm-unreal">Unreal ABI fixture</option>
+              <option value="vm-unity">Unity ABI fixture</option>
+            </optgroup>
+            <option value="native">Native score</option>
+            <option value="net">TLS loopback</option>
+          </select>
+          <button class="copy" data-copy="recipe">Copy</button>
+        </div>
+        <pre><code id="recipe">&amp; ./drivers/gfx/build.ps1 -Backend dx12
+go run -mod=readonly ./examples/drivers/demo -replay gfx dx12</code></pre>
+        <div class="observation" role="status">
+          <small id="measurement">Pixel · red → green → red</small>
+          <p id="requirement">DirectX 12, WARP and d3dcompiler_47.dll. The renderer waits for the GPU fence and reads the offscreen texture.</p>
+        </div>
+      </div>
+    </section>
+    <section class="wrap" id="benchmarks">
+      <p class="eyebrow"><b>03</b> Benchmarks</p>
+      <div class="heading">
+        <h2>Time per operation.</h2>
+        <p>Local medians on synthetic inputs. The WAL row includes disk sync. The PNG row excludes capture and recognition.</p>
+      </div>
+      <div class="bar controls">
+        <label for="order">Order</label>
+        <select id="order">
+          <option value="source">Report order</option>
+          <option value="fast">Shortest first</option>
+          <option value="slow">Longest first</option>
+        </select>
+        <label for="scale">Bar scale</label>
+        <select id="scale">
+          <option value="log">Logarithmic</option>
+          <option value="linear">Linear</option>
+        </select>
+      </div>
+      <!-- generated by refresh.js -->
+      <table>
+        <caption>go1.27.4 · windows/amd64 · GOMAXPROCS=8 · voodoo bench --n 1000 --runs 3 (3-run median)</caption>
+        <thead><tr><th scope="col">Operation</th><th scope="col">Iterations</th><th scope="col">ns/op</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Graph selector · 128 nodes</th><td>1000</td><td>4050.1</td></tr>
+          <tr><th scope="row">Stack transform · 3 mods</th><td>2000</td><td>1498.8</td></tr>
+          <tr><th scope="row">Stack remove + reinstall · middle of 5</th><td>1000</td><td>2509.6</td></tr>
+          <tr><th scope="row">Stack transform · 5 mods</th><td>1000</td><td>2286.7</td></tr>
+          <tr><th scope="row">Stack transform · 10 mods</th><td>1000</td><td>4628.9</td></tr>
+          <tr><th scope="row">Branch checkout · 64 globals</th><td>1000</td><td>30911.8</td></tr>
+          <tr><th scope="row">Branch diff · 1 of 64 changed</th><td>1000</td><td>10123.7</td></tr>
+          <tr><th scope="row">WAL append + recover · 1 synced claim</th><td>1000</td><td>2775164.2</td></tr>
+          <tr><th scope="row">WASM decode · 1 function</th><td>4000</td><td>673.4</td></tr>
+          <tr><th scope="row">WASM instrument + restore · 1 counter</th><td>1000</td><td>3309.5</td></tr>
+          <tr><th scope="row">Protobuf lossless round trip · 3 fields</th><td>4000</td><td>664.0</td></tr>
+          <tr><th scope="row">Trace snapshot + correlate · 96 events</th><td>1000</td><td>9756.1</td></tr>
+          <tr><th scope="row">Wish verify + dispatch · in process</th><td>1000</td><td>16569.3</td></tr>
+          <tr><th scope="row">Expose dispatch · loopback HTTP</th><td>1000</td><td>86580.6</td></tr>
+          <tr><th scope="row">Polling baseline · JSON decode + selector</th><td>1000</td><td>100746.1</td></tr>
+          <tr><th scope="row">Screenshot baseline · 640 × 360 PNG encode</th><td>1000</td><td>3949504.4</td></tr>
+        </tbody>
+      </table>
+      <!-- end report -->
+      <p class="detail">Logarithmic bars start at 1 ns. Use linear scale to compare proportions. <a href="https://github.com/datphalm/Voodoo/blob/main/benchmarks/RESULTS.md">Full methodology ↗</a></p>
+    </section>
+  </main>
+  <footer class="wrap">
+    <p>Use only on software and data you have permission to modify.</p>
+    <a href="https://github.com/datphalm/Voodoo/blob/main/SECURITY.md">Security ↗</a>
+    <a href="https://github.com/datphalm/Voodoo/blob/main/docs/VDP_V1_SPEC.md">VDP v1 ↗</a>
+    <a href="https://github.com/datphalm/Voodoo/tree/main/sdk/vdp">SDKs ↗</a>
+  </footer>
+</body>
+</html>

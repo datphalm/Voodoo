@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#101214" />
+  <meta name="description" content="Find Voodoo mods by app or capability, review their source and explore Windows walkthroughs." />
+  <meta property="og:title" content="Mod gallery — Voodoo" />
+  <meta property="og:description" content="Explore the mod catalog by app, capability or name." />
+  <meta property="og:image" content="https://raw.githubusercontent.com/datphalm/Voodoo/main/docs/assets/social-preview.png" />
+  <meta property="og:image:alt" content="Voodoo. Edit live apps. Undo by ID." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" />
+  <title>Mod gallery — Voodoo</title>
+  <link rel="icon" href="assets/mark.svg" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="gallery.css" />
+  <script src="gallery.js" defer="defer"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap mast">
+    <a class="brand" href="index.html" aria-label="Voodoo home"><img width="142" height="45" src="assets/voodoo-logo-dark.svg" alt="Voodoo" /></a>
+    <nav aria-label="Main">
+      <a href="index.html#play">Playground</a><a href="gallery.html" aria-current="page">Mods</a><a href="index.html#start">Quickstart</a><a href="reference.html">Docs</a>
+    </nav>
+    <a class="repo" href="https://github.com/datphalm/Voodoo">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 15 8.4 22 9.2 16.9 14 18.3 21 12 17.6 5.7 21 7.1 14 2 9.2 9 8.4Z"/></svg>
+      Star on GitHub
+    </a>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="catalog-intro" aria-labelledby="gallery-heading">
+      <div>
+        <p class="eyebrow"><span class="status-dot"></span> Community <span class="slash">/</span> Examples</p>
+        <h1 id="gallery-heading">Mod <em>gallery.</em></h1>
+        <p class="lead">Browse the collection by app or capability. Check the source, requirements and permissions before trying a mod.</p>
+      </div>
+      <a class="button secondary" href="https://github.com/datphalm/Voodoo/blob/main/CONTRIBUTING.md">Contribute a mod <span aria-hidden="true">↗</span></a>
+    </section>
+    <div class="filters" role="search" hidden="hidden">
+      <label for="search">Search
+        <input type="search" id="search" placeholder="Try Chrome, shader or relay" autocomplete="off" maxlength="100" />
+      </label>
+      <label for="target">App
+        <select id="target"><option value="">All targets</option></select>
+      </label>
+      <label for="capability">Capability
+        <select id="capability"><option value="">All capabilities</option></select>
+      </label>
+      <button class="button secondary" id="clear">Clear filters</button>
+    </div>
+    <div class="results-head">
+      <p role="status" id="count"></p>
+      <a href="index.html#showcase">Windows walkthroughs ↗</a>
+    </div>
+    <ul id="catalog">
+      <!-- catalog -->
+      <li id="canvas-companion" data-targets="*" data-caps="state bus room">
+        <div class="tile-head"><span class="mono">Wildcard</span><a aria-label="Permalink for canvas-companion" href="#canvas-companion">#</a></div>
+        <h2>Canvas Companion</h2>
+        <p>A tiny hand-drawn sky swimmer that follows your pointer, bobs as you type and waves to nearby peers.</p>
+        <div class="caps"><code>state</code> <code>bus</code> <code>room</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/canvas-companion" aria-label="View source for canvas-companion">Source ↗</a></div>
+      </li>
+      <li id="canvas-xray-shader" data-targets="chrome edge brave" data-caps="dom shader">
+        <div class="tile-head"><span class="mono">Chrome · Edge · Brave</span><a aria-label="Permalink for canvas-xray-shader" href="#canvas-xray-shader">#</a></div>
+        <h2>Canvas X-Ray</h2>
+        <p>Inspect a spinning trefoil and switch between X-Ray, CRT and wireframe without replacing the app’s renderer.</p>
+        <div class="caps"><code>dom</code> <code>shader</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/canvas-xray-shader" aria-label="View source for canvas-xray-shader">Source ↗</a><a href="index.html#try-shader-xray">Walkthrough →</a></div>
+      </li>
+      <li id="cross-app-graft" data-targets="chrome edge brave" data-caps="layer room relay net:127.0.0.1">
+        <div class="tile-head"><span class="mono">Chrome · Edge · Brave</span><a aria-label="Permalink for cross-app-graft" href="#cross-app-graft">#</a></div>
+        <h2>Cross-app graft</h2>
+        <p>Mirror a window beside a live WASM and Protobuf probe, with a private loopback room for inspection counts.</p>
+        <div class="caps"><code>layer</code> <code>room</code> <code>relay</code> <code>net:127.0.0.1</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/cross-app-graft" aria-label="View source for cross-app-graft">Source ↗</a></div>
+      </li>
+      <li id="cursor-party" data-targets="*" data-caps="room">
+        <div class="tile-head"><span class="mono">Wildcard</span><a aria-label="Permalink for cursor-party" href="#cursor-party">#</a></div>
+        <h2>Cursor Party</h2>
+        <p>Live 60Hz shared cursors, reaction bursts, and mini-chat across Electron apps</p>
+        <div class="caps"><code>room</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/cursor-party" aria-label="View source for cursor-party">Source ↗</a></div>
+      </li>
+      <li id="dino-multiverse" data-targets="chrome" data-caps="dom graph state bus">
+        <div class="tile-head"><span class="mono">Chrome</span><a aria-label="Permalink for dino-multiverse" href="#dino-multiverse">#</a></div>
+        <h2>Dino Multiverse</h2>
+        <p>Rewind a running game by three seconds and tune it from a scoped command document.</p>
+        <div class="caps"><code>dom</code> <code>graph</code> <code>state</code> <code>bus</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/dino-multiverse" aria-label="View source for dino-multiverse">Source ↗</a><a href="index.html#try-dino">Walkthrough →</a></div>
+      </li>
+      <li id="discord-obsidian-fusion" data-targets="discord obsidian" data-caps="bus state">
+        <div class="tile-head"><span class="mono">Discord · Obsidian</span><a aria-label="Permalink for discord-obsidian-fusion" href="#discord-obsidian-fusion">#</a></div>
+        <h2>Discord-Obsidian Fusion</h2>
+        <p>Cross-app snippet beaming, status pings, and Time-Machine snapshots across Discord and Obsidian</p>
+        <div class="caps"><code>bus</code> <code>state</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/discord-obsidian-fusion" aria-label="View source for discord-obsidian-fusion">Source ↗</a></div>
+      </li>
+      <li id="live-api-bridge" data-targets="chrome edge brave" data-caps="dom graph bus">
+        <div class="tile-head"><span class="mono">Chrome · Edge · Brave</span><a aria-label="Permalink for live-api-bridge" href="#live-api-bridge">#</a></div>
+        <h2>Live API Bridge</h2>
+        <p>Pair a tab's QA status with read-only native window details over an authenticated loopback API.</p>
+        <div class="caps"><code>dom</code> <code>graph</code> <code>bus</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/live-api-bridge" aria-label="View source for live-api-bridge">Source ↗</a></div>
+      </li>
+      <li id="multiverse-sandbox" data-targets="chrome" data-caps="dom graph state net:127.0.0.1">
+        <div class="tile-head"><span class="mono">Chrome</span><a aria-label="Permalink for multiverse-sandbox" href="#multiverse-sandbox">#</a></div>
+        <h2>Multiverse Sandbox</h2>
+        <p>Compare two delivery quotes on sibling branches of one isolated tab.</p>
+        <div class="caps"><code>dom</code> <code>graph</code> <code>state</code> <code>net:127.0.0.1</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/multiverse-sandbox" aria-label="View source for multiverse-sandbox">Source ↗</a></div>
+      </li>
+      <li id="notepad-multiplayer" data-targets="local" data-caps="graph uia layer room relay">
+        <div class="tile-head"><span class="mono">Local</span><a aria-label="Permalink for notepad-multiplayer" href="#notepad-multiplayer">#</a></div>
+        <h2>Notepad Multiplayer</h2>
+        <p>Share one explicitly selected editor through an authenticated relay room, with tracked cursors and reversible edits.</p>
+        <div class="caps"><code>graph</code> <code>uia</code> <code>layer</code> <code>room</code> <code>relay</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/notepad-multiplayer" aria-label="View source for notepad-multiplayer">Source ↗</a></div>
+      </li>
+      <li id="obsidian-live-coop" data-targets="obsidian" data-caps="room">
+        <div class="tile-head"><span class="mono">Obsidian</span><a aria-label="Permalink for obsidian-live-coop" href="#obsidian-live-coop">#</a></div>
+        <h2>Obsidian Live Co-op</h2>
+        <p>Share the open note between two consenting Obsidian windows with live edits and a peer caret.</p>
+        <div class="caps"><code>room</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/obsidian-live-coop" aria-label="View source for obsidian-live-coop">Source ↗</a></div>
+      </li>
+      <li id="telemetry-shield" data-targets="discord" data-caps="net">
+        <div class="tile-head"><span class="mono">Discord</span><a aria-label="Permalink for telemetry-shield" href="#telemetry-shield">#</a></div>
+        <h2>Telemetry Shield</h2>
+        <p>Real-time fetch/XHR/beacon interceptor neutralizing Discord telemetry &amp; Sentry probes with a live HUD</p>
+        <div class="caps"><code>net</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/telemetry-shield" aria-label="View source for telemetry-shield">Source ↗</a></div>
+      </li>
+      <li id="time-sandbox" data-targets="*" data-caps="net state">
+        <div class="tile-head"><span class="mono">Wildcard</span><a aria-label="Permalink for time-sandbox" href="#time-sandbox">#</a></div>
+        <h2>Time Sandbox</h2>
+        <p>Shift a tab's clock and mock the local /api/time endpoint without changing system time.</p>
+        <div class="caps"><code>net</code> <code>state</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/time-sandbox" aria-label="View source for time-sandbox">Source ↗</a></div>
+      </li>
+      <li id="vscode-live-coop" data-targets="code" data-caps="room">
+        <div class="tile-head"><span class="mono">VS Code</span><a aria-label="Permalink for vscode-live-coop" href="#vscode-live-coop">#</a></div>
+        <h2>VS Code Live Co-op</h2>
+        <p>Co-edit a temporary scratchpad in two VS Code workbenches over a local relay. No files are read or changed.</p>
+        <div class="caps"><code>room</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/vscode-live-coop" aria-label="View source for vscode-live-coop">Source ↗</a><a href="index.html#try-vscode-coop">Walkthrough →</a></div>
+      </li>
+      <li id="window-portal" data-targets="local" data-caps="layer graph bus">
+        <div class="tile-head"><span class="mono">Local</span><a aria-label="Permalink for window-portal" href="#window-portal">#</a></div>
+        <h2>Window Portal</h2>
+        <p>Dock a live, center-cropped DWM thumbnail in a target window's lower-right corner.</p>
+        <div class="caps"><code>layer</code> <code>graph</code> <code>bus</code></div>
+        <div class="tile-links"><a href="https://github.com/datphalm/Voodoo/tree/main/mods/window-portal" aria-label="View source for window-portal">Source ↗</a><a href="index.html#try-window-portal">Walkthrough →</a></div>
+      </li>
+      <!-- end catalog -->
+    </ul>
+    <p id="empty" hidden="hidden">No matching mods. Try fewer filters or a different keyword.</p>
+    <p class="note">Targets and capabilities come from each mod’s manifest. A wildcard target does not guarantee compatibility. Always review the code before use.</p>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="index.html"><img width="26" height="26" src="assets/mark.svg" alt="" />Voodoo</a>
+    <p>Use on systems and apps you have permission to modify.</p>
+    <a href="https://github.com/datphalm/Voodoo/blob/main/CONTRIBUTING.md">Contribute ↗</a>
+    <a href="https://github.com/datphalm/Voodoo">Source ↗</a>
+  </footer>
+</body>
+</html>

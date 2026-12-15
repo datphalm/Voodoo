@@ -1,14 +1,35 @@
-# Static site
+# Voodoo playground
 
-Open [index.html](index.html) directly. To serve it with GitHub Pages, use the contents of this directory as the Pages artifact root. The runtime files are `index.html`, `app.js`, `styles.css`, `mark.svg` and [trace.json](trace.json). They work under a project URL or at a domain root without a build step or external assets.
+Open [docs/index.html](../docs/index.html) from disk. The same files work at a project URL without a runtime build step, third-party scripts, fonts, analytics or a live Voodoo session.
 
-The fixture selector renders local build and replay commands. It never launches a driver. Keep its options and the `fixtures` descriptions in `app.js` aligned with the [recipe directories](../examples/drivers/recipes/). The tests check each snippet against the committed manifest and driver build script.
+| Page | Contents |
+| --- | --- |
+| [Home](../docs/index.html) | A playable Sunskipper preview, rule builder, Windows launchers and architecture explorer |
+| [Gallery](../docs/gallery.html) | All mod manifests, filterable by app and capability. Link directly with a fragment like `gallery.html#window-portal`. |
+| [Developer guide](../docs/reference.html) | Build instructions, walkthroughs, 11 local fixture recipes, downloadable trace and benchmark chart |
 
-The chart is a static snapshot of the first CLI table in [the benchmark report](../benchmarks/RESULTS.md). After a new measurement, run the following from the repository root with Node 22 or newer. Commit the updated report and page together.
+## Refresh after changing source data
+
+Use Node 24 or later from the repository root.
 
 ```sh
 node site/refresh.js
-node --test site/site.test.js
+node --test site/site.test.js site/play.test.js
+go test -count=1 ./internal/bench
 ```
 
-To replace the four illustrations with recordings, edit their marked figures in the HTML. Include a descriptive image alternative or video controls and captions. Keep assets on the same origin to match the page’s content security policy.
+The refresh step extracts the original [game fixture](../mods/dino-multiverse/fixture/dino.html) into `docs/runner.js`. The controls and bounded rewind history live in `docs/play.js`. The browser preview never loads an app adapter. When changing the fixture, keep its two script sections and drawing functions in sync with the extractor. Check the generated diff before committing.
+
+The same command rebuilds the gallery from the single-line `id`, `name`, `description`, `targets` and `capabilities` fields in each `mods/<id>/mod.toml` header. It refreshes the first CLI table from [the benchmark report](../benchmarks/RESULTS.md) in `docs/reference.html`. Commit generated files and source edits together. Keep the web frame rule and [CLI example](../cmd/voodoo/demo.go) identical.
+
+## Package and publish
+
+To create the offline ZIP without a full release, use a new output directory.
+
+```sh
+python3 -B packaging/release.py --playground .artifacts-playground
+```
+
+Extract `playground.zip` and open `index.html`. The explicit file list in [release.py](../packaging/release.py) defines the standalone package. Update it when adding a browser asset. Check playback, the gallery, the setup tabs and the guide from the extracted directory.
+
+For GitHub Pages, publish the contents of `docs/` or use the extracted playground as the artifact root. For branch deployment, select the reviewed branch and `/docs` under **Settings → Pages**. Keep `.nojekyll` so GitHub serves the static files directly. Verify the live pages before adding the public URL to the repository About section and README.

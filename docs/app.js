@@ -51,7 +51,12 @@ sheets.forEach(sheet => {
 });
 
 const setup = [
-  {text: byID("snippet").textContent, note: byID("setup-note").textContent, shell: "PowerShell"},
+  {text: byID("snippet").textContent, note: byID("setup-note").textContent, shell: "PowerShell or shell"},
+  {
+    text: "voodoo demo\nvoodoo doctor",
+    note: "With voodoo on PATH, test a rule and check local prerequisites. Live desktop demos require the source files and Windows.",
+    shell: "Installed CLI"
+  },
   {
     text: JSON.stringify({mcpServers: {voodoo: {command: "voodoo", args: ["mcp"]}}}, null, 2),
     note: "Install voodoo on your client’s PATH or replace the command with the absolute path to your build. Restart the client and try doctor_report.",
@@ -75,6 +80,7 @@ function preview() {
   byID("budget-output").textContent = budget + " ms";
   byID("threshold").textContent = budget;
   byID("manifest").textContent = template.replace(">= 16", ">= " + budget);
+  byID("reproduce").textContent = "go run ./cmd/voodoo demo --sample " + value + " --budget " + budget + " --out frame-budget";
   byID("result").textContent = pass ? "Pass · " + value + " ms" : "Blocked · below budget";
   document.querySelector(".wiring").classList.toggle("blocked", !pass);
 }
@@ -85,29 +91,21 @@ for (const button of document.querySelectorAll(".copy")) {
   const label = button.textContent;
   let timer;
   button.addEventListener("click", async () => {
-    const name = button.dataset.demo;
-    const text = name ? "pwsh -NoProfile -File .\\scripts\\demos\\demo-" + name + ".ps1 -Voodoo .\\voodoo.exe" : byID(button.dataset.copy).textContent;
+    const source = byID(button.dataset.copy);
+    const text = source.textContent;
     clearTimeout(timer);
-    const manual = byID("manual-copy");
-    manual.hidden = true;
-    byID("copy-message").textContent = "";
     try {
       await navigator.clipboard.writeText(text);
       button.textContent = "Copied";
     } catch {
-      if (name) {
-        byID("copy-message").textContent = "Select this command and copy it to your terminal.";
-        manual.textContent = text;
-        manual.hidden = false;
-        manual.scrollIntoView({block: "nearest"});
-      } else if (button.dataset.copy === "manifest") {
-        document.querySelector(".workbench details").open = true;
-      }
+      const details = source.closest("details");
+      if (details) details.open = true;
       const range = document.createRange();
-      range.selectNodeContents(name ? manual : byID(button.dataset.copy));
+      range.selectNodeContents(source);
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
+      source.scrollIntoView({block: "nearest"});
       button.textContent = "Selected · copy manually";
     }
     timer = setTimeout(() => { button.textContent = label; }, 2200);

@@ -103,10 +103,10 @@ The scratchpads are temporary and separate from your project files. Copy any tex
 
 ## From a trace to a rule
 
-A Causal Trace can carry a replay hint for an action. Try this [sample trace](../site/trace.json) from the repository root with a fresh output directory.
+A Causal Trace can carry a replay hint for an action. Try this [sample trace](trace.json) from the repository root with a fresh output directory.
 
 ```sh
-voodoo wish compile --from-trace site/trace.json --event 1 --out replay-mod
+voodoo wish compile --from-trace docs/trace.json --event 1 --out replay-mod
 voodoo verify replay-mod
 ```
 

@@ -97,6 +97,8 @@ function choice(attribute, update) {
 
 function installer() {
   const os = byId("system"), path = byId("path");
+  const platform = navigator.userAgentData?.platform || navigator.platform || "";
+  os.value = /win/i.test(platform) ? "win" : /mac/i.test(platform) ? "mac" : "linux";
   let mode = "source";
   function update() {
     const [text, hint] = setup(os.value, mode, path.value);

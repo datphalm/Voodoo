@@ -3,14 +3,14 @@ const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {readFileSync, readdirSync, statSync, existsSync} = require("node:fs");
 const {join} = require("node:path");
-const {refresh, html, report} = require("./refresh");
-const {setup, flows, replay} = require("./app");
+const {refresh, html, home, report, runner, fixture, runnerSource, gallery, catalog, catalogItem} = require("./refresh");
+const {setup, flows, replay} = require("../docs/reference");
 const read = path => readFileSync(path, "utf8").replaceAll("\r", "");
-const page = read(html);
+const page = read(html), landing = read(home), listing = read(gallery);
 const markdown = read(report);
 
 test("published numbers match the first report table", () => {
-  assert.ok(refresh(page, markdown) === page, "Run node site/refresh.js to update site/index.html");
+  assert.ok(refresh(page, markdown) === page, "Run node site/refresh.js to update docs/reference.html");
   const extra = "\n\n| Comparison | ns/op |\n| --- | --- |\n| next | 0 |";
   assert.equal(refresh(page, markdown + extra), page);
   assert.throws(() => refresh(page, markdown.replace("ns/op", "ms/op")));
@@ -39,23 +39,33 @@ test("guide examples and static links resolve without a server", () => {
   assert.equal(flows.wish[1][2], "voodoo wish compile --from-trace trace.json --event 1 --out replay-mod");
   assert.equal(flows.wish[2][2], "voodoo verify replay-mod");
   assert.equal(flows.wal.at(-1)[2], "voodoo undo --recover");
-  const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
-  assert.equal(new Set(ids).size, ids.length);
-  for (const [, attr, value] of page.matchAll(/\s(src|href|data-copy|for)="([^"]+)"/g)) {
-    if (attr === "data-copy" || attr === "for" || value.startsWith("#")) {
-      assert.ok(ids.includes(value.replace(/^#/, "")), value);
-    } else if (value.startsWith("https:")) {
-      assert.equal(attr, "href");
-      const url = new URL(value);
-      assert.equal(url.host, "github.com");
-      const local = url.pathname.replace(/^\/datphalm\/Voodoo(\/(blob|tree)\/main\/)?/, "");
-      assert.ok(statSync(join(__dirname, "..", local)));
-    } else {
-      assert.ok(!value.includes("..") && statSync(join(__dirname, value)).isFile());
+  const root = join(__dirname,"..");
+  const docs = join(root,"docs");
+  for (const source of [page, landing, listing]) {
+    const ids = [...source.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(source.includes("default-src 'none'"));
+    assert.ok(source.includes('property="og:image"'));
+    for (const [, attr, value] of source.matchAll(/\s(src|href|data-copy|for|aria-controls|aria-labelledby|aria-describedby)="([^"]+)"/g)) {
+      if (!["src","href"].includes(attr) || value.startsWith("#")) {
+        assert.ok(ids.includes(value.replace(/^#/, "")), value);
+      } else if (value.startsWith("https:")) {
+        assert.equal(attr, "href");
+        const url = new URL(value);
+        assert.equal(url.host, "github.com");
+        const local = url.pathname.replace(/^\/datphalm\/Voodoo(\/(blob|tree)\/main\/)?/, "");
+        assert.ok(statSync(join(root, local)), value);
+      } else {
+        const [file, anchor] = value.split("#");
+        assert.ok(!file.includes("..") && statSync(join(docs, file)).isFile(), file);
+        if (anchor) assert.ok(read(join(docs,file)).includes('id="' + anchor + '"'), value);
+      }
     }
-  }
-  for (const [, id] of read(join(__dirname, "app.js")).matchAll(/byId\("([^"]+)"\)/g)) {
-    assert.ok(ids.includes(id), id);
+    for (const [, script] of source.matchAll(/<script src="([^"]+)"/g)) {
+      for (const [, id] of read(join(docs, script)).matchAll(/\b(?:byId|byID|el)\("([^"]+)"\)/g)) {
+        assert.ok(ids.includes(id), script + ": " + id);
+      }
+    }
   }
 });
 
@@ -66,7 +76,7 @@ test("README uses the same installer, demo and MCP examples", () => {
   }
   const config = readme.match(/\x60{3}json\n([^\x60]+)\x60{3}/);
   assert.deepEqual(JSON.parse(config[1]), JSON.parse(setup("linux", "mcp", "voodoo")[0]));
-  const demos = [...page.matchAll(/<code id="demo-\d+">([^<]+)<\/code>/g)];
+  const demos = [...landing.matchAll(/<code id="demo-[\w-]+">([^<]+)<\/code>/g)];
   assert.equal(demos.length, 4);
   for (const [, command] of demos) assert.ok(readme.includes(command), command);
 });
@@ -105,7 +115,7 @@ test("public counts and driver documentation match the checkout", () => {
   const root = join(__dirname, "..");
   const {tools} = JSON.parse(read(join(root, "mcp.json"))).mcpServers.voodoo;
   assert.equal(new Set(tools).size, tools.length);
-  for (const file of ["site/index.html", "docs/index.html"]) {
+  for (const file of ["docs/reference.html", "docs/index.html"]) {
     assert.ok(read(join(root, file)).includes(tools.length + " MCP tools"));
   }
   assert.ok(read(join(root, "README.md")).includes("[" + tools.length + " tools](mcp.json)"));
@@ -118,4 +128,35 @@ test("public counts and driver documentation match the checkout", () => {
   const commands = readdirSync(join(root, "cmd")).filter(s => s.startsWith("voodoo-driver-"));
   const adapters = readdirSync(join(root, "drivers")).filter(s => existsSync(join(root, "drivers", s, "build.ps1")));
   assert.ok(page.includes((commands.length + adapters.length) + " drivers"));
+});
+
+test("the game uses the original fixture and the rule matches the CLI export", () => {
+  assert.ok(read(runner) === runnerSource(read(fixture)), "Refresh runner.js with node site/refresh.js");
+  const manifest = landing.match(/id="manifest">([\s\S]*?)<\/code>/)[1].replaceAll("&gt;", ">");
+  const rule = read(join(__dirname, "../cmd/voodoo/demo.go")).match(/const frameRule = \x60([^\x60]+)\x60/)[1];
+  assert.equal(manifest, rule.replace("%d","16"));
+  assert.ok(landing.includes("go run ./cmd/voodoo demo --sample 24 --budget 16 --out frame-budget"));
+});
+
+test("catalog matches the manifests and safely encodes metadata", () => {
+  assert.ok(catalog(listing) === listing, "Regenerate the mod catalog with node site/refresh.js");
+  const ids = [...listing.matchAll(/<li id="([^"]+)"/g)].map(m=>m[1]);
+  const dirs = readdirSync(join(__dirname, "../mods"), {withFileTypes:true}).filter(d=>d.isDirectory()).map(d=>d.name);
+  assert.deepEqual(ids,dirs.sort());
+  const manifest = read(join(__dirname, "../mods/window-portal/mod.toml"));
+  const item = catalogItem("window-portal", manifest.replace("Window Portal", "<A & B>"));
+  assert.ok(item.includes("&lt;A &amp; B&gt;"));
+  assert.throws(()=>catalogItem("constructor",manifest));
+  assert.throws(()=>catalogItem("window-portal", manifest.replace('"bus"','"<img>"')));
+  assert.throws(()=>catalogItem("window-portal", manifest.replace("description =", "missing =")));
+});
+
+test("filter uses all terms and intersects exact target and capability", () => {
+  const {matchesMod} = require("../docs/gallery");
+  const card = {text:"chrome canvas x-ray", targets:["chrome", "edge"],caps:["dom","shader"]};
+  assert.ok(matchesMod(card,"  X-RAY canvas ", "chrome", "shader"));
+  assert.ok(matchesMod(card,"", "", ""));
+  assert.ok(!matchesMod(card,"canvas webgl", "", ""));
+  assert.ok(!matchesMod(card,"", "code", ""));
+  assert.ok(!matchesMod(card,"", "", "dom2"));
 });
