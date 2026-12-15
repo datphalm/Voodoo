@@ -148,6 +148,9 @@ class ReleaseTests(unittest.TestCase):
         env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                    HOME=str(profile), XDG_CONFIG_HOME=str(profile), APPDATA=str(profile), LOCALAPPDATA=str(profile))
         env.pop("VOODOO_DRIVER_DIR", None)
+        demo = json.loads(subprocess.check_output([self.bin / ("voodoo" + suffix), "demo", "--json"],
+                                                 env=env, cwd=self.root, timeout=15))
+        self.assertEqual(demo, dict(sampleMs=24, budgetMs=16, before=0, active=1, afterUndo=0))
         doctor = json.loads(subprocess.check_output([self.bin / ("voodoo" + suffix), "doctor", "--json"],
                                                     env=env, cwd=self.root, timeout=30))
         checks = {item["name"]: item for item in doctor["checks"]}

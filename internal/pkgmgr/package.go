@@ -85,21 +85,38 @@ capabilities = ["dom"]
 [lock]
 required = true
 `, id)
-	if _, err := modpkg.ParseManifest([]byte(manifest)); err != nil {
-		return report, err
-	}
-	return publish(ctx, dest, PullOptions{}, func(tmp string) (VerifyReport, string, error) {
-		entry := `const badge = voodoo.mount(document.createElement("output"));
+	entry := `const badge = voodoo.mount(document.createElement("output"));
 badge.textContent = "Voodoo connected";
 badge.style.cssText = "position:fixed;bottom:16px;right:16px;z-index:2147483647;padding:8px 12px;background:#132837;color:#b8ffdf;border-radius:8px;font:14px system-ui;pointer-events:none";
 `
-		for name, data := range map[string]string{"mod.toml": manifest, "mod.js": entry} {
-			if err := os.WriteFile(filepath.Join(tmp, name), []byte(data), 0600); err != nil {
-				return report, "", err
+	return initFiles(ctx, dest, map[string][]byte{"mod.toml": []byte(manifest), "mod.js": []byte(entry)})
+}
+
+// InitRule publishes a declarative example with the same lock, validation
+// and exclusive destination handling as an ordinary init.
+func InitRule(ctx context.Context, dir string, manifest []byte) (VerifyReport, error) {
+	if err := ctx.Err(); err != nil {
+		return VerifyReport{}, err
+	}
+	dest, err := destination(dir)
+	if err != nil {
+		return VerifyReport{}, err
+	}
+	return initFiles(ctx, dest, map[string][]byte{"mod.toml": manifest})
+}
+
+func initFiles(ctx context.Context, dest string, files map[string][]byte) (VerifyReport, error) {
+	if _, err := modpkg.ParseManifest(files["mod.toml"]); err != nil {
+		return VerifyReport{}, err
+	}
+	return publish(ctx, dest, PullOptions{}, func(tmp string) (VerifyReport, string, error) {
+		for name, data := range files {
+			if err := os.WriteFile(filepath.Join(tmp, name), data, 0600); err != nil {
+				return VerifyReport{}, "", err
 			}
 		}
 		if err := runtime.WriteLock(tmp); err != nil {
-			return report, "", err
+			return VerifyReport{}, "", err
 		}
 		verified, err := audit(ctx, tmp)
 		return verified, verified.SHA256, err

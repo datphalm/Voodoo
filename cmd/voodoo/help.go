@@ -79,6 +79,7 @@ var operationArgs = map[string]string{
 }
 
 var examples = map[string]string{
+	"demo": "demo --sample 24 --budget 16 --out frame-budget",
 	"scan": "scan --json", "attach": "attach chrome --isolated", "inject": "inject chrome ./example.js --dry-run",
 	"apply": "apply ./mods/canvas-companion chrome --dry-run", "watch": "watch status --json",
 	"undo": "undo --mod canvas-companion --app chrome", "inspect": "inspect chrome --dom --depth 2",
@@ -115,6 +116,9 @@ func commandHelp(w io.Writer, fs *flag.FlagSet, sub string) {
 		fmt.Fprintf(w, "  voodoo %s [options]\n", strings.TrimSpace(cmd+" "+operands[cmd]))
 	}
 	switch cmd {
+	case "demo":
+		fmt.Fprintln(w, "Try a frame time alert in memory. Each frame at or above the budget triggers frame.slow.")
+		fmt.Fprintln(w, "Compare the same event before install, with the rule, and after undo. No live app or sidecar.")
 	case "doctor":
 		fmt.Fprintln(w, "Check local capabilities without starting a session. Redirected output is JSON.")
 		fmt.Fprintln(w, "Check PATH, the install receipt, data access, drivers and optional runtimes.")

@@ -51,6 +51,8 @@ func runCLI(args []string) int {
 
 	var err error
 	switch cmd {
+	case "demo":
+		err = runDemo(ctx, args)
 	case "top", "init", "pack", "verify", "pull", "bench", "version":
 		err = runTool(ctx, cmd, args)
 	case "trace", "shader", "vdp", "graph", "diff", "branch", "replay", "expose", "wish", "layer", "graft", "ghost", "uia", "relay", "studio", "doctor", "wasm", "proto":
@@ -107,7 +109,11 @@ func runCLI(args []string) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `voodoo — The runtime is yours.
+	fmt.Fprintln(w, `voodoo — Make running apps programmable.
+
+Start here:
+  voodoo demo [--sample 24] [--budget 16] [--out DIR] [--json]
+  Run a rule in memory, undo it and replay the same event. No app needed.
 
 Usage:
   voodoo scan [--json]
