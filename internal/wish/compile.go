@@ -24,6 +24,8 @@ type Spec struct {
 	Priority int32           `json:"priority,omitempty"`
 	Selector string          `json:"selector,omitempty"`
 	Action   string          `json:"action"`
+	Driver   string          `json:"driver,omitempty"`
+	Backend  string          `json:"backend,omitempty"`
 	Name     string          `json:"name,omitempty"`
 	Value    json.RawMessage `json:"value,omitempty"`
 	Args     json.RawMessage `json:"args,omitempty"`
@@ -40,12 +42,13 @@ type Bundle struct{ Manifest []byte }
 const lockRequirement = "\n[lock]\nrequired = true\n"
 
 type arguments struct {
-	Node  graph.NodeID    `json:"node,omitempty"`
-	Name  string          `json:"name,omitempty"`
-	Value json.RawMessage `json:"value,omitempty"`
-	Args  json.RawMessage `json:"args,omitempty"`
-	Topic string          `json:"topic,omitempty"`
-	Data  json.RawMessage `json:"data,omitempty"`
+	Driver string          `json:"driver,omitempty"`
+	Node   graph.NodeID    `json:"node,omitempty"`
+	Name   string          `json:"name,omitempty"`
+	Value  json.RawMessage `json:"value,omitempty"`
+	Args   json.RawMessage `json:"args,omitempty"`
+	Topic  string          `json:"topic,omitempty"`
+	Data   json.RawMessage `json:"data,omitempty"`
 }
 
 func (spec Spec) selectNode(ctx context.Context, p graph.GraphProvider) (graph.Node, error) {
@@ -108,8 +111,14 @@ func Compile(ctx context.Context, spec Spec, p graph.GraphProvider) (*Bundle, er
 	if err != nil {
 		return nil, err
 	}
-	if _, err := modpkg.ParseManifest(b.Manifest); err != nil {
+	m, err := modpkg.ParseManifest(b.Manifest)
+	if err != nil {
 		return nil, err
+	}
+	if spec.Action == "vdp.invoke" {
+		if _, _, err := modpkg.LocalDriver(&modpkg.LoadedMod{Manifest: m}); err != nil {
+			return nil, err
+		}
 	}
 	return b, nil
 }
@@ -123,7 +132,11 @@ func render(ctx context.Context, spec Spec, p graph.GraphProvider) (*Bundle, err
 	}
 	args := arguments{Name: spec.Name}
 	capabilities := []string{"graph"}
-	if spec.Action == "bus.publish" {
+	if spec.Action == "vdp.invoke" {
+		// This is an offline recipe. Only Verify needs a connected provider.
+		capabilities = []string{"vdp"}
+		args.Driver, args.Node, args.Args = spec.Driver, graph.NodeID(modpkg.LocalDriverNode(spec.Driver)), spec.Args
+	} else if spec.Action == "bus.publish" {
 		capabilities = []string{"bus"}
 		args.Topic, args.Data = spec.Topic, spec.Value
 	} else {
@@ -170,11 +183,18 @@ schema = 3
 priority = %d
 targets = [%s]
 capabilities = %s
-
+`, quote(spec.ID), spec.Priority, quote(spec.Target), caps)
+	if spec.Driver != "" {
+		fmt.Fprintf(&out, "\n[drivers.%s]\ntransport = \"stdio\"\ncommand = \"voodoo-driver-%s.exe\"\n", spec.Driver, spec.Driver)
+		if spec.Backend != "" {
+			fmt.Fprintf(&out, "args = [\"-backend\",%s]\n", quote(spec.Backend))
+		}
+	}
+	fmt.Fprintf(&out, `
 [rules.apply]
 trigger = "apply"
 action = %s
-`, quote(spec.ID), spec.Priority, quote(spec.Target), caps, quote(spec.Action))
+`, quote(spec.Action))
 	if spec.Selector != "" {
 		fmt.Fprintf(&out, "selector = %s\n", quote(spec.Selector))
 	}
@@ -184,7 +204,7 @@ action = %s
 }
 
 func validate(s *Spec) error {
-	for _, field := range []string{s.ID, s.Target, s.Selector, s.Topic, s.Name} {
+	for _, field := range []string{s.ID, s.Target, s.Selector, s.Topic, s.Name, s.Driver, s.Backend} {
 		if !safeString(field) || strings.TrimSpace(field) != field {
 			return errors.New("invalid wish field")
 		}
@@ -192,7 +212,15 @@ func validate(s *Spec) error {
 	if s.ID == "" || s.Target == "" {
 		return errors.New("wish requires id and target")
 	}
+	if s.Action != "vdp.invoke" && (s.Driver != "" || s.Backend != "") {
+		return errors.New("driver and backend require vdp.invoke")
+	}
 	switch s.Action {
+	case "vdp.invoke":
+		if s.Target != "local" || modpkg.LocalDriverNode(s.Driver) == "" || s.Name != "recipe.apply" ||
+			s.Args == nil || s.Topic != "" || s.Value != nil || s.Expect != nil || s.Selector != "" || s.Snapshot != nil || s.Diff != nil {
+			return errors.New("vdp.invoke requires only a local driver recipe and its arguments")
+		}
 	case "bus.publish":
 		if s.Topic == "" || len(s.Topic) > 128 || strings.ContainsAny(s.Topic, "*\r\n") || s.Name != "" || s.Selector != "" || s.Value == nil || s.Expect != nil || s.Args != nil {
 			return errors.New("publish requires topic and value")

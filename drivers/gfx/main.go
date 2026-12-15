@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	kit "voodoo/.swarm/waves/driverkit"
+	kit "voodoo/drivers/internal/driverkit"
 	sdk "voodoo/sdk/vdp/go"
 )
 
@@ -26,19 +26,28 @@ type graphics struct {
 	backend       string
 	child         *kit.Child
 	explicitLayer bool
+	launch        *kit.LaunchOptions
+	preview       *previewLayer
 }
 
 func main() {
 	backend := flag.String("backend", "dx11", "dx11, vulkan or opengl")
 	explicit := flag.Bool("vk-explicit", false, "activate the Vulkan layer by name on loaders without VK_IMPLICIT_LAYER_PATH")
+	launch := kit.LaunchFlags()
 	flag.Parse()
+	if launch.Validate() != nil || launch.Enabled() && *backend != "dx11" && *backend != "vulkan" {
+		fmt.Fprintln(os.Stderr, "launch requires an approved DX11 or Vulkan executable and its SHA-256")
+		os.Exit(2)
+	}
 	if flag.NArg() != 0 || *backend != "dx11" && *backend != "vulkan" && *backend != "opengl" || *explicit && *backend != "vulkan" {
 		os.Exit(2)
 	}
-	kit.Main("gfx", &graphics{backend: *backend, explicitLayer: *explicit}, false)
+	kit.Main("gfx", &graphics{backend: *backend, explicitLayer: *explicit, launch: launch}, true)
 }
 
-func (d *graphics) Close() error { return d.child.Close() }
+func (d *graphics) Close() error {
+	return errors.Join(d.child.Close(), d.preview.close(), d.launch.Close())
+}
 
 // Layer discovery is confined to the child's environment. In implicit mode
 // neither an explicit layer name nor an enabling flag is passed to the loader.
@@ -66,15 +75,28 @@ func (d *graphics) call(line string) (object, error) {
 		if err != nil {
 			return nil, err
 		}
-		cmd := exec.Command(filepath.Join(dir, d.backend+"-fixture.exe"))
-		cmd.Dir = dir
-		if d.backend == "vulkan" {
-			cmd.Env = layerEnvironment(cmd.Environ(), dir, d.explicitLayer)
+		switch {
+		case d.launch.Enabled() && d.backend == "dx11":
+			d.child, err = d.launchDX11(dir)
+		case d.launch.Enabled() && d.backend == "vulkan":
+			d.child, d.preview, err = d.launchPreview(dir)
+			if err != nil {
+				return nil, errors.Join(err, d.launch.Close())
+			}
+		default:
+			cmd := exec.Command(filepath.Join(dir, d.backend+"-fixture.exe"))
+			cmd.Dir = dir
+			if d.backend == "vulkan" {
+				cmd.Env = layerEnvironment(cmd.Environ(), dir, d.explicitLayer)
+			}
+			d.child, err = kit.Launch(cmd)
 		}
-		d.child, err = kit.Launch(cmd)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if d.preview != nil {
+		return d.preview.draw(d.child, line)
 	}
 	result, err := d.child.Call(line)
 	if err != nil {
@@ -173,7 +195,7 @@ func (d *graphics) change(s *kit.Session, cell, line string) (object, error) {
 	}
 	var active object
 	touch := func() { s.Touch("pipeline", "pixel", "stats", "depth", "pipelineId") }
-	return s.Change("pipeline", cell, func() (any, error) {
+	return s.ChangeEvent("pipeline", cell, "gfx.swap", func() (any, error) {
 		var err error
 		active, err = d.call(line)
 		if err != nil {

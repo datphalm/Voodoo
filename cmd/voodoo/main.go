@@ -392,6 +392,36 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 		return errors.New("invalid source HWND")
 	}
 	if fs.Arg(1) == "local" {
+		// Driver recipes have no window identity. Reject explicitly supplied
+		// window flags, even zero-valued ones, before reading any room file.
+		if *pid == 0 {
+			var invalid string
+			fs.Visit(func(f *flag.Flag) {
+				switch f.Name {
+				case "json", "dry-run", "lock", "sidecar":
+				default:
+					invalid = f.Name
+				}
+			})
+			if invalid != "" {
+				return fmt.Errorf("--%s is unavailable for driver recipes (window packages require --pid N)", invalid)
+			}
+			if len(passthrough) != 0 {
+				return errors.New("driver recipes do not accept program arguments")
+			}
+			r, err := session.LocalDriverRequest(ctx, fs.Arg(0), *lock)
+			if err != nil {
+				return err
+			}
+			if *dryRun {
+				return writeJSON(map[string]any{"mod": r.Name, "target": "local", "dryRun": true})
+			}
+			result, err := session.Do(ctx, "driver.apply", r)
+			if err != nil {
+				return err
+			}
+			return writeJSON(result)
+		}
 		if *watch || *asar || *af.isolated || *af.relaunch || *af.url != "" || *af.tab != "" || *af.port != 0 || len(passthrough) != 0 || *pid < 2 || *pid > 1<<32-1 || *hwnd > 1<<32-1 {
 			return errors.New("native apply needs --pid N and optional --hwnd and --source, without browser flags")
 		}
@@ -401,6 +431,9 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 		}
 		if err := pkg.Validate(*lock); err != nil {
 			return err
+		}
+		if len(pkg.Manifest.Drivers) != 0 {
+			return errors.New("driver recipes must be applied without a window or PID")
 		}
 		r := session.Request{Target: "local", From: pkg.ManifestPath, Name: pkg.Manifest.Mod.ID, PID: uint32(*pid), HWND: uintptr(*hwnd), Source: uintptr(*source)}
 		if *room != "" {
@@ -641,6 +674,18 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 			}
 			return errors.Join(err, recoveryErr)
 		}
+		if err != nil {
+			return err
+		}
+		return writeJSON(result)
+	}
+	// A handle only addresses the active local workspace. Never fall back
+	// to desktop discovery or a potentially unrelated package on failure.
+	if *mod == "" && session.IsUndoHandle(fs.Arg(0)) {
+		if *isolated || *relaunch || (*appName != "" && *appName != "local") {
+			return errors.New("expected a local undo handle without desktop flags")
+		}
+		result, err := session.Do(ctx, "undo.handle", session.Request{Target: "local", Name: fs.Arg(0)})
 		if err != nil {
 			return err
 		}

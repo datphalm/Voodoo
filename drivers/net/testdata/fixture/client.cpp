@@ -220,12 +220,32 @@ bool serve() {
 }
 } // namespace
 
-int main(int argc, char **) {
-    if (argc != 1 || _setmode(_fileno(stdin), _O_BINARY) < 0 ||
-        _setmode(_fileno(stdout), _O_BINARY) < 0) return 2;
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+static int session() {
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data)) return 1;
-    bool ok = serve();
+    bool ok = false;
+    try {
+        ok = serve();
+    } catch (...) {
+        // The C extension boundary cannot propagate C++ exceptions.
+    }
     return WSACleanup() == 0 && ok ? 0 : 1;
+}
+
+#ifdef NET_EXTENSION
+extern "C" __declspec(dllexport) int run(int argc, char **, int *) {
+    if (argc || GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE ||
+        GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE) return 2;
+#else
+int main(int argc, char **) {
+    if (argc != 1) return 2;
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+    const int in = _setmode(_fileno(stdin), _O_BINARY);
+    if (in < 0) return 2;
+    const int out = _setmode(_fileno(stdout), _O_BINARY);
+    int result = out < 0 ? 2 : session();
+    if (out >= 0 && _setmode(_fileno(stdout), out) < 0) result = 1;
+    if (_setmode(_fileno(stdin), in) < 0) result = 1;
+    return result;
 }

@@ -3,13 +3,13 @@
 [CmdletBinding()]
 param([switch]$RaceChildren)
 $ErrorActionPreference = 'Stop'
-$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $before = @{}
 foreach ($key in 'GOPROXY','VOODOO_SDK_REQUIRED','GOFLAGS','GORACE','GOTOOLCHAIN') {
     $before[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
 }
 
-function Invoke-WaveGo {
+function Invoke-DriverGo {
     param([Parameter(Mandatory)][string[]]$Arguments)
     & go @Arguments
     if ($LASTEXITCODE) { throw "go $($Arguments -join ' ') failed ($LASTEXITCODE)" }
@@ -17,7 +17,7 @@ function Invoke-WaveGo {
 
 # go test can succeed when a toolchain check skips the live tests. Check
 # named test events separately from packages with no test files.
-function Test-WaveSuites {
+function Test-DriverSuites {
     param([string[]]$Packages, [string[]]$Required)
     $lines = & go test -json -race -count=1 @Packages
     $exitCode = $LASTEXITCODE
@@ -44,16 +44,16 @@ try {
     $env:GOTOOLCHAIN = 'local'
     $env:VOODOO_SDK_REQUIRED = '1'
     $env:GOFLAGS = '-mod=readonly'
-    & "$PSScriptRoot\audit.ps1" -Checkpoints 4
+    & "$PSScriptRoot\audit-drivers.ps1"
     foreach ($driver in 'native','gfx','vm','net') {
         Write-Output "Building $driver"
         & "./drivers/$driver/build.ps1" | Out-Null
     }
-    Invoke-WaveGo -Arguments @('vet','./drivers/...','./.swarm/waves/...')
-    Invoke-WaveGo -Arguments @('vet','./drivers/net/testdata/fixture/server.go')
+    Invoke-DriverGo -Arguments @('vet','./drivers/...','./examples/drivers/...')
+    Invoke-DriverGo -Arguments @('vet','./drivers/net/testdata/fixture/server.go')
     # All five reference SDKs must be present. Their example builds use the
     # flags expected by the frozen suite, independently of our child builds.
-    Test-WaveSuites -Packages './sdk/vdp/conformance' -Required @(
+    Test-DriverSuites -Packages './sdk/vdp/conformance' -Required @(
         'TestSDKs/Go','TestSDKs/Python','TestSDKs/TypeScript','TestSDKs/Rust','TestSDKs/C++20'
     )
     if ($RaceChildren) {
@@ -64,28 +64,35 @@ try {
         'TestNativeContract','TestNetE2E','TestGfxE2E/dx11','TestGfxE2E/vulkan','TestGfxE2E/opengl',
         'TestVME2E/jvm','TestVME2E/python','TestVME2E/dotnet','TestVME2E/unreal','TestVME2E/unity'
     )
+    $cases = @('native','gfx-dx11','gfx-vulkan','gfx-opengl','vm-jvm','vm-python','vm-dotnet','vm-unreal','vm-unity','net')
     $required = @(
-        'TestNativeE2E/scannerMCP','TestNativeE2E/fixtureEOF','TestNativeE2E/recovery',
+        'TestNativeE2E/scannerMCP','TestNativeE2E/fixtureEOF','TestNativeE2E/extensionEOF','TestNativeE2E/recovery',
         'TestNativeE2E/clock','TestNativeE2E/window','TestNativeE2E/recipe',
-        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost'
+        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost','TestFixtureEnvironment','TestLaunchPin',
+        'TestApprovedCounter/jvm','TestApprovedCounter/python'
     )
+    foreach ($mode in @('jvm','python','native','dx11','net','vulkan')) {
+        $required += "TestExternalLaunch/$mode"
+    }
+    foreach ($scenario in ($cases + @('ownership','guardrails','wish','MCP','crashRecovery'))) {
+        $required += "TestLocalDriverRecipes/$scenario"
+    }
     foreach ($contract in $contracts) {
         $required += @("$contract/wire/brokenReply","$contract/registry")
     }
-    Test-WaveSuites -Packages @('./drivers/...','./.swarm/waves/...') -Required $required
+    Test-DriverSuites -Packages @('./drivers/...','./examples/drivers/...') -Required $required
     $env:GOFLAGS = '-mod=readonly'
-    $cases = @('native','gfx-dx11','gfx-vulkan','gfx-opengl','vm-jvm','vm-python','vm-dotnet','vm-unreal','vm-unity','net')
     foreach ($case in $cases) {
-        $demo = @('run','./.swarm/waves/demo')
+        $demo = @('run','./examples/drivers/demo')
         $argv = $case -split '-'
-        $file = Join-Path $PSScriptRoot "recipes\$case\mod.toml"
+        $file = Join-Path $root "examples\drivers\recipes\$case\mod.toml"
         $expected = [IO.File]::ReadAllText($file).Replace("`r`n","`n")
-        $export = Invoke-WaveGo -Arguments ($demo + @('-export') + $argv)
+        $export = Invoke-DriverGo -Arguments ($demo + @('-export') + $argv)
         if ((($export -join "`n") + "`n") -cne $expected) { throw "Recipe drift for $case" }
-        $result = Invoke-WaveGo -Arguments ($demo + @('-replay') + $argv)
+        $result = Invoke-DriverGo -Arguments ($demo + @('-replay') + $argv)
         $result | Where-Object { $_ -match '^(Replaying |Before |Applied |Restored )' }
     }
-    & "$PSScriptRoot\audit.ps1" -Checkpoints 4 -RequireBuild
+    & "$PSScriptRoot\audit-drivers.ps1" -RequireBuild
     Write-Output "Verified all $($cases.Count) recipe exports and replays."
 } finally {
     foreach ($key in $before.Keys) {

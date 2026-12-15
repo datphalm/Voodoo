@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -11,12 +12,15 @@ import (
 	"strconv"
 	"strings"
 
-	kit "voodoo/.swarm/waves/driverkit"
+	kit "voodoo/drivers/internal/driverkit"
 	sdk "voodoo/sdk/vdp/go"
 )
 
 type object = kit.Object
-type native struct{ child *kit.Child }
+type native struct {
+	child  *kit.Child
+	launch *kit.LaunchOptions
+}
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--mcp" {
@@ -26,13 +30,25 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) != 1 {
+	launch := kit.LaunchFlags()
+	flag.Parse()
+	if flag.NArg() != 0 || launch.Validate() != nil {
+		fmt.Fprintln(os.Stderr, "launch requires an approved host executable and its SHA-256")
 		os.Exit(2)
 	}
-	kit.Main("native", &native{}, true)
+	kit.Main("native", &native{launch: launch}, true)
 }
 
-func (d *native) Close() error { return d.child.Close() }
+func (d *native) Close() error { return errors.Join(d.child.Close(), d.launch.Close()) }
+
+func (d *native) start(dir string) (*kit.Child, error) {
+	if d.launch.Enabled() {
+		return d.launch.StartPlugin(dir, "voodoo-native-rt.dll")
+	}
+	cmd := exec.Command(filepath.Join(dir, "native-fixture.exe"))
+	cmd.Dir = dir
+	return kit.Launch(cmd)
+}
 
 func (d *native) call(line string) (object, error) {
 	if d.child == nil {
@@ -40,9 +56,7 @@ func (d *native) call(line string) (object, error) {
 		if err != nil {
 			return nil, err
 		}
-		cmd := exec.Command(filepath.Join(dir, "native-fixture.exe"))
-		cmd.Dir = dir
-		d.child, err = kit.Launch(cmd)
+		d.child, err = d.start(dir)
 		if err != nil {
 			return nil, err
 		}
@@ -51,13 +65,25 @@ func (d *native) call(line string) (object, error) {
 			return nil, err
 		}
 		if p["pid"] != float64(d.child.PID()) {
-			return nil, errors.New("fixture identity mismatch")
+			return nil, errors.Join(errors.New("fixture identity mismatch"), d.child.Close())
 		}
 	}
 	return d.child.Call(line)
 }
 
 func (d *native) Snapshot() ([]kit.Node, error) {
+	if d.launch.Enabled() {
+		state, err := d.call("state")
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := int32Value(state["score"]); !ok || state["pid"] != float64(d.child.PID()) {
+			return nil, errors.New("invalid extension state")
+		}
+		return []kit.Node{{ID: "fixture", Name: "Host score", Role: "fixture",
+			Cells:    object{"pid": state["pid"], "handles": state["handles"], "score": state["score"]},
+			Writable: []string{"score"}}}, nil
+	}
 	cells := object{}
 	for _, cmd := range []string{"ping", "state", "patch", "time", "input"} {
 		reply, err := d.call(cmd)
@@ -123,7 +149,7 @@ func command(name string, v any) (string, error) {
 }
 
 func (d *native) Write(s *kit.Session, node, name string, value any) (object, error) {
-	if node != "fixture" {
+	if node != "fixture" || d.launch.Enabled() && name != "score" {
 		return nil, sdk.Invalid
 	}
 	if _, err := command(name, value); err != nil {
@@ -200,7 +226,7 @@ func (d *native) recipe(s *kit.Session, name string, args object) (object, error
 }
 
 func (d *native) Invoke(s *kit.Session, node, name string, args object) (object, error) {
-	if node != "fixture" {
+	if node != "fixture" || d.launch.Enabled() {
 		return nil, sdk.Invalid
 	}
 	var line string

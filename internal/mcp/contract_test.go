@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +134,17 @@ func TestAllToolContracts(t *testing.T) {
 		{"manage_packages", fmt.Sprintf(`{"action":"verify","source":%s}`, path), `{"action":"pull","source":"demo"}`},
 		{"compile_blueprint", `{"spec":{"id":"signal","target":"local","nodes":[{"id":"a","kind":"trigger","op":"apply"},{"id":"b","kind":"action","op":"bus.publish","args":{"topic":"done"}}],"edges":[{"from":"a","to":"b"}]}}`, `{"spec":{"nodes":[{}],"edges":[]}}`},
 	}
+	// No native fixture is connected here. Each valid scanner request must
+	// fail closed. The real connected path runs in drivers integration tests.
+	scanner := []struct{ name, valid, invalid string }{
+		{"scan_fields", `{"mode":"exact","value":100}`, `{"mode":"changed","value":100}`},
+		{"verify_score", `{}`, `{"pid":42}`},
+		{"set_score", `{"score":-1}`, `{"score":2147483648}`},
+		{"undo_score", `{}`, `{"receipt":"1"}`},
+		{"export_score_recipe", `{"score":321}`, `{"score":1,"path":"x"}`},
+		{"apply_score_recipe", `{"toml":"unavailable"}`, `{"toml":"x","address":"0"}`},
+	}
+	cases = append(cases, scanner...)
 	cfg, err := os.ReadFile("../../mcp.json")
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +205,17 @@ func TestAllToolContracts(t *testing.T) {
 					Error  *rpcError
 					Result callToolResult
 				}
-				if err := dec.Decode(&ok); err != nil || ok.ID != tc.name || ok.Error != nil || ok.Result.IsError || len(ok.Result.Content) != 1 || !json.Valid([]byte(ok.Result.Content[0].Text)) || !json.Valid(ok.Result.StructuredContent) || ok.Result.StructuredContent[0] != '{' {
+				if err := dec.Decode(&ok); err != nil || ok.ID != tc.name || ok.Error != nil || len(ok.Result.Content) != 1 {
+					t.Errorf("%s: malformed response %v, %v", tc.name, err, ok.Error)
+					return
+				}
+				if slices.Contains(scanner, tc) {
+					if !ok.Result.IsError || !strings.Contains(ok.Result.Content[0].Text, "no authorized local native fixture") || len(ok.Result.StructuredContent) != 0 {
+						t.Errorf("%s: unbound scanner did not fail closed: %+v", tc.name, ok.Result)
+					}
+					continue
+				}
+				if ok.Result.IsError || !json.Valid([]byte(ok.Result.Content[0].Text)) || !json.Valid(ok.Result.StructuredContent) || ok.Result.StructuredContent[0] != '{' {
 					t.Errorf("%s: valid call %v, %v, %v", tc.name, err, ok.Error, ok.Result.Content)
 				}
 			}
@@ -234,6 +256,35 @@ func TestMCPFramingRecovery(t *testing.T) {
 		} else if res.Error == nil || res.Error.Code != code || string(res.ID) != "null" {
 			t.Fatalf("line %d: %+v", i, res)
 		}
+	}
+}
+
+func TestDriverToolBoundaries(t *testing.T) {
+	isolateStateDir(t)
+	for _, tc := range []struct{ name, args string }{
+		{"apply_mod", `{"app":"local","code":"void 0"}`},
+		{"apply_mod", `{"app":"local","mod_path":"mod.toml","port":5}`},
+		{"rollback_mod", `{"app":"local","mod_id":"native/1"}`},
+		{"rollback_mod", `{"app":"wrong","mod_id":"undo_123"}`},
+		{"scan_fields", `{"mode":"exact"}`},
+		{"scan_fields", `{"mode":"unchanged","value":100}`},
+		{"verify_score", `{"address":"0x1234"}`},
+		{"set_score", `{"score":-2147483649}`},
+		{"apply_score_recipe", `{"toml":"` + strings.Repeat("x", 1025) + `"}`},
+	} {
+		// Both checks must finish before any application discovery or launch.
+		if _, bad := handleToolCall(t.Context(), tc.name, []byte(tc.args), nil, nil); bad == nil || bad.Code != -32602 {
+			t.Fatalf("accepted invalid driver call %s, %v", tc.name, bad)
+		}
+	}
+	offline := `{"spec":{"id":"offline","target":"local","action":"vdp.invoke","name":"recipe.apply","driver":"vm","backend":"jvm","args":{"path":"/root/player/score","value":110}}}`
+	result, err := handleToolCall(t.Context(), "compile_wish", []byte(offline), nil, nil)
+	reply, ok := result.(callToolResult)
+	if err != nil || !ok || reply.IsError || len(reply.Content) != 1 || !strings.Contains(reply.Content[0].Text, "[drivers.vm]") {
+		t.Fatalf("offline driver wish failed: %v, %v", reply.Content, err)
+	}
+	if info, _ := sidecar.Active(t.Context()); info != nil {
+		t.Fatal("unexpected Sidecar launch")
 	}
 }
 
@@ -283,7 +334,7 @@ func TestNegotiatedCatalogAndResult(t *testing.T) {
 		if version == "future" {
 			want = "2025-06-18"
 		}
-		if init.Result.ProtocolVersion != want || len(listing.Result.Tools) != 24 || invalid.Error == nil || invalid.Error.Code != -32602 {
+		if init.Result.ProtocolVersion != want || len(listing.Result.Tools) != 30 || invalid.Error == nil || invalid.Error.Code != -32602 {
 			t.Fatalf("negotiation %s: %v, %d tools, %v", version, init, len(listing.Result.Tools), invalid.Error)
 		}
 		modern := want == "2025-06-18"

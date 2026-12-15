@@ -20,13 +20,18 @@ try {
     )
     & "$bin\gcc.exe" -std=c17 -O2 -Wall -Wextra -Werror -static-libgcc @sources -luser32 -o $fixture
     if ($LASTEXITCODE) { throw "gcc failed with exit code $LASTEXITCODE" }
-    $imports = & "$bin\objdump.exe" -p $fixture
-    if ($LASTEXITCODE) { throw "objdump failed with exit code $LASTEXITCODE" }
-    $dlls = $imports | Select-String -Pattern 'DLL Name:'
-    if (-not $dlls) { throw 'objdump returned no DLL names for the native fixture' }
-    $dlls | ForEach-Object { $_.Line.Trim() }
-    if ($dlls -match 'libgcc_s_|libstdc\+\+|libwinpthread') {
-        throw 'Unexpected MSYS2 runtime DLL in native fixture'
+    # Only the bounded score protocol is linked into the host extension.
+    $dll = Join-Path $fixtureDir 'voodoo-native-rt.dll'
+    & "$bin\gcc.exe" -std=c17 -O2 -Wall -Wextra -Wshadow -Werror -static-libgcc -shared -DSCORE_EXTENSION testdata/fixture/main.c -o $dll
+    if ($LASTEXITCODE) { throw "native extension build failed with exit code $LASTEXITCODE" }
+    foreach ($file in @($fixture, $dll)) {
+        $imports = & "$bin\objdump.exe" -p $file
+        if ($LASTEXITCODE) { throw "objdump failed for $file" }
+        $dlls = @($imports | Select-String -Pattern 'DLL Name:' | ForEach-Object { $_.Line.Trim() })
+        if (!$dlls.Count -or ($dlls -match 'libgcc_s|libstdc\+\+|libwinpthread')) {
+            throw "Unexpected dependencies in $file $dlls"
+        }
+        Write-Output "$(Split-Path -Leaf $file) $($dlls -join ', ')"
     }
     if (-not $FixtureOnly) {
         & go build -mod=readonly -o (Join-Path $out 'voodoo-driver-native.exe') .

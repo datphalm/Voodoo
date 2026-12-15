@@ -1,4 +1,4 @@
-// This standalone fixture owns the only device, HWND, pipeline and draw calls.
+// This fixture or extension owns the only device, HWND, pipeline and draw calls.
 // The driver can provide shader source, but no addresses, window IDs or PIDs.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -355,9 +355,15 @@ bool serve(Renderer &renderer) {
 }
 } // namespace
 
+#ifdef DX11_EXTENSION
+extern "C" __declspec(dllexport) int run(int argc, char **, int *) {
+    if (argc || GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE ||
+        GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE) return 2;
+#else
 int main(int argc, char **) {
     if (argc != 1) return 2;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
     try {
         Renderer renderer;
         bool ok = serve(renderer);
@@ -365,6 +371,8 @@ int main(int argc, char **) {
     } catch (const std::exception &e) {
         report(e.what());
         std::fprintf(stderr, "DX11 startup: %s\n", e.what());
+        return 1;
+    } catch (...) {
         return 1;
     }
 }

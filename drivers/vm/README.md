@@ -5,12 +5,12 @@ Build from the checkout root on Windows x64. Each backend is compiled and exerci
 ```powershell
 & ./drivers/vm/build.ps1
 foreach ($b in 'jvm','python','dotnet','unreal','unity') {
-    go run -mod=readonly ./.swarm/waves/demo vm $b
+    go run -mod=readonly ./examples/drivers/demo vm $b
 }
 go test -mod=readonly -count=1 -v ./drivers/vm
 ```
 
-For a single backend pass `-Backend python` or another name to build.ps1 and `-backend python` to the executable. JVM is the default. Keep the built executable next to its `testdata/fixture` directory. Build requirements are in [the preflight](../../.swarm/waves/wave-0-preflight.md).
+For a single backend pass `-Backend python` or another name to build.ps1 and `-backend python` to the executable. JVM is the default. Keep the built executable next to its `testdata/fixture` directory. The [build script](build.ps1) uses Go 1.27 and MSYS2 UCRT64 in `C:\msys64\ucrt64`. For the managed backends, set `JAVA_HOME` to JDK 17, install 64-bit CPython 3.14 with its headers in `%LOCALAPPDATA%\Programs\Python\Python314`, and install .NET Runtime 10 or 8 with the .NET Framework 4 x64 C# compiler.
 
 | Backend | Observable state | How identity is checked |
 | --- | --- | --- |
@@ -21,6 +21,19 @@ For a single backend pass `-Backend python` or another name to build.ps1 and `-b
 | unity | Reduced ABI conformance harness with independent Mono and IL2CPP scenes | Traverse each assembly, class and field table and the GameObject, Transform and Component hierarchy. Compare the two layouts' logical trees and mirror each typed write. |
 
 The ABI fixtures establish behavior for their declared layouts only. There is no retail engine compatibility claim. The CLR uses in-process diagnostics, without profiler attachment. The GC checks establish object continuity through actual collections. They do not measure physical relocation.
+
+## Launch a self-built Counter
+
+On Windows amd64, build [the clean targets](../../examples/drivers/targets/) into a disposable directory. The JVM and CPython adapters can run the unmodified `Counter.class` and `counter.py` from this directory. The adapters expect a single-file program whose main function returns with an integer `level` and a single live `player` with integer `score`. The samples finish initialization with level 7 and score 107. The VM stays alive for inspection after main returns.
+
+Supply the absolute file name and its independently reviewed SHA-256 to the driver at startup. The first authenticated query verifies and pins the file until the session closes. Only use self-built targets you trust. The digest checks file identity and the code runs with your user privileges. Launch flags are excluded from exported recipes.
+
+| Backend | Startup flags after the VDP command separator | Live access |
+| --- | --- | --- |
+| JVM | `-backend jvm -launch C:\dev\scratch\Counter.class -allow-sha256 <digest>` | The JVMTI startup agent inspects the single Counter class loaded from approved bytes. JNI reads and writes both fields and re-resolves the tagged instance after each collection. |
+| CPython | `-backend python -launch C:\dev\scratch\counter.py -allow-sha256 <digest>` | The isolated interpreter runs the script in its own `__main__` module. The adapter acquires the GIL and reads and writes the live objects through the C API. |
+
+For an automated check, run `go test -race -count=1 -run TestApprovedCounter ./drivers/vm`. It compiles both bridges, checks digest rejection and file pinning, mutates both fields, forces three collections, undoes both changes and verifies process exit and target file integrity.
 
 ## Session operations
 

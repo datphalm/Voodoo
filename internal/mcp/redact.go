@@ -5,10 +5,32 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
+	"voodoo/internal/graph"
 	"voodoo/internal/modpkg"
 	"voodoo/internal/sandbox"
 	"voodoo/internal/target"
 )
+
+// Driver diagnostics can contain private data even without credential-like
+// names. Keep the public cell schema and its revision for graph consumers.
+func driverGraph(data json.RawMessage) ([]graph.Node, error) {
+	var nodes []graph.Node
+	if err := json.Unmarshal(data, &nodes); err != nil {
+		return nil, err
+	}
+	for _, n := range nodes {
+		if n.Kind != graph.VDP {
+			continue
+		}
+		for i, cell := range n.Cells {
+			switch n.Provider + "." + cell.Name {
+			case "native.address", "net.clients", "net.server", "net.rules", "net.trace", "vm.evidence":
+				n.Cells[i].Value = json.RawMessage(`"[redacted]"`)
+			}
+		}
+	}
+	return nodes, nil
+}
 
 // Chromium's tab selector looks like a secret to the general scrubber.
 // Restore it only from the driver's typed result at the exact CDP fields.

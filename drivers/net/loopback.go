@@ -16,7 +16,7 @@ import (
 	"strings"
 	"sync"
 
-	kit "voodoo/.swarm/waves/driverkit"
+	kit "voodoo/drivers/internal/driverkit"
 	sdk "voodoo/sdk/vdp/go"
 )
 
@@ -28,14 +28,19 @@ type stream struct {
 	child *kit.Child
 }
 type loopback struct {
-	dir     string
-	port    int
-	pin     string
-	server  *kit.Child
-	clients []stream
+	host      *kit.LaunchOptions
+	startHost func() (*kit.Child, error)
+	dir       string
+	port      int
+	pin       string
+	server    *kit.Child
+	clients   []stream
 }
 
 func (l *loopback) launch(name string) (*kit.Child, error) {
+	if name == "schannel" && l.startHost != nil {
+		return l.startHost()
+	}
 	cmd := exec.Command(filepath.Join(l.dir, name+"-fixture.exe"))
 	cmd.Dir = l.dir
 	if name == "openssl" {
@@ -53,15 +58,23 @@ func (l *loopback) start() (err error) {
 	if err != nil {
 		return err
 	}
-	l.server, err = l.launch("server")
-	if err != nil {
-		return err
-	}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, l.close())
 		}
 	}()
+	if l.host.Enabled() {
+		// Verify and pin before creating the server or starting any
+		// concurrent clients. Each Schannel stream gets its own host.
+		l.startHost, err = l.host.Plugin(l.dir, "voodoo-net-rt.dll")
+		if err != nil {
+			return err
+		}
+	}
+	l.server, err = l.launch("server")
+	if err != nil {
+		return err
+	}
 	status, err := l.server.Call("status")
 	if err != nil {
 		return err
@@ -119,7 +132,8 @@ func (l *loopback) close() error {
 	l.clients = nil
 	err = errors.Join(err, l.server.Close())
 	l.server = nil
-	return err
+	l.startHost = nil
+	return errors.Join(err, l.host.Close())
 }
 
 func (c *stream) upgrade() error {

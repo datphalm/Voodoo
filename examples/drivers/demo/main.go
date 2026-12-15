@@ -178,7 +178,7 @@ func run(argv []string) (err error) {
 	if mode == "-replay" {
 		// Only validated command-line identifiers choose the example and
 		// driver. No executable or flag is derived from the document.
-		path := filepath.Join(".swarm", "waves", "recipes", strings.Join(argv, "-"), "mod.toml")
+		path := filepath.Join("examples", "drivers", "recipes", strings.Join(argv, "-"), "mod.toml")
 		return c.replay(name, path)
 	}
 	return demo(c)

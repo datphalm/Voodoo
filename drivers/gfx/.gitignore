@@ -2,4 +2,5 @@
 /testdata/fixture/e2e-*/
 /testdata/fixture/*-fixture.exe
 /testdata/fixture/VK_LAYER_VOODOO_live.dll
+/testdata/fixture/voodoo-gfx-dx11-rt.dll
 /testdata/fixture/*.spv

@@ -33,21 +33,37 @@ type Child struct {
 	out *bufio.Scanner
 }
 
+// ChildEnv supplies runtime discovery, temporary storage and explicitly
+// selected Vulkan layers. Fixtures and shader compilers need no authority
+// from the parent session or the developer's unrelated tools.
 func ChildEnv(env []string) []string {
 	clean := make([]string, 0, len(env))
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(name) {
-		case "VOODOO_VDP_SESSION", "VOODOO_VDP_TOKEN", "VOODOO_VDP_OWNED":
-			continue
+		case "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR",
+			"USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA",
+			"PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "SYSTEMDRIVE",
+			"PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "LANG", "LC_ALL",
+			"JAVA_HOME", "DOTNET_ROOT", "VULKAN_SDK", "GORACE",
+			"VK_LAYER_PATH", "VK_INSTANCE_LAYERS", "VK_IMPLICIT_LAYER_PATH":
+			clean = append(clean, kv)
 		}
-		clean = append(clean, kv)
 	}
 	return clean
 }
 
 func Launch(cmd *exec.Cmd) (*Child, error) {
+	return LaunchWithLayer(cmd, "")
+}
+
+// LaunchWithLayer adds only explicitly inherited pipe handles for the
+// process-local Vulkan layer. Never inherit a caller-supplied channel.
+func LaunchWithLayer(cmd *exec.Cmd, handles string) (*Child, error) {
 	cmd.Env = ChildEnv(cmd.Environ())
+	if handles != "" {
+		cmd.Env = append(cmd.Env, "VOODOO_VK_PIPES="+handles)
+	}
 	if cmd.Stderr == nil {
 		cmd.Stderr = os.Stderr
 	}

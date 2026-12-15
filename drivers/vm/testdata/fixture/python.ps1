@@ -5,7 +5,7 @@ if ($dir -ne $PSScriptRoot -and !$dir.StartsWith($PSScriptRoot + '\', [StringCom
     throw 'Output must be inside the VM fixture directory'
 }
 $bin = 'C:\msys64\ucrt64\bin'
-$py = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python314'
+$py = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Python\Python314'
 foreach ($file in 'python.exe','include\Python.h','python314.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $py $file))) { throw "Missing $py\$file" }
 }

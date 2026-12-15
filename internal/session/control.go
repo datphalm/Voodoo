@@ -119,6 +119,21 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 		return target.UndoResult{AppID: w.session.AppID, Isolated: w.session.Isolated, CDPRestoredPages: n}, err
 	case "undo.mod":
 		return h.undoMod(ctx, r.Target, r.Name)
+	case "undo.handle":
+		w := h.work["local"]
+		if w == nil || r.Target != "local" || !IsUndoHandle(r.Name) {
+			return nil, errDriverHandle
+		}
+		mod := w.driverMods[r.Name]
+		if mod == nil || w.vdp[mod.provider] != mod.client {
+			return nil, errDriverHandle
+		}
+		select {
+		case <-mod.client.Done():
+			return nil, errDriverHandle
+		default:
+		}
+		return h.undoMod(ctx, w.id, mod.id)
 	case "targets":
 		return h.targets(), nil
 	}
@@ -207,6 +222,10 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 		return e, err
 	case "vdp.connect", "vdp.list", "vdp.disconnect":
 		return w.driverCommand(ctx, op, r)
+	case "driver.apply":
+		return w.applyLocalDriver(ctx, r)
+	case "native.tool":
+		return w.nativeTool(ctx, r)
 	case "native.apply":
 		return w.applyNative(ctx, r)
 	case "uia.commands":
@@ -351,12 +370,13 @@ type DriverRequest struct {
 	Hello   vdp.Hello `json:"hello,omitzero"`
 }
 
+func (w *workspace) driverWatched(id string) bool {
+	return w.history != nil && slices.ContainsFunc(w.historyScope.Cells, func(cell graph.CellRef) bool {
+		return strings.HasPrefix(string(cell.Node), id+"/")
+	})
+}
+
 func (w *workspace) driverCommand(ctx context.Context, op string, r Request) (any, error) {
-	watched := func(id string) bool {
-		return w.history != nil && slices.ContainsFunc(w.historyScope.Cells, func(cell graph.CellRef) bool {
-			return strings.HasPrefix(string(cell.Node), id+"/")
-		})
-	}
 	switch op {
 	case "vdp.connect":
 		if len(w.vdp) >= 16 {
@@ -368,10 +388,19 @@ func (w *workspace) driverCommand(ctx context.Context, op string, r Request) (an
 		}
 		var c *vdp.Client
 		var err error
+		var scanner bool
 		switch {
 		case d.Pipe != "" && d.Command == "":
 			c, err = vdp.DialPipe(ctx, d.Pipe, d.Hello)
 		case d.Command != "" && d.Pipe == "":
+			// Only the pinned native driver in the host's installation may
+			// service scanner tools. A self-asserted provider ID is insufficient.
+			if w.id == "local" && len(d.Args) == 0 && isNativeCommand(d.Command) {
+				if path, release, e := trustedDriver("native", "native"); e == nil {
+					defer release()
+					scanner = d.Command == path
+				}
+			}
 			c, err = vdp.StartOwned(ctx, journal.Default(), d.Command, d.Args...)
 		default:
 			return nil, errors.New("select one stdio command or named pipe")
@@ -379,47 +408,21 @@ func (w *workspace) driverCommand(ctx context.Context, op string, r Request) (an
 		if err != nil {
 			return nil, err
 		}
-		if c.ID() == "uia" || c.ID() == "cdp" || c.ID() == "registry" {
-			c.Close()
-			return nil, errors.New("driver returned a reserved provider ID")
-		}
-		if watched(c.ID()) {
-			c.Close()
-			return nil, errors.New("driver identity belongs to active branch history, undo the session first")
-		}
-		if d.Pipe != "" {
-			if err := w.track(ctx, "pipe/"+c.ID()); err != nil {
-				c.Close()
-				return nil, err
-			}
-		}
-		if err := w.graph.Register(c); err != nil {
-			_ = w.discharge("pipe/" + c.ID())
-			c.Close()
+		if err := w.registerDriver(ctx, c, d.Pipe != ""); err != nil {
 			return nil, err
 		}
-		w.vdp[c.ID()] = c
-		w.host.wg.Go(func() {
-			select {
-			case <-w.ctx.Done():
-				return
-			case <-c.Done():
-			}
-			w.host.mu.Lock()
-			defer w.host.mu.Unlock()
-			if w.vdp[c.ID()] == c && w.ctx.Err() == nil {
-				_ = w.disconnect(c.ID())
-			}
-		})
+		if scanner && c.ID() == "native" {
+			w.scanner = nativeScanner{client: c}
+		}
 		return c.Welcome(), nil
 	case "vdp.disconnect":
 		if w.vdp[r.Name] == nil {
 			return nil, errors.New("driver not connected")
 		}
-		if watched(r.Name) {
+		if w.driverWatched(r.Name) {
 			return nil, errors.New("driver is watched by active branch history, undo the session first")
 		}
-		return map[string]string{"disconnected": r.Name}, w.disconnect(r.Name)
+		return map[string]string{"disconnected": r.Name}, w.releaseDriver(w.vdp[r.Name])
 	}
 	out := make([]vdp.Welcome, 0, len(w.vdp))
 	for _, id := range slices.Sorted(maps.Keys(w.vdp)) {
@@ -428,7 +431,57 @@ func (w *workspace) driverCommand(ctx context.Context, op string, r Request) (an
 	return out, nil
 }
 
+// registerDriver takes ownership of c, including on failure.
+func (w *workspace) registerDriver(ctx context.Context, c *vdp.Client, pipe bool) error {
+	id := c.ID()
+	if id == "uia" || id == "cdp" || id == "registry" || w.vdp[id] != nil {
+		return errors.Join(errors.New("reserved or duplicate provider ID"), c.Close())
+	}
+	if w.driverWatched(id) {
+		return errors.Join(errors.New("driver identity belongs to active branch history, undo the session first"), c.Close())
+	}
+	if pipe {
+		if err := w.track(ctx, "pipe/"+id); err != nil {
+			return errors.Join(err, c.Close())
+		}
+	}
+	if err := w.graph.Register(c); err != nil {
+		if pipe {
+			err = errors.Join(err, w.discharge("pipe/"+id))
+		}
+		return errors.Join(err, c.Close())
+	}
+	w.vdp[id] = c
+	w.host.wg.Go(func() {
+		select {
+		case <-w.ctx.Done():
+			return
+		case <-c.Done():
+		}
+		w.host.mu.Lock()
+		defer w.host.mu.Unlock()
+		if w.vdp[id] == c && w.ctx.Err() == nil {
+			if err := w.releaseDriver(c); err != nil {
+				w.report(err)
+			}
+		}
+	})
+	return nil
+}
+
+func (w *workspace) releaseDriver(c *vdp.Client) error {
+	for _, mod := range w.driverMods {
+		if mod.client == c {
+			return w.mods.UndoMod(mod.id)
+		}
+	}
+	return w.disconnect(c.ID())
+}
+
 func (w *workspace) disconnect(id string) error {
+	if id == "native" {
+		w.scanner = nativeScanner{}
+	}
 	delete(w.vdp, id)
 	return errors.Join(w.graph.Unregister(id), w.discharge("pipe/"+id))
 }
@@ -455,6 +508,11 @@ func (h *host) undoMod(ctx context.Context, key, id string) (any, error) {
 		if w.packages[id] == nil {
 			if !slices.ContainsFunc(w.mods.Mods(), func(m runtime.ModMeta) bool { return m.ID == id }) {
 				continue
+			}
+			for _, mod := range w.driverMods {
+				if mod.id == id && w.driverWatched(mod.provider) {
+					return nil, errors.New("driver is watched by active branch history, undo the session first")
+				}
 			}
 			if err := w.mods.UndoMod(id); err != nil {
 				return nil, err

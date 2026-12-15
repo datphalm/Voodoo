@@ -75,6 +75,8 @@ type workspace struct {
 	credentials   map[string]string
 	installSource uintptr
 	vdp           map[string]*vdp.Client
+	driverMods    map[string]*driverMod // opaque handle to local installation, guarded by host.mu
+	scanner       nativeScanner
 	gateway       *expose.Server
 	tape          *replay.Server
 	room          *relay.Server
@@ -134,7 +136,7 @@ func (h *host) bus() {
 		case <-h.ctx.Done():
 			return
 		case msg := <-h.events:
-			e := msg.event
+			e := sidecar.SanitizeDriverEvent(msg.event)
 			if s := h.studio.Load(); s != nil {
 				s.Publish(studio.Event{Kind: "bus", Target: msg.target, Name: e.Topic, Data: e.Data})
 			}
@@ -262,10 +264,10 @@ func (h *host) workspace(key string) (*workspace, error) {
 		if w.ctx.Err() != nil {
 			return
 		}
-		// Keep the structured event for projection. Legacy bus peers receive
-		// only a change notification, never another page's graph or cells.
-		summary := raw(map[string]uint64{"sequence": w.record(e)})
-		h.sc.Publish(e.Topic, w.id, summary)
+		// Legacy peers receive only the sequence. The same restricted
+		// projection serves Studio and peers opting into driver events.
+		sequence := w.record(sidecar.SanitizeDriverEvent(e))
+		summary := h.sc.PublishDriverEvent(w.id, e, sequence)
 		if s := h.studio.Load(); s != nil {
 			s.Publish(studio.Event{Kind: "bus", Target: w.id, Name: e.Topic, Data: summary})
 		}

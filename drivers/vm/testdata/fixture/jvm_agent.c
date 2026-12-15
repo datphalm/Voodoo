@@ -1,5 +1,5 @@
-// On-load agent for the two classes compiled from Fixture.java. This library
-// has no attach entry point and accepts no class, field, or address arguments.
+// On-load agent for the bundled fixture or one approved Counter class.
+// No attach entry point, user-selected fields or memory addresses.
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +8,7 @@
 
 static jvmtiEnv *ti;
 static jfieldID level_id, score_id;
+static int external;
 static jint class_count, jvmti_version;
 static const jlong player_tag = 0x56445031;
 static atomic_int gc_events;
@@ -90,7 +91,8 @@ static jint JNICALL tag_instance(jlong class_tag, jlong size, jlong *tag, jint l
     return JVMTI_VISIT_OBJECTS;
 }
 
-JNIEXPORT void JNICALL Java_Fixture_discover(JNIEnv *env, jclass root, jclass player) {
+JNIEXPORT void JNICALL Java_Fixture_discover(JNIEnv *env, jclass bridge, jclass player,
+                                            jboolean launched) {
     if (!ti || level_id || score_id || (*env)->EnsureLocalCapacity(env, 4096) < 0) {
         fail(env, "invalid JVMTI discovery state");
         return;
@@ -100,11 +102,13 @@ JNIEXPORT void JNICALL Java_Fixture_discover(JNIEnv *env, jclass root, jclass pl
         fail(env, "GetLoadedClasses failed");
         return;
     }
+    external = launched == JNI_TRUE;
+    jclass root = external ? player : bridge;
     for (jint i = 0; i < class_count; ++i) {
         if ((*env)->IsSameObject(env, root, classes[i]))
-            level_id = find_int(classes[i], "LFixture;", "level", 1);
+            level_id = find_int(classes[i], external ? "LCounter;" : "LFixture;", "level", 1);
         if ((*env)->IsSameObject(env, player, classes[i]))
-            score_id = find_int(classes[i], "LFixture$Player;", "score", 0);
+            score_id = find_int(classes[i], external ? "LCounter;" : "LFixture$Player;", "score", 0);
         (*env)->DeleteLocalRef(env, classes[i]);
     }
     release(classes);
@@ -112,7 +116,7 @@ JNIEXPORT void JNICALL Java_Fixture_discover(JNIEnv *env, jclass root, jclass pl
         fail(env, "fixture classes or int fields missing");
         return;
     }
-    // Restrict the VM's heap iterator to the one final Player class.
+    // The target contract permits precisely one instance of this type.
     jvmtiHeapCallbacks callbacks = {0};
     callbacks.heap_iteration_callback = tag_instance;
     jint matches = 0;
@@ -120,7 +124,7 @@ JNIEXPORT void JNICALL Java_Fixture_discover(JNIEnv *env, jclass root, jclass pl
         fail(env, "expected exactly one player on the heap");
 }
 
-JNIEXPORT jlongArray JNICALL Java_Fixture_inspect(JNIEnv *env, jclass root, jobject live,
+JNIEXPORT jlongArray JNICALL Java_Fixture_inspect(JNIEnv *env, jclass bridge, jobject live,
                                                   jint operation, jint value) {
     if (!ti || !level_id || !score_id || operation < 0 || operation > 2) {
         fail(env, "invalid JVM fixture transaction");
@@ -142,6 +146,8 @@ JNIEXPORT jlongArray JNICALL Java_Fixture_inspect(JNIEnv *env, jclass root, jobj
         return NULL;
     }
 
+    jclass root = external ? (*env)->GetObjectClass(env, player) : bridge;
+    if (!root) return NULL;
     jlongArray result = (*env)->NewLongArray(env, 7);
     if (!result) return NULL;
     if (operation == 1) (*env)->SetStaticIntField(env, root, level_id, value);

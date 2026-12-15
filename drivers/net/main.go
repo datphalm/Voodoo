@@ -4,10 +4,12 @@ package main
 
 import (
 	"errors"
+	"flag"
+	"fmt"
 	"os"
 	"slices"
 
-	kit "voodoo/.swarm/waves/driverkit"
+	kit "voodoo/drivers/internal/driverkit"
 	sdk "voodoo/sdk/vdp/go"
 )
 
@@ -21,10 +23,13 @@ type network struct {
 var recipe = kit.Recipe{ID: "net-loopback", Driver: "net", Node: "loopback", Action: "recipe.apply"}
 
 func main() {
-	if len(os.Args) != 1 {
+	launch := kit.LaunchFlags()
+	flag.Parse()
+	if flag.NArg() != 0 || launch.Validate() != nil {
+		fmt.Fprintln(os.Stderr, "launch requires an approved host executable and its SHA-256")
 		os.Exit(2)
 	}
-	kit.Main("net", &network{rules: []Rule{}, tracing: true, trace: []object{}}, true)
+	kit.Main("net", &network{loop: loopback{host: launch}, rules: []Rule{}, tracing: true, trace: []object{}}, true)
 }
 
 func (d *network) Close() error {

@@ -21,7 +21,7 @@ const (
 )
 
 func WriteLock(dir string) error {
-	data, err := lockData(dir)
+	data, err := lockData(dir, "")
 	if err != nil {
 		return err
 	}
@@ -29,6 +29,13 @@ func WriteLock(dir string) error {
 }
 
 func VerifyLock(dir string) error {
+	return VerifyManifestLock(dir, "")
+}
+
+// VerifyManifestLock additionally binds a previously read mod.toml to the
+// same directory snapshot checked against voodoo.lock. An empty digest
+// checks only the on-disk package, as in VerifyLock.
+func VerifyManifestLock(dir, manifestSHA256 string) error {
 	f, err := os.OpenInRoot(dir, lockName)
 	if err != nil {
 		return err
@@ -45,7 +52,7 @@ func VerifyLock(dir string) error {
 	if err != nil {
 		return err
 	}
-	want, err := lockData(dir)
+	want, err := lockData(dir, manifestSHA256)
 	if err != nil {
 		return err
 	}
@@ -57,7 +64,7 @@ func VerifyLock(dir string) error {
 	return nil
 }
 
-func lockData(dir string) ([]byte, error) {
+func lockData(dir, manifestSHA256 string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -114,6 +121,9 @@ func lockData(dir string) ([]byte, error) {
 	}
 	if _, ok := lock.Files["mod.toml"]; !ok {
 		return nil, errors.New("mod.toml required for lock")
+	}
+	if manifestSHA256 != "" && lock.Files["mod.toml"] != manifestSHA256 {
+		return nil, errors.New("mod.toml changed during lock verification")
 	}
 	data, err := json.Marshal(lock)
 	if err != nil {

@@ -151,10 +151,22 @@ func (c *counter) Close() error {
 
 func run() error {
 	pipe := flag.String("pipe", "", "VDP named pipe (default stdio)")
+	checkEnv := flag.String("check-env", "", "verify child ownership and credential isolation")
 	flag.Parse()
 	h, err := vdp.SessionFromEnv()
 	if err != nil {
 		return err
+	}
+	if *checkEnv != "" {
+		for _, name := range []string{"VOODOO_RELAY_TOKEN", "VOODOO_SIDECAR_TOKEN", "VOODOO_DRIVER_DIR"} {
+			if _, ok := os.LookupEnv(name); ok {
+				return errors.New("inherited host configuration")
+			}
+		}
+		if h.Session == "parent" || h.Token == "parent-secret-credential" ||
+			(os.Getenv("VOODOO_VDP_OWNED") == "1") != (*checkEnv == "owned") {
+			return errors.New("inherited session or wrong ownership")
+		}
 	}
 	c := &counter{receipts: make(map[string]int64), watchers: make(map[chan graph.Event]graph.Subscription)}
 	var caps []vdp.Capability

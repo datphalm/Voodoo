@@ -104,7 +104,7 @@ func Contract(t *testing.T, exe string, args []string, id, node, name string, ch
 			check(out, "3", 0)
 			empty(out)
 		}
-		if id == "native" || id == "net" {
+		if id == "native" || id == "net" || id == "gfx" || id == "vm" {
 			var sub strings.Builder
 			sub.WriteString(hello)
 			var codes []int

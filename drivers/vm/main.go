@@ -5,13 +5,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	kit "voodoo/.swarm/waves/driverkit"
+	kit "voodoo/drivers/internal/driverkit"
 	sdk "voodoo/sdk/vdp/go"
 )
 
@@ -20,19 +21,29 @@ type object = kit.Object
 type vmDriver struct {
 	backend string
 	child   *kit.Child
+	target  *kit.LaunchOptions
 }
 
 func main() {
 	selected := flag.String("backend", "jvm", "jvm, python, dotnet, unreal or unity")
+	target := kit.LaunchFlags()
 	flag.Parse()
 	if flag.NArg() != 0 || !slices.Contains([]string{"jvm", "python", "dotnet", "unreal", "unity"}, *selected) {
 		os.Exit(2)
 	}
-	kit.Main("vm", &vmDriver{backend: *selected}, false)
+	if err := target.Validate(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if target.Enabled() && *selected != "jvm" && *selected != "python" {
+		fmt.Fprintln(os.Stderr, "external launch requires jvm or python")
+		os.Exit(2)
+	}
+	kit.Main("vm", &vmDriver{backend: *selected, target: target}, true)
 }
 
 func (d *vmDriver) managed() bool { return d.backend != "unreal" && d.backend != "unity" }
-func (d *vmDriver) Close() error  { return d.child.Close() }
+func (d *vmDriver) Close() error  { return errors.Join(d.child.Close(), d.target.Close()) }
 
 func (d *vmDriver) launch() error {
 	dir, err := kit.FixtureDir()
@@ -45,7 +56,11 @@ func (d *vmDriver) launch() error {
 		cmd = exec.Command(filepath.Join(os.Getenv("JAVA_HOME"), "bin", "java.exe"),
 			"-agentpath:"+filepath.Join(dir, "jvm-agent.dll"), "-cp", dir, "Fixture")
 	case "python":
-		cmd = exec.Command(filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Python", "Python314", "python.exe"),
+		python, err := python314()
+		if err != nil {
+			return err
+		}
+		cmd = exec.Command(python,
 			"-I", "-B", "-S", filepath.Join(dir, "python_fixture.py"))
 	case "dotnet":
 		cmd = exec.Command(filepath.Join(os.Getenv("ProgramFiles"), "dotnet", "dotnet.exe"), filepath.Join(dir, "dotnet-fixture.dll"))
@@ -57,19 +72,46 @@ func (d *vmDriver) launch() error {
 	if !filepath.IsAbs(cmd.Path) {
 		return fmt.Errorf("missing runtime path for %s", d.backend)
 	}
-	cmd.Dir = dir
-	// Inherited injection and startup flags must not add agents or profilers
-	// to the disposable runtimes. Credentials are filtered by Launch.
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(kv string) bool {
-		key, _, _ := strings.Cut(kv, "=")
-		switch strings.ToUpper(key) {
-		case "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "DOTNET_STARTUP_HOOKS", "CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING", "DOTNET_ENABLE_PROFILING":
-			return true
+	if d.target.Enabled() {
+		name := "Counter.class"
+		assets := []string{"Fixture.class", "Fixture$Player.class", "jvm-agent.dll"}
+		if d.backend == "python" {
+			name = "counter.py"
+			assets = []string{"python_fixture.py", "python-adapter.dll"}
+		} else if d.backend != "jvm" {
+			return sdk.Invalid
 		}
-		return false
-	})
+		path, err := d.target.Pin(filepath.Ext(name))
+		if err != nil {
+			return err
+		}
+		if filepath.Base(path) != name {
+			return errors.Join(fmt.Errorf("expected %s", name), d.target.Close())
+		}
+		if err := d.target.PinCompanions(dir, assets...); err != nil {
+			return err
+		}
+		// Supply a single approved file to the bridge, never the containing
+		// directory as a classpath or import search root.
+		if d.backend == "jvm" {
+			if err := d.target.PinCompanions(dir, "jvm-agent.dll", "Fixture.class", "Fixture$Player.class"); err != nil {
+				return err
+			}
+			// JDK 17 on Windows converts argv through the system code page.
+			// A file URI preserves Unicode names as escaped UTF-8.
+			path = (&url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(path)}).String()
+		} else if err := d.target.PinCompanions(dir, "python_fixture.py", "python-adapter.dll"); err != nil {
+			return err
+		}
+		cmd.Args = append(cmd.Args, path)
+	}
+	cmd.Dir = dir
+	// Launch excludes inherited agent, profiler and startup hook options.
 	d.child, err = kit.Launch(cmd)
-	return err
+	if err != nil {
+		return errors.Join(err, d.target.Close())
+	}
+	return nil
 }
 
 func (d *vmDriver) inspect(line string) (*tree, error) {
@@ -84,6 +126,12 @@ func (d *vmDriver) inspect(line string) (*tree, error) {
 	}
 	if reply["pid"] != float64(d.child.PID()) {
 		return nil, errors.New("fixture identity changed")
+	}
+	if d.target.Enabled() {
+		evidence, _ := reply["evidence"].(object)
+		if evidence["launch"] != true {
+			return nil, errors.New("missing external VM launch evidence")
+		}
 	}
 	return buildTree(reply, d.backend, d.managed())
 }
@@ -138,7 +186,7 @@ func (d *vmDriver) change(s *kit.Session, f field, v any) (object, error) {
 		}
 		return actual.value, nil
 	}
-	return s.Change(f.node, f.name, func() (any, error) {
+	return s.ChangeEvent(f.node, f.name, "vm.mutate", func() (any, error) {
 		return set(desired)
 	}, func() error {
 		t, err := d.inspect("status")

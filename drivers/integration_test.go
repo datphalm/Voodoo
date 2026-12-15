@@ -1,8 +1,8 @@
 //go:build windows && amd64
 
-// Package integration tests the existing CLI, MCP server and event bus against
+// Package drivers_test tests the existing CLI, MCP server and event bus against
 // all four providers in one private workspace. No installed Sidecar is used.
-package integration
+package drivers_test
 
 import (
 	"bytes"
@@ -23,7 +23,6 @@ import (
 	"github.com/coder/websocket"
 
 	"voodoo/internal/graph"
-	"voodoo/internal/journal"
 	"voodoo/internal/modpkg"
 	"voodoo/internal/session"
 	"voodoo/internal/sidecar"
@@ -51,7 +50,7 @@ func privateDir(t *testing.T, base string) string {
 
 func build(t *testing.T, name, backend string) string {
 	t.Helper()
-	path := filepath.Join("..", "..", "..", "drivers", name)
+	path := name
 	dir := privateDir(t, filepath.Join(path, "testdata", "fixture"))
 	args := []string{"-NoProfile", "-NonInteractive", "-File", "./build.ps1", "-TestRun", filepath.Base(dir)}
 	if backend != "" {
@@ -102,6 +101,8 @@ func isolatedHost(t *testing.T, profile string) *sidecar.Server {
 	return sc
 }
 
+// Both views of each event must agree on workspace ordering. The legacy
+// socket exposes just the sequence, the opt-in socket a fixed metadata set.
 func subscribe(t *testing.T, sc *sidecar.Server) func(string, uint64) {
 	t.Helper()
 	info := sc.Info()
@@ -109,42 +110,61 @@ func subscribe(t *testing.T, sc *sidecar.Server) func(string, uint64) {
 	defer cancel()
 	header := make(http.Header)
 	header.Set("X-Voodoo-Token", info.Token)
-	bus, _, err := websocket.Dial(ctx, info.WSURL+"/ws/bus", &websocket.DialOptions{HTTPHeader: header})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = bus.CloseNow() })
-	for _, topic := range []string{"native.rollback", "net.trace"} {
-		msg, _ := json.Marshal(map[string]string{"type": "subscribe", "topic": topic})
-		if err := bus.Write(ctx, websocket.MessageText, msg); err != nil {
+	topics := []string{"native.rollback", "net.trace", "gfx.swap", "vm.mutate"}
+	var peers []*websocket.Conn
+	for _, suffix := range []string{"", "?driverEvents=1"} {
+		bus, _, err := websocket.Dial(ctx, info.WSURL+"/ws/bus"+suffix, &websocket.DialOptions{HTTPHeader: header})
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	for sc.Status().BusTopics != 2 {
-		select {
-		case <-ctx.Done():
-			t.Fatal("bus subscriptions timed out")
-		case <-time.After(5 * time.Millisecond):
+		t.Cleanup(func() { _ = bus.CloseNow() })
+		peers = append(peers, bus)
+		// The last topic is unique to this peer, so the topic count is a
+		// readiness barrier even when both subscribed to the same events.
+		for _, topic := range append(slices.Clone(topics), "ready"+suffix) {
+			msg, _ := json.Marshal(map[string]string{"type": "subscribe", "topic": topic})
+			if err := bus.Write(ctx, websocket.MessageText, msg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for sc.Status().BusTopics != len(topics)+len(peers) {
+			select {
+			case <-ctx.Done():
+				t.Fatal("bus subscriptions timed out")
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
 	}
 	return func(topic string, sequence uint64) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 		defer cancel()
-		kind, b, err := bus.Read(ctx)
-		if err != nil {
-			t.Fatalf("bus %s: %v", topic, err)
+		for i, bus := range peers {
+			kind, b, err := bus.Read(ctx)
+			if err != nil {
+				t.Fatalf("bus %s: %v", topic, err)
+			}
+			var msg struct {
+				Type, Topic, FromApp, FromID string
+				Data                         map[string]json.RawMessage
+			}
+			if kind != websocket.MessageText || json.Unmarshal(b, &msg) != nil || msg.Type != "event" ||
+				msg.Topic != topic || msg.FromApp != "local" || msg.FromID != "host" ||
+				parse[uint64](t, msg.Data["sequence"]) != sequence {
+				t.Fatalf("unexpected bus event on peer %d, got %q, expected %q #%d", i, msg.Topic, topic, sequence)
+			}
+			if i == 0 {
+				if len(msg.Data) != 1 {
+					t.Fatal("legacy event included more than the sequence")
+				}
+			} else {
+				provider, _, _ := strings.Cut(topic, ".")
+				if len(msg.Data) != 3 || parse[string](t, msg.Data["driver"]) != provider || parse[string](t, msg.Data["event"]) != topic {
+					t.Fatal("structured event leaked payload or omitted its provider or event")
+				}
+			}
 		}
-		var msg struct {
-			Type, Topic, FromApp, FromID string
-			Data                         map[string]uint64
-		}
-		if kind != websocket.MessageText || json.Unmarshal(b, &msg) != nil || msg.Type != "event" ||
-			msg.Topic != topic || msg.FromApp != "local" || msg.FromID != "host" ||
-			len(msg.Data) != 1 || msg.Data["sequence"] != sequence {
-			t.Fatalf("unexpected legacy bus notification for %s, sequence %d, want %d", topic, msg.Data["sequence"], sequence)
-		}
-		t.Logf("bus %s sequence %d, only the sequence on the legacy socket", topic, sequence)
+		t.Logf("bus %s sequence %d, legacy and opt-in metadata verified", topic, sequence)
 	}
 }
 
@@ -213,9 +233,23 @@ func checkMCP(t *testing.T, run func(string, ...string) []byte, ids []string, no
 			if !slices.ContainsFunc(result, func(n graph.Node) bool { return n.ID == nodes[id] && n.Provider == id && n.Kind == graph.VDP }) {
 				t.Fatalf("MCP missing %s", nodes[id])
 			}
+			redacted := map[string][]string{
+				"native": {"address"},
+				"net":    {"trace", "rules", "server", "clients"},
+				"vm":     {"evidence"},
+			}
 			for _, n := range result {
 				if n.Provider != id || !strings.HasPrefix(string(n.ID), id+"/") {
 					t.Fatalf("provider scope escaped for %s", id)
+				}
+				if n.ID == nodes[id] {
+					for _, name := range redacted[id] {
+						if !slices.ContainsFunc(n.Cells, func(cell graph.StateCell) bool {
+							return cell.Name == name && string(cell.Value) == `"[redacted]"`
+						}) {
+							t.Fatalf("MCP did not redact %s.%s", n.ID, name)
+						}
+					}
 				}
 				if n.ID == "native/fixture" {
 					for _, name := range []string{"scan", "scan.verify", "recipe.export"} {
@@ -256,14 +290,20 @@ func pin(t *testing.T, pid uint32) func() {
 	}
 }
 
-func TestIsolatedHost(t *testing.T) {
-	t.Setenv("GOPROXY", "off")
-	profile := privateDir(t, ".")
+func compileCLI(t *testing.T, profile string) string {
+	t.Helper()
 	cli := filepath.Join(profile, "voodoo.exe")
-	compile := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-o", cli, "../../../cmd/voodoo")
+	compile := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-o", cli, "../cmd/voodoo")
 	if b, err := compile.CombinedOutput(); err != nil {
 		t.Fatalf("building CLI: %v\n%s", err, b)
 	}
+	return cli
+}
+
+func TestIsolatedHost(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	profile := privateDir(t, ".")
+	cli := compileCLI(t, profile)
 	ids := []string{"gfx", "native", "net", "vm"}
 	backends := map[string]string{"gfx": "dx11", "vm": "jvm"}
 	nodes := map[string]graph.NodeID{"gfx": "gfx/pipeline", "native": "native/fixture", "net": "net/loopback", "vm": "vm/root"}
@@ -273,24 +313,10 @@ func TestIsolatedHost(t *testing.T) {
 	}
 	sc := isolatedHost(t, profile)
 	info := sc.Info()
+	h := hostCLI{cli, info}
 	run := func(input string, args ...string) []byte {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, cli, args...)
-		cmd.Stdin = strings.NewReader(input)
-		var log bytes.Buffer
-		cmd.Stderr = &log
-		out, err := cmd.Output()
-		for _, secret := range []string{info.Token, info.ControlToken} {
-			if bytes.Contains(out, []byte(secret)) || bytes.Contains(log.Bytes(), []byte(secret)) {
-				t.Fatal("private credential leaked")
-			}
-		}
-		if err != nil {
-			t.Fatalf("CLI %s: %v %s", args[0], err, log.String())
-		}
-		return out
+		return h.command(t, input, true, args...)
 	}
 	call := func(op string, r session.Request) json.RawMessage {
 		t.Helper()
@@ -325,25 +351,8 @@ func TestIsolatedHost(t *testing.T) {
 	}
 	checkProviders(t, run("", "vdp", "list", "--json"), ids)
 	var exited []func()
-	claims := func(want int) []journal.ResourceClaim {
-		t.Helper()
-		wal := journal.Default()
-		if err := wal.Verify(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		pending, err := wal.Pending(t.Context())
-		if err != nil || len(pending) != want {
-			t.Fatalf("want %d driver claims, got %d: %v", want, len(pending), err)
-		}
-		for _, c := range pending {
-			if c.Kind != "driver" || c.PID < 2 || c.Identity == "" {
-				t.Fatal("invalid driver ownership")
-			}
-		}
-		return pending
-	}
 	track := func() {
-		for _, claim := range claims(4) {
+		for _, claim := range driverClaims(t, 4) {
 			exited = append(exited, pin(t, uint32(claim.PID)))
 		}
 		for _, id := range ids {
@@ -368,6 +377,9 @@ func TestIsolatedHost(t *testing.T) {
 	}
 	track()
 	checkMCP(t, run, ids, nodes)
+	// This manually connected test copy is not in the trusted installation.
+	// The handshake name alone must not grant the scanner capability.
+	h.tool(t, "verify_score", map[string]any{}, false)
 	for _, edit := range []struct {
 		node                graph.NodeID
 		name, before, after string
@@ -384,6 +396,12 @@ func TestIsolatedHost(t *testing.T) {
 		result := parse[graph.Effect](t, run("", "graph", "write", string(edit.node), edit.name, "--expected", "0", "--value", edit.after, "--json"))
 		if result.UndoID != "" || string(result.Value) != edit.after {
 			t.Fatalf("unexpected CLI write effect %s", edit.node)
+		}
+		switch edit.node {
+		case "vm/player":
+			expectBus("vm.mutate", 1)
+		case "gfx/pipeline":
+			expectBus("gfx.swap", 2)
 		}
 		req := session.Request{Node: edit.node, Name: edit.name, Expected: &old.Revision, Value: old.Value}
 		if _, err := sidecar.Call(t.Context(), &info, "graph.write", req); err == nil {
@@ -406,7 +424,7 @@ func TestIsolatedHost(t *testing.T) {
 	if !fault.Recovered || !fault.BytesRestored || string(read(nodes["native"], "value").Value) != "42" {
 		t.Fatal("failed live recovery")
 	}
-	expectBus("native.rollback", 1)
+	expectBus("native.rollback", 3)
 	// Leave a scaled clock and paused sampler on the undo stack alongside
 	// the live code edit. This is the same session that the CLI will close.
 	run("", "graph", "write", "native/fixture", "scale", "--expected", "0", "--value", "4", "--json")
@@ -438,7 +456,7 @@ func TestIsolatedHost(t *testing.T) {
 		if !r.Changed || r.Sent != "{\"message\":\"world\"}" || r.Sent != r.Received {
 			t.Fatal("transform mismatch")
 		}
-		expectBus("net.trace", uint64(2+i))
+		expectBus("net.trace", uint64(4+i))
 	}
 	// Save the actual CLI responses before releasing every session. No
 	// executable or argument is taken from the serialized manifest.
@@ -460,10 +478,10 @@ func TestIsolatedHost(t *testing.T) {
 	}
 	run("", "vdp", "disconnect", "gfx", "--json")
 	checkProviders(t, call("vdp.list", session.Request{}), ids[1:])
-	claims(3)
+	driverClaims(t, 3)
 	run("", "undo", "local", "--json")
 	checkProviders(t, call("vdp.list", session.Request{}), nil)
-	claims(0)
+	driverClaims(t, 0)
 	for _, check := range exited {
 		check()
 	}
@@ -472,8 +490,8 @@ func TestIsolatedHost(t *testing.T) {
 	}
 	t.Log("CLI disconnect and undo local closed all four providers and eight fixture processes, WAL claims 4 -> 3 -> 0")
 
-	// The frozen 'apply local' is a window-only entry point. The public
-	// graph.invoke path accepts the same saved document on a fresh provider.
+	// Keep the lower-level graph replay path covered independently of the
+	// CLI manifest installation and opaque rollback tests.
 	exited = nil
 	for _, id := range ids {
 		connect(id)
@@ -490,6 +508,12 @@ func TestIsolatedHost(t *testing.T) {
 		}
 		args, _ := json.Marshal(map[string]string{"toml": string(doc)})
 		invoke(nodes[id], "recipe.apply", string(args))
+		switch id {
+		case "gfx":
+			expectBus("gfx.swap", 1)
+		case "vm":
+			expectBus("vm.mutate", 2)
+		}
 	}
 	if string(read(nodes["native"], "score").Value) != "301" || string(read("vm/player", "score").Value) != "302" ||
 		string(read(nodes["gfx"], "pixel").Value) != "[0,255,0,255]" {
@@ -505,10 +529,10 @@ func TestIsolatedHost(t *testing.T) {
 	}
 	// 'undo local' destroys the old workspace. The bus socket survives, but
 	// the sequence belongs to the newly created workspace.
-	expectBus("net.trace", 1)
+	expectBus("net.trace", 3)
 	run("", "undo", "local", "--json")
 	checkProviders(t, call("vdp.list", session.Request{}), nil)
-	claims(0)
+	driverClaims(t, 0)
 	for _, check := range exited {
 		check()
 	}

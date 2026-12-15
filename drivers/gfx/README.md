@@ -4,9 +4,9 @@ Each session owns one renderer. Build and run from the checkout root in PowerShe
 
 ```powershell
 & ./drivers/gfx/build.ps1
-go run -mod=readonly ./.swarm/waves/demo gfx dx11
-go run -mod=readonly ./.swarm/waves/demo gfx vulkan
-go run -mod=readonly ./.swarm/waves/demo gfx opengl
+go run -mod=readonly ./examples/drivers/demo gfx dx11
+go run -mod=readonly ./examples/drivers/demo gfx vulkan
+go run -mod=readonly ./examples/drivers/demo gfx opengl
 go test -mod=readonly -count=1 -v ./drivers/gfx
 ```
 
@@ -19,6 +19,8 @@ The local node `pipeline` exposes `backend`, `pid`, `pixel`, `frames`, `shaderId
 | dx11 | Hidden WARP swapchain, D3DCompile main ps_5_0, PS and rasterizer COM references | Draw and DrawIndexed, staging texture before Present, device status and final reference count |
 | vulkan | Process-scoped VK_LAYER_VOODOO_live, glslc via stdin, fragment SPIR-V 1.0 with output location 0 | Device-local offscreen target, transfer readback, layer counts for creation, binding and destruction |
 | opengl | WGL 3.3 core context, linked fragment program, polygon mode | RGBA8 framebuffer, glReadPixels and program release checks |
+
+For DX11, `-backend dx11 -launch <absolute-host.exe> -allow-sha256 <reviewed-host-digest>` runs the same renderer in the separately compiled [extension host](../../examples/drivers/targets/host.cpp). That host explicitly loads `voodoo-gfx-dx11-rt.dll` from the driver bundle. The extension owns its own WARP device, hidden window and pipeline. Commands and readback travel on private inherited pipes. The host must support this plug-in interface.
 
 For `action.invoke`, target `pipeline`. Both `shader.push` and `recipe.export` take `{"source":"..."}`. Shader push returns an undo receipt. Export returns a schema-3 mod.toml with the chosen backend and source. Send the document to `recipe.apply` as `{"toml":"..."}`. The rule engine can invoke the same action directly with its source object. Treat shader code as trusted. The fixture accepts a self-contained fragment shader up to 16 KiB, with an optional version line, no additional preprocessor directives and no external descriptors. Export enforces the frozen 64 KiB limit after escaping. Compilation occurs when applying a shader. An invalid compilation leaves the prior shader and receipts intact.
 

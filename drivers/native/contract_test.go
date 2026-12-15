@@ -5,7 +5,7 @@ package main
 import (
 	"testing"
 
-	"voodoo/.swarm/waves/driverkit/verify"
+	"voodoo/drivers/internal/driverkit/verify"
 )
 
 func TestNativeContract(t *testing.T) {

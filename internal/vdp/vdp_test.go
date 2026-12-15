@@ -25,6 +25,33 @@ func TestExternalDriver(t *testing.T) {
 	if b, err := exec.CommandContext(t.Context(), "go", "build", "-o", exe, "./testdata/driver").CombinedOutput(); err != nil {
 		t.Fatalf("build driver: %v: %s", err, b)
 	}
+	t.Run("child-authority", func(t *testing.T) {
+		for _, key := range []string{"VOODOO_SIDECAR_TOKEN", "VOODOO_RELAY_TOKEN", "VOODOO_DRIVER_DIR"} {
+			t.Setenv(key, "parent-only")
+		}
+		t.Setenv(envSession, "parent")
+		t.Setenv(envToken, "parent-secret-credential")
+		t.Setenv("VOODOO_VDP_OWNED", "1")
+		c, err := Start(t.Context(), exe, "--check-env=unowned")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = c.Close(); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("VOODOO_VDP_OWNED", "0")
+		wal := journal.WALStore{Dir: t.TempDir()}
+		c, err = StartOwned(t.Context(), wal, exe, "--check-env=owned")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = c.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if claims, err := wal.Pending(t.Context()); err != nil || len(claims) != 0 {
+			t.Fatal("orphaned driver", err)
+		}
+	})
 	t.Run("disconnect-grace", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()

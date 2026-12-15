@@ -4,11 +4,11 @@ From the checkout root on Windows x64 with Go 1.27 and MSYS2 UCRT64 installed, r
 
 ```powershell
 & ./drivers/native/build.ps1
-go run -mod=readonly ./.swarm/waves/demo native
+go run -mod=readonly ./examples/drivers/demo native
 go test -mod=readonly -count=1 -v ./drivers/native
 ```
 
-Keep `voodoo-driver-native.exe` beside its `testdata/fixture/native-fixture.exe` tree. The Go driver starts this single child on demand after VDP authentication. The child has no address, bytecode, process or window selection API. It uses inherited private pipes. The shared Go session and process helpers live under [.swarm/waves/driverkit](../../.swarm/waves/driverkit).
+Keep `voodoo-driver-native.exe` beside its `testdata/fixture/native-fixture.exe` tree. The Go driver starts this single child on demand after VDP authentication. The child has no address, bytecode, process or window selection API. It uses inherited private pipes. The shared Go session and process helpers live under [drivers/internal/driverkit](../internal/driverkit).
 
 The local node is `fixture`, scoped to `native/fixture` in the host registry. Use `state.write` with the revision returned by `state.read`. Keep undo receipts in reverse order. Explicit rollback and disconnect restore pending properties.
 
@@ -31,6 +31,10 @@ The local node is `fixture`, scoped to `native/fixture` in the host registry. Us
 | recipe.apply | `{"toml":"..."}` or the manifest's pattern and score | Recheck the signature and return a score receipt. |
 
 Input deliveries and elapsed time cannot be undone. The timer wrappers affect only this fixture. Closing it destroys the window and sampling thread. The exception handler accepts only the two known fault sites on the owner thread. The command thread is the sole caller of the aligned leaf. Flushed preimages for the leaf and score are private delete-on-close files. The associated memory ceases to exist when the child exits. The recipe contains no PID, address or network dependency. Host driver approval and path resolution still apply when installing a manifest outside the demo.
+
+## External score extension
+
+The separately compiled [extension host](../../examples/drivers/targets/host.cpp) can lend its own signed integer to `voodoo-native-rt.dll`. Pass `-launch <absolute-host.exe> -allow-sha256 <reviewed-host-digest>` to the driver when connecting. The host and extension stay pinned while the child runs. The host loads the extension by its absolute path and calls its exported `run` entry point over inherited pipes. The graph exposes only `pid`, `handles` and writable `score` in this mode. The host checks that its original score has been restored on exit, including when the pipe closes with an outstanding change. The ordinary fixture retains the scanner, clock, patch and input features.
 
 ## Optional scanner MCP server
 

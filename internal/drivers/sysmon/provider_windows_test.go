@@ -263,16 +263,18 @@ func TestLoopbackAndFocusEvents(t *testing.T) {
 	}
 	nextEvent(t, focus, "bus.sysmon.focus", strconv.FormatBool(focused))
 	for _, endpoint := range [][2]string{{"tcp4", "127.0.0.1:0"}, {"tcp6", "[::1]:0"}} {
-		closePair := pair(t, endpoint[0], endpoint[1])
-		want := strconv.Itoa(base + 2)
-		a := nextEvent(t, state, "state.changed", want)
-		b := nextEvent(t, alerts, "bus.sysmon.connections", want)
-		if a.Node != "tcp" || a.Cell != "connections" || b.Cell != "" || b.Sequence <= a.Sequence {
-			t.Fatal(a, b)
-		}
-		closePair()
-		nextEvent(t, state, "state.changed", strconv.Itoa(base))
-		nextEvent(t, alerts, "bus.sysmon.connections", strconv.Itoa(base))
+		t.Run(endpoint[0], func(t *testing.T) {
+			closePair := pair(t, endpoint[0], endpoint[1])
+			want := strconv.Itoa(base + 2)
+			a := nextEvent(t, state, "state.changed", want)
+			b := nextEvent(t, alerts, "bus.sysmon.connections", want)
+			if a.Node != "tcp" || a.Cell != "connections" || b.Cell != "" || b.Sequence <= a.Sequence {
+				t.Fatal(a, b)
+			}
+			closePair()
+			nextEvent(t, state, "state.changed", strconv.Itoa(base))
+			nextEvent(t, alerts, "bus.sysmon.connections", strconv.Itoa(base))
+		})
 	}
 	cancel()
 	for _, ch := range []<-chan graph.Event{state, alerts, focus} {

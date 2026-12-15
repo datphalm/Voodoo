@@ -43,7 +43,7 @@ func Do(ctx context.Context, op string, r Request) (json.RawMessage, error) {
 			return raw(map[string]bool{"running": false}), nil
 		case "vdp.list", "layer.list", "graft.list", "watch.status":
 			return raw([]any{}), nil
-		case "undo.mod", "undo.target", "vdp.disconnect", "diff.drop", "diff.compare", "watch.stop", "watch.remove", "trace.snapshot", "trace.stop", "shader.undo":
+		case "undo.mod", "undo.handle", "undo.target", "native.tool", "vdp.disconnect", "diff.drop", "diff.compare", "watch.stop", "watch.remove", "trace.snapshot", "trace.stop", "shader.undo":
 			return nil, errors.New("no active session")
 		}
 		if r.Target != "" && r.Target != "local" {
