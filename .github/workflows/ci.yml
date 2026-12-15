@@ -72,6 +72,14 @@ jobs:
           test "$deps" = github.com/coder/websocket
       - name: Run JavaScript tests
         run: node --test
+      - name: Test the Python SDK without site packages
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -B -E -S -m unittest discover -s sdk/vdp/python
+          else
+            python3 -B -E -S -m unittest discover -s sdk/vdp/python
+          fi
       - name: Test installers in temporary directories
         shell: bash
         run: |

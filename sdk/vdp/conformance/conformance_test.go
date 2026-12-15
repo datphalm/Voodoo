@@ -215,16 +215,20 @@ func TestSDKs(t *testing.T) {
 	for _, language := range []string{"Go", "Python", "TypeScript", "Rust", "C++20"} {
 		t.Run(language, func(t *testing.T) {
 			cmd := command(t, language, false)
-			t.Run("wire", func(t *testing.T) { checkWire(t, cmd) })
-			t.Run("bounds", func(t *testing.T) { checkBounds(t, cmd) })
-			t.Run("pipeline", func(t *testing.T) { checkPipeline(t, cmd) })
-			t.Run("receipts", func(t *testing.T) { checkReceipts(t, cmd) })
-			t.Run("registry", func(t *testing.T) { checkRegistry(t, cmd) })
+			checkDriver(t, cmd)
 			if language != "Go" { // Go callbacks run in-process in TestVectors and TestFailedRepliesRestore.
 				t.Run("callbacks", func(t *testing.T) { checkCallbacks(t, command(t, language, true)) })
 			}
 		})
 	}
+}
+
+func checkDriver(t *testing.T, cmd []string) {
+	t.Run("wire", func(t *testing.T) { checkWire(t, cmd) })
+	t.Run("bounds", func(t *testing.T) { checkBounds(t, cmd) })
+	t.Run("pipeline", func(t *testing.T) { checkPipeline(t, cmd) })
+	t.Run("receipts", func(t *testing.T) { checkReceipts(t, cmd) })
+	t.Run("registry", func(t *testing.T) { checkRegistry(t, cmd) })
 }
 
 func runSDK(t *testing.T, cmd []string, input io.Reader, success bool) *bytes.Buffer {

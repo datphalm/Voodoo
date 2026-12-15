@@ -1,5 +1,5 @@
+import { pathToFileURL } from "node:url";
 import { Fault, serve, type Params } from "./vdp.mts";
-
 let power = false, revision = 0;
 const undo: { id: string; before: boolean }[] = [];
 
@@ -8,7 +8,7 @@ function rollback() {
   revision++;
 }
 
-function handle(method: string, p: Params) {
+export function handle(method: string, p: Params) {
   const state = { name: "power", value: power, writable: true, revision };
   const ref = (method === "state.write" ? p.cell : p) as Params;
   const known = ref?.node === "lamp" && ref?.name === "power" && Object.keys(ref).length === 2;
@@ -24,9 +24,8 @@ function handle(method: string, p: Params) {
           Object.keys(p).length === (p.expected === undefined ? 2 : 3) &&
           (p.expected === undefined || p.expected === revision)) {
         if (undo.length >= 4096) throw new Fault(-32000, "rollback journal full");
-        const id = String(revision + 1);
+        const id = String(++revision);
         undo.push({ id, before: power });
-        revision++;
         power = p.value;
         return { undoId: id, value: power };
       }
@@ -43,5 +42,8 @@ function handle(method: string, p: Params) {
   throw new Fault(-32602, "invalid parameters");
 }
 
-serve("demo", ["graph.query", "state.read", "state.write", "rollback"],
-      handle, () => { while (undo.length) rollback(); });
+export const methods = ["graph.query", "state.read", "state.write", "rollback"];
+export function restore() {
+  while (undo.length) rollback();
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) serve("demo", methods, handle, restore);

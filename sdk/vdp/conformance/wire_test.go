@@ -21,11 +21,25 @@ func request(id, method, params string) string {
 
 func response(t *testing.T, r io.Reader, id string, code int) host.Frame {
 	t.Helper()
+	f := readReply(t, r)
+	checkReply(t, f, id, code)
+	return f
+}
+
+func readReply(t *testing.T, r io.Reader) host.Frame {
+	t.Helper()
 	f, err := host.ReadFrame(r)
-	if err != nil || string(f.ID) != id || (f.Error == nil) != (code == 0) || f.Error != nil && f.Error.Code != code {
-		t.Fatalf("want ID %s code %d, got ID %s error %v, read %v", id, code, f.ID, f.Error, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return f
+}
+
+func checkReply(t *testing.T, f host.Frame, id string, code int) {
+	t.Helper()
+	if string(f.ID) != id || (f.Error == nil) != (code == 0) || f.Error != nil && f.Error.Code != code {
+		t.Fatalf("want ID %s code %d, got ID %s error %v", id, code, f.ID, f.Error)
+	}
 }
 
 func checkBounds(t *testing.T, cmd []string) {

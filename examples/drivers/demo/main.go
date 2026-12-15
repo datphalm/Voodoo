@@ -116,12 +116,18 @@ func native(c client) error {
 }
 
 func run(argv []string) (err error) {
+	if len(argv) >= 1 && argv[0] == "--stdio" {
+		if len(argv) > 2 || len(argv) == 2 && argv[1] != "--events" {
+			return errors.New("usage: demo --stdio [--events]")
+		}
+		return serveLamp(os.Stdin, os.Stdout, len(argv) == 2)
+	}
 	mode := "demo"
 	if len(argv) > 0 && (argv[0] == "-export" || argv[0] == "-replay") {
 		mode, argv = argv[0], argv[1:]
 	}
 	if len(argv) < 1 {
-		return errors.New("usage: demo [-export|-replay] native|net|gfx BACKEND|vm BACKEND")
+		return errors.New("usage: demo --stdio or demo [-export|-replay] native|net|gfx BACKEND|vm BACKEND")
 	}
 	name, node := argv[0], "fixture"
 	var options []string

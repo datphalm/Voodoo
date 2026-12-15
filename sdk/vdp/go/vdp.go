@@ -67,13 +67,16 @@ func send(w io.Writer, frame Object) error {
 
 // Emit runs on the handler's goroutine so replies and notifications cannot interleave.
 func Emit(w io.Writer, subscription string, event Object) error {
+	if subscription == "" || len(subscription) > 128 {
+		return Invalid
+	}
 	return send(w, Object{"method": "event.emit", "params": Object{"subscription": subscription, "event": event}})
 }
 
 // Serve calls restore once after authentication, including on EOF or a failed reply.
 // The handler owns receipt storage and reverses outstanding writes in restore.
 func Serve(r io.Reader, w io.Writer, name string, methods []string, handle Handler, restore func() error) (err error) {
-	if handle == nil || restore == nil || name == "" {
+	if r == nil || w == nil || handle == nil || restore == nil || !validCapabilities(name, methods) {
 		return Invalid
 	}
 	// A broken stdout pipe must reach deferred rollback on Unix.
@@ -83,7 +86,7 @@ func Serve(r io.Reader, w io.Writer, name string, methods []string, handle Handl
 		defer signal.Stop(sig)
 	}
 	session, token := os.Getenv("VOODOO_VDP_SESSION"), os.Getenv("VOODOO_VDP_TOKEN")
-	if len(session) == 0 || len(session) > 128 || len(token) < 16 || len(token) > 512 || strings.ContainsAny(session+token, "\r\n") {
+	if !validSession(session, token) {
 		return errors.New("invalid credentials")
 	}
 	caps := make([]Object, 0, len(methods))
@@ -126,11 +129,7 @@ func Serve(r io.Reader, w io.Writer, name string, methods []string, handle Handl
 			result, err = Object{}, restore()
 		default:
 			var p Object
-			var check struct {
-				Expected uint64 `json:"expected"`
-			}
-			if req.Method == "vdp.close" || json.Unmarshal(req.Params, &p) != nil ||
-				req.Method == "state.write" && json.Unmarshal(req.Params, &check) != nil {
+			if req.Method == "vdp.close" || json.Unmarshal(req.Params, &p) != nil || !validRevision(req, p) {
 				code, err = -32602, Invalid
 				break
 			}
