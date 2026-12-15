@@ -45,5 +45,28 @@ Invoke these actions on the local `root` node. Registry clients use `vm/root`.
 | --- | --- | --- |
 | lookup | `{"path":"/root/player/score"}` | Node, field, type, writability and current value |
 | gc | `{}` | Updated runtime evidence, on the three managed targets only |
+| batch | `{"writes":[{"path":"/root/level","value":8},{"path":"/root/player/score","value":205}]}` | Apply distinct typed fields in one child command and return one undo receipt. |
 | recipe.export | `{"path":"/root/player/score","value":325}` | Deterministic schema-3 mod.toml for the selected backend |
 | recipe.apply | `{"toml":"..."}` | Re-resolve the field in the current child and return an undo receipt. Also accepts direct path and value from the apply rule. |
+
+### Atomic writes and watches
+
+The driver resolves 1–32 distinct writable paths against a single snapshot. The managed examples expose two such paths. The fixture validates the batch before committing it. Rollback checks every expected value and restores the full set in one operation. A failed validation has no receipt and leaves the fields unchanged. This atomicity covers the cooperative fixture's command stream.
+
+Subscribe with VDP v1 `state.subscribe` and a filter such as the following. Use the same ID with `state.unsubscribe` to stop the watch.
+
+```json
+{"id":"scores","filter":{"selector":{},"topics":["vm.watch"],"cells":[{"node":"player","name":"score"}]}}
+```
+
+The driver emits a `vm.watch` notification for each changed field on commit and rollback. The notification includes the revision and undo direction. Use `state.read` to fetch the value. These notifications cover writes through the adapter, including recipes. They do not poll unrelated processes.
+
+### Additional fields in the Unreal and Unity fixtures
+
+| Path | Type | Example value |
+| --- | --- | --- |
+| `/root/player/displayName` | UTF-8 string, at most 256 bytes | `"Sky 🌊"` |
+| `/root/player/transform/velocity` | FVector or Vector3, three finite binary32 values | `[1.5,0,-2]` |
+| `/root/player/active` | Boolean | `false` |
+| `/root/player/loadout` | Fixed array of four int32 values | `[2,3,4,5]` |
+| `/root/player/inventory` | Dynamic array of up to 32 int32 values | `[]` |

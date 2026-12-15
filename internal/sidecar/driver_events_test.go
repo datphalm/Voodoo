@@ -40,7 +40,7 @@ func TestDriverEventProjection(t *testing.T) {
 			}
 		}
 		// The private echo is a barrier for both subscriptions and spoof attempts.
-		for _, topic := range []string{"native.rollback", "net.trace", "vm.mutate", "gfx.swap", ready} {
+		for _, topic := range []string{"native.rollback", "net.trace", "vm.mutate", "vm.watch", "gfx.swap", ready} {
 			frame, _ := json.Marshal(map[string]string{"type": "publish", "topic": topic, "data": "do-not-disclose"})
 			if err := c.Write(ctx, websocket.MessageText, frame); err != nil {
 				t.Fatal(err)
@@ -54,7 +54,7 @@ func TestDriverEventProjection(t *testing.T) {
 	legacy := connect(info.WSURL+"/ws/bus", "legacy")
 	opted := connect(url, "opted")
 	for i, tc := range []struct{ provider, topic string }{
-		{"native", "native.rollback"}, {"net", "net.trace"}, {"vm", "vm.mutate"}, {"gfx", "gfx.swap"},
+		{"native", "native.rollback"}, {"net", "net.trace"}, {"vm", "vm.mutate"}, {"vm", "vm.watch"}, {"gfx", "gfx.swap"},
 	} {
 		seq := uint64(i + 1)
 		req := doAuthedReq(t, http.MethodPost, info.URL+"/api/bus", info.Token, map[string]string{"topic": tc.topic, "data": "do-not-disclose"})

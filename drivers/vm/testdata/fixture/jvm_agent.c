@@ -125,8 +125,8 @@ JNIEXPORT void JNICALL Java_Fixture_discover(JNIEnv *env, jclass bridge, jclass 
 }
 
 JNIEXPORT jlongArray JNICALL Java_Fixture_inspect(JNIEnv *env, jclass bridge, jobject live,
-                                                  jint operation, jint value) {
-    if (!ti || !level_id || !score_id || operation < 0 || operation > 2) {
+                                                  jint mask, jint level, jint score) {
+    if (!ti || !level_id || !score_id || mask < 0 || mask > 3) {
         fail(env, "invalid JVM fixture transaction");
         return NULL;
     }
@@ -150,8 +150,9 @@ JNIEXPORT jlongArray JNICALL Java_Fixture_inspect(JNIEnv *env, jclass bridge, jo
     if (!root) return NULL;
     jlongArray result = (*env)->NewLongArray(env, 7);
     if (!result) return NULL;
-    if (operation == 1) (*env)->SetStaticIntField(env, root, level_id, value);
-    if (operation == 2) (*env)->SetIntField(env, player, score_id, value);
+    if (mask & 1) (*env)->SetStaticIntField(env, root, level_id, level);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    if (mask & 2) (*env)->SetIntField(env, player, score_id, score);
     if ((*env)->ExceptionCheck(env)) return NULL;
     jlong state[] = {
         (*env)->GetStaticIntField(env, root, level_id),

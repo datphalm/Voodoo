@@ -219,6 +219,10 @@ public:
         dial(port);
         handshake();
         verify(expected);
+        SecPkgContext_ConnectionInfo info{};
+        check(QueryContextAttributesW(&context, SECPKG_ATTR_CONNECTION_INFO, &info), "connection info");
+        if (info.dwProtocol != SP_PROT_TLS1_2_CLIENT) throw runtime_error("unexpected Schannel TLS version");
+        tlsVersion = "TLS1.2";
         check(QueryContextAttributesW(&context, SECPKG_ATTR_STREAM_SIZES, &sizes), "stream sizes");
         if (!sizes.cbMaximumMessage) throw runtime_error("invalid Schannel stream limits");
     }

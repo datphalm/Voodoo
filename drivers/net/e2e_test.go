@@ -177,6 +177,11 @@ func startNetE2E(t *testing.T, exe string) *netE2E {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return trackNetE2E(t, exe, c)
+}
+
+func trackNetE2E(t *testing.T, exe string, c *vdp.Client) *netE2E {
+	t.Helper()
 	s := &netE2E{t: t, host: c, peers: map[string]netPeer{}, handles: map[uint32]syscall.Handle{}}
 	t.Cleanup(func() {
 		s.close()
@@ -596,6 +601,7 @@ func (s *netE2E) exercise(body, want string, rule Rule) string {
 
 func TestNetE2E(t *testing.T) {
 	exe := buildNetE2E(t)
+	t.Run("mixedRuleUndo", func(t *testing.T) { testMixedRuleUndo(t, exe) })
 	s := startNetE2E(t, exe)
 	replacement := strings.Repeat("đổi màu ", 20)
 	rule := Rule{Field: "message", From: "hello", To: replacement, Scope: "both"}

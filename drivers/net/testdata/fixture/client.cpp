@@ -56,19 +56,38 @@ string quote(string_view message) {
     return out + '"';
 }
 
-// Equal to the complete message size once we have enough of the header.
-// The fixture never pipelines HTTP or negotiates compression or chunking.
-size_t response_size(const string &bytes, bool websocket, bool upgrade) {
-    if (websocket && !upgrade) {
-        if (bytes.size() < 2) return 0;
-        auto size = static_cast<unsigned char>(bytes[1]);
-        if (static_cast<unsigned char>(bytes[0]) != 0x81 || size > 126)
+// A TLS read can end in the middle of a header, mask or fragment. Delimit
+// exactly one data message. The loopback server negotiates no extensions.
+size_t websocket_size(string_view bytes, bool masked) {
+    size_t offset = 0, payload = 0;
+    for (unsigned i = 0; i < 64; ++i) {
+        if (bytes.size() - offset < 2) return 0;
+        const auto first = static_cast<unsigned char>(bytes[offset++]);
+        const auto second = static_cast<unsigned char>(bytes[offset++]);
+        const auto opcode = first & 0x7f;
+        if ((i ? opcode != 0 : opcode != 1 && opcode != 2) || ((second & 128) != 0) != masked)
             throw Error("unexpected WebSocket frame");
-        if (size < 126) return 2 + size;
-        if (bytes.size() < 4) return 0;
-        return 4 + (static_cast<unsigned char>(bytes[2]) << 8) +
-            static_cast<unsigned char>(bytes[3]);
+        size_t size = second & 0x7f;
+        if (size == 127) throw Error("oversized WebSocket frame");
+        if (size == 126) {
+            if (bytes.size() - offset < 2) return 0;
+            size = (static_cast<unsigned char>(bytes[offset]) << 8) |
+                static_cast<unsigned char>(bytes[offset + 1]);
+            if (size < 126) throw Error("noncanonical WebSocket length");
+            offset += 2;
+        }
+        payload += size;
+        if (payload > 8192) throw Error("oversized WebSocket message");
+        offset += size + (masked ? 4 : 0);
+        if (offset > bytes.size()) return 0;
+        if (first & 128) return offset;
     }
+    throw Error("too many WebSocket fragments");
+}
+
+// The echo endpoint accepts chunked uploads and replies with Content-Length.
+size_t response_size(const string &bytes, bool websocket, bool upgrade) {
+    if (websocket && !upgrade) return websocket_size(bytes, false);
     const auto end = bytes.find("\r\n\r\n");
     if (end == string::npos) return 0;
     if (upgrade) return end + 4;
@@ -100,6 +119,7 @@ class Client {
         std::ostringstream out;
         out << "{\"pid\":" << GetCurrentProcessId() << ",\"handles\":" << handles
             << ",\"thumbprint\":" << quote(stream->thumbprint)
+            << ",\"tlsVersion\":" << quote(stream->tlsVersion)
             << ",\"reads\":" << counts.reads << ",\"writes\":" << counts.writes;
         return out.str();
     }
@@ -130,9 +150,8 @@ class Client {
 
     void check_frame(const string &body) const {
         if (ws) {
-            if (!upgraded || body.size() < 6 || static_cast<unsigned char>(body[0]) != 0x81 ||
-                !(static_cast<unsigned char>(body[1]) & 128))
-                throw Error("expected masked text message");
+            if (!upgraded || body.empty() || websocket_size(body, true) != body.size())
+                throw Error("expected one complete masked WebSocket message");
         } else if (!body.starts_with("POST /echo HTTP/1.1\r\n")) {
             throw Error("expected local echo request");
         }

@@ -8,7 +8,7 @@ go run -mod=readonly ./examples/drivers/demo net
 go test -mod=readonly -count=1 -v ./drivers/net
 ```
 
-Keep the executable beside its generated `testdata/fixture` tree. The first query or network action starts an ephemeral TLS 1.2 server bound to `127.0.0.1:0`. Its private key is generated in memory. The driver passes the exact leaf SHA-256 to four disposable clients over private startup pipes. Each pins the server before sending application data. Schannel uses SSPI directly. OpenSSL resolves SSL_read and SSL_write from the loaded UCRT64 OpenSSL 3 DLL. No machine certificate or proxy configuration is needed.
+Keep the executable beside its generated `testdata/fixture` tree. The first query or network action starts an ephemeral TLS server bound to `127.0.0.1:0`. Its private key is generated in memory. The driver passes the exact leaf SHA-256 to four disposable clients over private startup pipes. Each pins the server before sending application data. Schannel uses SSPI directly with TLS 1.2. OpenSSL uses TLS 1.3 and resolves SSL_read and SSL_write from the loaded UCRT64 OpenSSL 3 DLL. No machine certificate or proxy configuration is needed.
 
 One persistent client per combination of `schannel` or `openssl` and `http` or `ws` collects the buffers immediately before encryption and after decryption. The only available application endpoints are the fixture's echo POST and WebSocket. The VDP interface accepts no host, port, pin, raw stream or process argument.
 
@@ -30,6 +30,19 @@ Use the local node `loopback`, scoped to `net/loopback` in the host. Read `serve
 | recipe.export | `{}` | Return a schema-3 mod.toml string for the active rules without ephemeral identities |
 | recipe.apply | `{"toml":"..."}` | Validate and replace rules with undo. The manifest also supplies the direct rules argument. |
 
-A rule matches one top-level string field by exact value. Scope is `http`, `ws` or `both`. Up to 16 non-overlapping rules fit within 8,192 aggregate UTF-8 bytes of field names and values. The input and transformed body are each limited to 8,192 bytes. Only one complete masked client text frame or one Content-Length HTTP/1.1 JSON POST is accepted. The transformer preserves unrelated JSON text, including exact integers, and recomputes the relevant byte lengths. Missing, duplicate or invalid framing is rejected. The WebSocket client checks the upgrade nonce.
+A rule matches one top-level string field by exact value. Scope is `http` (all POST formats), `ws` (all WebSocket formats) or `both`. Up to 16 non-overlapping rules fit within 8,192 aggregate UTF-8 bytes of field names and values. Both the input and the transformed body must be JSON objects of at most 8,192 bytes. The transformer preserves unrelated JSON text, including exact integers, and recomputes the relevant byte lengths. The WebSocket client checks the upgrade nonce.
+
+### Exchange formats
+
+| Backend | Protocol | Observation |
+| --- | --- | --- |
+| `openssl`, `schannel` | `http`, `chunked` | HTTP/1.1 POST with Content-Length or recomputed chunks. The echo returns Content-Length. |
+| `openssl`, `schannel` | `ws`, `ws-fragmented` | Masked text message in a single frame or multiple frames. |
+| `openssl`, `schannel` | `ws-binary`, `ws-binary-fragmented` | UTF-8 JSON in binary WebSocket messages. The echo preserves the opcode and reassembles fragments. |
+| `go` | `h2` | A dedicated in-driver TLS 1.3 connection with ALPN h2, odd client stream IDs, HEADERS and DATA frame lengths and flags. |
+
+For example, invoke `exchange` with `{"backend":"go","protocol":"h2","body":"{\"message\":\"hello\"}"}`. This opens a fifth connection on first use. The driver verifies the same ephemeral certificate pin and the loopback IP before writing HTTP/2 data. Go's transport owns HPACK, flow control and stream allocation. The observer handles one active POST at a time and validates the header block boundaries and unpadded DATA against the request and echo. It does not expose raw frame injection, redirects or arbitrary URLs.
+
+Read `server.h2`, `server.chunked` and `server.binaryWS` in the server snapshot to check what reached the echo service. The four disposable client processes remain listed in `clients`. The HTTP/2 transport runs inside the driver.
 
 The bridge stages and validates all four frames before committing a batch. Already sent application messages are irreversible. Rollback restores rules for subsequent messages, leaving TLS sessions connected. In-flight batches see one rule snapshot. Transport errors are reported without retrying a partially sent message. EOF or close releases all streams and the listener.

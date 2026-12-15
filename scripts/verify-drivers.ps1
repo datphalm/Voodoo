@@ -70,7 +70,18 @@ try {
         'TestNativeE2E/clock','TestNativeE2E/window','TestNativeE2E/recipe',
         'TestGfxE2E/vulkan/layerModes','TestIsolatedHost','TestFixtureEnvironment','TestLaunchPin',
         'TestApprovedCounter/jvm','TestApprovedCounter/python'
+        'TestNetE2E/mixedRuleUndo','TestHTTP2Transport','TestHTTP2Loopback','TestHTTP2StreamReset',
+        'TestVME2E/python/transactions/setterFailure',
+        'TestVME2E/unreal/typedABI','TestVME2E/unity/typedABI'
     )
+    foreach ($backend in 'jvm','python','dotnet','unreal','unity') {
+        $required += "TestVME2E/$backend/transactions"
+    }
+    foreach ($backend in 'openssl','schannel') {
+        foreach ($format in 'chunked','ws-fragmented','ws-binary','ws-binary-fragmented') {
+            $required += "TestLoopbackFormats/$backend/$format"
+        }
+    }
     foreach ($mode in @('jvm','python','native','dx11','net','vulkan')) {
         $required += "TestExternalLaunch/$mode"
     }

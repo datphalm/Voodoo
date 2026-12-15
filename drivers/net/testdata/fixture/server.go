@@ -56,8 +56,8 @@ func identity() (*tls.Config, string, error) {
 	digest := sha256.Sum256(der)
 	cfg := &tls.Config{
 		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
-		MinVersion:   tls.VersionTLS12, MaxVersion: tls.VersionTLS12,
-		SessionTicketsDisabled: true, NextProtos: []string{"http/1.1"},
+		MinVersion:   tls.VersionTLS12, MaxVersion: tls.VersionTLS13,
+		SessionTicketsDisabled: true, NextProtos: []string{"h2", "http/1.1"},
 	}
 	return cfg, hex.EncodeToString(digest[:]), nil
 }
@@ -109,7 +109,7 @@ func (l *listener) closeSockets() {
 }
 
 type echo struct {
-	http, ws atomic.Uint64
+	http, chunked, h2, ws, binaryWS atomic.Uint64
 }
 
 func objectBody(b []byte) bool {
@@ -118,14 +118,20 @@ func objectBody(b []byte) bool {
 }
 
 func (e *echo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil || r.TLS.Version != tls.VersionTLS12 || r.Proto != "HTTP/1.1" || r.Header.Get("Origin") != "" {
+	h2 := r.ProtoMajor == 2 && r.TLS != nil && r.TLS.NegotiatedProtocol == "h2" && r.TLS.Version == tls.VersionTLS13
+	if r.TLS == nil || (!h2 && r.Proto != "HTTP/1.1") || r.Header.Get("Origin") != "" {
 		http.Error(w, "loopback TLS client required", http.StatusBadRequest)
 		return
 	}
 	switch {
 	case r.Method == "POST" && r.URL.RequestURI() == "/echo":
-		if r.ContentLength <= 0 || r.ContentLength > maxBody || len(r.TransferEncoding) != 0 {
-			http.Error(w, "expected a bounded Content-Length", http.StatusBadRequest)
+		// net/http has already decoded HTTP/1.1 chunks. HTTP/2 can omit
+		// Content-Length, so bound the actual body in every framing mode.
+		chunked := !h2 && len(r.TransferEncoding) == 1 && r.TransferEncoding[0] == "chunked" && r.ContentLength == -1
+		sized := len(r.TransferEncoding) == 0 && r.ContentLength > 0 && r.ContentLength <= maxBody
+		streamed := h2 && len(r.TransferEncoding) == 0 && r.ContentLength == -1
+		if !chunked && !sized && !streamed {
+			http.Error(w, "expected a bounded echo request", http.StatusBadRequest)
 			return
 		}
 		controller := http.NewResponseController(w)
@@ -136,15 +142,22 @@ func (e *echo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := controller.SetReadDeadline(time.Time{}); err != nil {
 			return
 		}
-		if err != nil || int64(len(b)) != r.ContentLength || !objectBody(b) {
+		if err != nil || sized && int64(len(b)) != r.ContentLength || len(r.Trailer) != 0 || !objectBody(b) {
 			http.Error(w, "expected one JSON object", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-		e.http.Add(1)
+		if h2 {
+			e.h2.Add(1)
+		} else {
+			e.http.Add(1)
+			if chunked {
+				e.chunked.Add(1)
+			}
+		}
 		_, _ = w.Write(b)
-	case r.Method == "GET" && r.URL.RequestURI() == "/ws":
+	case !h2 && r.Method == "GET" && r.URL.RequestURI() == "/ws":
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -155,12 +168,15 @@ func (e *echo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// closure on driver EOF interrupts an idle WebSocket read directly.
 		for {
 			typ, b, err := conn.Read(context.Background())
-			if err != nil || typ != websocket.MessageText || !objectBody(b) {
+			if err != nil || (typ != websocket.MessageText && typ != websocket.MessageBinary) || !objectBody(b) {
 				return
 			}
 			e.ws.Add(1)
+			if typ == websocket.MessageBinary {
+				e.binaryWS.Add(1)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			err = conn.Write(ctx, websocket.MessageText, b)
+			err = conn.Write(ctx, typ, b)
 			cancel()
 			if err != nil {
 				return
@@ -209,6 +225,7 @@ func run() error {
 		err = out.Encode(map[string]any{
 			"pid": os.Getpid(), "port": port, "thumbprint": pin,
 			"connections": count, "active": active, "http": handler.http.Load(), "ws": handler.ws.Load(),
+			"h2": handler.h2.Load(), "chunked": handler.chunked.Load(), "binaryWS": handler.binaryWS.Load(),
 		})
 		if err != nil {
 			break

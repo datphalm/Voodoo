@@ -28,10 +28,10 @@ if len(sys.argv) not in (1, 2) or sys.version_info[:2] != (3, 14) or not sys._is
 
 library = ctypes.CDLL(str(Path(__file__).resolve().with_name("python-adapter.dll")))
 observe = library.fixture_state
-observe.argtypes = [ctypes.c_int, ctypes.c_int32, ctypes.POINTER(Observation)]
+observe.argtypes = [ctypes.c_int, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(Observation)]
 observe.restype = ctypes.c_int
 collections = 0
-pattern = re.compile(r"set (root level|player score) (0|-?[1-9][0-9]{0,9})")
+integer = re.compile(r"0|-?[1-9][0-9]{0,9}")
 
 
 def run_counter(file):
@@ -72,9 +72,29 @@ def gc_count():
     return gc.get_stats()[2]["collections"]
 
 
+def parse_writes(command):
+    words = command.split(" ")
+    if not (words[0] == "set" and len(words) == 4 or
+            words[0] == "batch" and len(words) in (4, 7)):
+        raise ValueError("invalid Python fixture command")
+    values = [0, 0]
+    mask = 0
+    for i in range(1, len(words), 3):
+        key = (words[i], words[i+1])
+        index = {("root", "level"): 0, ("player", "score"): 1}.get(key)
+        if index is None or mask & (1 << index) or not integer.fullmatch(words[i+2]):
+            raise ValueError("invalid Python field or value")
+        value = int(words[i+2])
+        if not -(2**31) <= value < 2**31:
+            raise ValueError("outside int32")
+        values[index] = value
+        mask |= 1 << index
+    return mask, values[0], values[1]
+
+
 def dispatch(command):
     global collections
-    op, value = 0, 0
+    mask, new_level, new_score = 0, 0, 0
     if command == "gc":
         previous = gc_count()
         gc.collect(2)
@@ -82,22 +102,18 @@ def dispatch(command):
             raise RuntimeError("full Python GC did not complete")
         collections += 1
     elif command != "status":
-        match = pattern.fullmatch(command)
-        if not match:
-            raise ValueError("invalid Python fixture command")
-        op = 1 if match[1] == "root level" else 2
-        value = int(match[2])
-        if not -(2**31) <= value < 2**31:
-            raise ValueError("outside int32")
+        mask, new_level, new_score = parse_writes(command)
     sample = Observation()
-    rc = observe(op, value, ctypes.byref(sample))
+    rc = observe(mask, new_level, new_score, ctypes.byref(sample))
+    if rc == -3:
+        raise SystemExit("CPython transaction could not restore all fields")
     if rc:
         raise RuntimeError(f"CPython C API failed ({rc})")
     if (sample.gil_before, sample.gil_during, sample.gil_after) != (0, 1, 0):
-        raise RuntimeError("GIL acquisition or release failed")
+        raise SystemExit("GIL acquisition or release failed")
     player = module.player
     if original() is not player or (sample.level, sample.score) != (module.level, player.score):
-        raise RuntimeError("Python and native observations diverged")
+        raise SystemExit("Python and native observations diverged")
     return {
         "pid": os.getpid(), "collections": collections,
         "evidence": {
@@ -141,7 +157,5 @@ try:
 finally:
     # Normal disconnect already unwound the receipts. A lost parent pipe
     # still leaves the managed objects at their actual post-main values.
-    if module.player.score != baseline[1]:
-        dispatch(f"set player score {baseline[1]}")
-    if module.level != baseline[0]:
-        dispatch(f"set root level {baseline[0]}")
+    if (module.level, module.player.score) != baseline:
+        dispatch(f"batch root level {baseline[0]} player score {baseline[1]}")

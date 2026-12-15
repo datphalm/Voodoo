@@ -24,7 +24,8 @@ public final class Fixture {
     // The agent never keeps a strong JNI reference to live. Each command must
     // resolve its tag again, including immediately after an explicit collection.
     private static native void discover(Class<?> playerType, boolean launched);
-    private static native long[] inspect(Object player, int operation, int value);
+    // Bit 0 writes level and bit 1 writes score during one JNI invocation.
+    private static native long[] inspect(Object player, int mask, int newLevel, int newScore);
 
     private static void loadCounter(String file) throws ReflectiveOperationException, IOException {
         // The only class path is the trusted bridge directory. Defining the
@@ -65,39 +66,55 @@ public final class Fixture {
     }
 
     private static String command(String line) throws IllegalAccessException {
-        int operation = 0;
-        int value = 0;
         if (line.equals("gc")) {
-            long before = inspect(live, 0, 0)[5];
+            long before = inspect(live, 0, 0, 0)[5];
             System.gc();
-            if (inspect(live, 0, 0)[5] <= before) {
+            if (inspect(live, 0, 0, 0)[5] <= before) {
                 return "{\"error\":\"System.gc did not produce a JVMTI GarbageCollectionFinish event\"}";
             }
             collections++;
-        } else if (!line.equals("status")) {
-            String prefix;
-            if (line.startsWith("set root level ")) {
-                prefix = "set root level ";
-                operation = 1;
-            } else if (line.startsWith("set player score ")) {
-                prefix = "set player score ";
-                operation = 2;
-            } else {
-                return "{\"error\":\"invalid JVM fixture command\"}";
-            }
-            String token = line.substring(prefix.length());
-            try {
-                value = Integer.parseInt(token);
-                if (!Integer.toString(value).equals(token)) throw new NumberFormatException();
-            } catch (NumberFormatException badValue) {
-                return "{\"error\":\"expected signed int32\"}";
-            }
         }
+        if (line.equals("gc") || line.equals("status")) return snapshot(inspect(live, 0, 0, 0));
 
-        long[] state = inspect(live, operation, value);
+        final String invalid = "{\"error\":\"invalid JVM fixture command\"}";
+        String[] words = line.split(" ", -1);
+        if (!(words[0].equals("batch") && (words.length == 4 || words.length == 7)) &&
+            !(words[0].equals("set") && words.length == 4)) return invalid;
+        int mask = 0;
+        int priorLevel = readLevel(), priorScore = readScore();
+        int newLevel = priorLevel, newScore = priorScore;
+        for (int i = 1; i < words.length; i += 3) {
+            int value;
+            try {
+                value = Integer.parseInt(words[i+2]);
+                if (!Integer.toString(value).equals(words[i+2])) return invalid;
+            } catch (NumberFormatException badValue) {
+                return invalid;
+            }
+            if (words[i].equals("root") && words[i+1].equals("level") && (mask & 1) == 0) {
+                newLevel = value;
+                mask |= 1;
+            } else if (words[i].equals("player") && words[i+1].equals("score") && (mask & 2) == 0) {
+                newScore = value;
+                mask |= 2;
+            } else return invalid;
+        }
+        boolean committed = false;
+        try {
+            long[] state = inspect(live, mask, newLevel, newScore);
+            if (state[0] != newLevel || state[1] != newScore)
+                throw new IllegalStateException("JVM write readback mismatch");
+            String result = snapshot(state);
+            committed = true;
+            return result;
+        } finally {
+            if (!committed) inspect(live, mask, priorLevel, priorScore);
+        }
+    }
+
+    private static String snapshot(long[] state) throws IllegalAccessException {
         int javaLevel = readLevel(), javaScore = readScore();
-        if (javaLevel != state[0] || javaScore != state[1] ||
-            (operation == 1 && javaLevel != value) || (operation == 2 && javaScore != value)) {
+        if (javaLevel != state[0] || javaScore != state[1]) {
             throw new IllegalStateException("Java and JNI field reads differ");
         }
         boolean launched = playerField != null;
@@ -155,8 +172,8 @@ public final class Fixture {
             serve();
         } finally {
             // The VDP bridge normally restores these in reverse receipt order.
-            if (readScore() != originalScore) inspect(live, 2, originalScore);
-            if (readLevel() != originalLevel) inspect(live, 1, originalLevel);
+            if (readScore() != originalScore || readLevel() != originalLevel)
+                inspect(live, 3, originalLevel, originalScore);
             if (readScore() != originalScore || readLevel() != originalLevel)
                 throw new IllegalStateException("Could not restore Java fields");
         }

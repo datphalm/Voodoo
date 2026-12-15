@@ -105,16 +105,28 @@ struct FUObjectArray {
 };
 
 struct UWorld { UObject base; int32_t level{7}; };
-struct APlayer { UObject base; int32_t score{100}; bool active{true}; };
-struct USceneComponent { UObject base; float x{1.5f}, y{}, z{}; };
+struct APlayer {
+    UObject base;
+    int32_t score{100};
+    bool active{true};
+    Text displayName{"Player"};
+    Fixed loadout{1, 2, 3, 4};
+    Dynamic inventory{10, 20};
+};
+using FVector = Vec3;
+struct USceneComponent { UObject base; float x{1.5f}, y{}, z{}; FVector velocity{}; };
 struct UAbilityComponent { UObject base; bool enabled{true}; };
 
 class Unreal {
     FNamePool names;
     FProperty level{names.intern("level"), Kind::Int32, offsetof(UWorld, level), sizeof(int32_t)};
-    FProperty active{names.intern("active"), Kind::Boolean, offsetof(APlayer, active), sizeof(bool)};
+    FProperty inventory{names.intern("inventory"), Kind::DynamicArray, offsetof(APlayer, inventory), sizeof(Dynamic)};
+    FProperty loadout{names.intern("loadout"), Kind::FixedArray, offsetof(APlayer, loadout), sizeof(Fixed), &inventory};
+    FProperty displayName{names.intern("displayName"), Kind::String, offsetof(APlayer, displayName), sizeof(Text), &loadout};
+    FProperty active{names.intern("active"), Kind::Boolean, offsetof(APlayer, active), sizeof(bool), &displayName};
     FProperty score{names.intern("score"), Kind::Int32, offsetof(APlayer, score), sizeof(int32_t), &active};
-    FProperty z{names.intern("z"), Kind::Single, offsetof(USceneComponent, z), sizeof(float)};
+    FProperty velocity{names.intern("velocity"), Kind::Vector, offsetof(USceneComponent, velocity), sizeof(FVector)};
+    FProperty z{names.intern("z"), Kind::Single, offsetof(USceneComponent, z), sizeof(float), &velocity};
     FProperty y{names.intern("y"), Kind::Single, offsetof(USceneComponent, y), sizeof(float), &z};
     FProperty x{names.intern("x"), Kind::Single, offsetof(USceneComponent, x), sizeof(float), &y};
     FProperty enabled{names.intern("enabled"), Kind::Boolean, offsetof(UAbilityComponent, enabled), sizeof(bool)};
@@ -176,9 +188,10 @@ public:
             if (&o == &world.base && o.classPrivate == &worldClass)
                 properties(node, world, {&world.level});
             else if (&o == &player.base && o.classPrivate == &playerClass)
-                properties(node, player, {&player.score, &player.active});
+                properties(node, player, {&player.score, &player.active, &player.displayName,
+                                          &player.loadout, &player.inventory});
             else if (&o == &transform.base && o.classPrivate == &sceneClass)
-                properties(node, transform, {&transform.x, &transform.y, &transform.z});
+                properties(node, transform, {&transform.x, &transform.y, &transform.z, &transform.velocity});
             else if (&o == &component.base && o.classPrivate == &abilityClass)
                 properties(node, component, {&component.enabled});
             else check(false);
