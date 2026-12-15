@@ -1,6 +1,6 @@
 To try Voodoo without installing the CLI, download `playground.zip`, extract it and open `index.html`. Try rewind, browse the mod gallery or change a frame alert. This local web preview cannot control desktop apps.
 
-For the CLI, choose the archive for your computer.
+For the CLI, choose the archive for your computer. Voodoo is MIT licensed. Keep the bundled `LICENSE` and `THIRD_PARTY_NOTICES.txt` with redistributed copies.
 
 - **macOS** — `voodoo-darwin-arm64.tar.gz` (Apple silicon) or `voodoo-darwin-amd64.tar.gz` (Intel)
 - **Linux x64** — `voodoo-linux-amd64.tar.gz`

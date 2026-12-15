@@ -20,6 +20,7 @@ PACKAGES = {
 }
 TOOLS = tuple(PACKAGES)
 NOTICES = "THIRD_PARTY_NOTICES.txt"
+LICENSE = "LICENSE"
 PLAYGROUND = "playground.zip"
 # No binaries, source checkouts, build tools or network required.
 PAGES = (
@@ -83,7 +84,7 @@ def verify_manifests(tag, dist):
         if name not in sums or digest(dist / name) != sums[name]:
             raise ValueError(f"missing or incorrect SHA256SUMS entry for {name}")
     with zipfile.ZipFile(dist / PLAYGROUND) as archive:
-        if archive.namelist() != list(PAGES):
+        if archive.namelist() != [*PAGES, LICENSE]:
             raise ValueError("unexpected playground files")
         for name, data in playground_files().items():
             if archive.getinfo(name).file_size != len(data) or archive.read(name) != data:
@@ -115,6 +116,7 @@ def playground_files():
         if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(docs.resolve()):
             raise ValueError(f"invalid playground input: {name}")
         files[name] = source.read_text(encoding="utf-8").encode("utf-8")
+    files[LICENSE] = (HERE.parent / LICENSE).read_bytes()
     return files
 
 
@@ -123,7 +125,7 @@ def tar_files(output, files):
         with tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as archive:
             for name, source in files.items():
                 entry = tarfile.TarInfo(name)
-                entry.mode = 0o644 if name == NOTICES else 0o755
+                entry.mode = 0o644 if name in (NOTICES, LICENSE) else 0o755
                 entry.size = source.stat().st_size
                 with source.open("rb") as data:
                     archive.addfile(entry, data)
@@ -171,6 +173,7 @@ def package(tag, dist):
         suffix = ".exe" if windows else ""
         files = {name + suffix: dist / f"{name}-{platform}{suffix}" for name in TOOLS}
         files[NOTICES] = dist / NOTICES
+        files[LICENSE] = HERE.parent / LICENSE
         for source in files.values():
             if source.is_symlink() or not source.is_file() or source.stat().st_size == 0:
                 raise ValueError(f"missing or invalid input: {source}")

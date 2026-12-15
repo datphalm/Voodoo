@@ -160,7 +160,7 @@ try {
             try {
                 foreach ($item in $zip.Entries) {
                     $name = $item.FullName
-                    if ($name -ceq 'THIRD_PARTY_NOTICES.txt') { continue }
+                    if ($name -cin @('THIRD_PARTY_NOTICES.txt', 'LICENSE')) { continue }
                     if ($tools -cnotcontains $name -or $files.ContainsKey($name)) {
                         throw "Unexpected archive member $name"
                     }

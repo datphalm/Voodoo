@@ -14,6 +14,7 @@ Rewind a game from Notepad, dock a live preview in your terminal, or share a scr
 
 [![CI](https://github.com/datphalm/Voodoo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/datphalm/Voodoo/actions/workflows/ci.yml)
 [![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![License MIT](https://img.shields.io/badge/license-MIT-ff784e?style=flat-square)](LICENSE)
 [![VDP v1](https://img.shields.io/badge/VDP-v1-475569?style=flat-square)](docs/VDP_V1_SPEC.md)
 [![30 MCP tools](https://img.shields.io/badge/MCP-30_tools-334155?style=flat-square)](mcp.json)
 
@@ -236,3 +237,7 @@ Which two apps would you connect? [Suggest a mod](https://github.com/datphalm/Vo
 Use `voodoo undo --mod <id> --app <app>` to scope cleanup. Bare `voodoo undo` spans sessions. After an interruption, `voodoo undo --recover` retries pending journal entries. A target that disappeared or changed may prevent restoration. Delivered messages and external side effects can survive undo.
 
 [Rollback limits](DISCLAIMER.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [CI](.github/workflows/ci.yml)
+
+## License
+
+[MIT](LICENSE) © 2026 datphalm. Third-party components retain their own licenses.

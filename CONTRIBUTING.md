@@ -39,4 +39,4 @@ Use Node 24+ for the JavaScript checks and Python 3.10+ for Python examples. On 
 
 Explain the user-visible result and list the checks you actually ran. Mention skipped platforms, new permissions and cleanup behavior. Keep changes focused and exclude generated executables, private configuration, tokens, traces and sessions. Review [trust boundaries](SECURITY.md) and [rollback limits](DISCLAIMER.md) before sharing examples. Keep sensitive security reports out of public issues.
 
-Only submit work you have permission to share. This repository currently has no project license. Check with the maintainer before redistributing the project.
+Only submit work you have permission to share under the [MIT license](LICENSE). Keep third-party attribution and license notices intact.

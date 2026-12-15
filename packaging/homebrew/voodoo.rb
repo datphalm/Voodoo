@@ -2,7 +2,7 @@ class Voodoo < Formula
   desc "Inspect running apps and apply reversible runtime mods"
   homepage "https://github.com/datphalm/Voodoo"
   version "@VERSION@"
-  license :cannot_represent
+  license "MIT"
 
   on_macos do
     on_arm do
@@ -26,7 +26,7 @@ class Voodoo < Formula
                 "voodoo-driver-fsclip", "voodoo-driver-sysmon",
                 "voodoo-driver-native", "voodoo-driver-gfx",
                 "voodoo-driver-vm", "voodoo-driver-net"
-    doc.install "THIRD_PARTY_NOTICES.txt"
+    doc.install "THIRD_PARTY_NOTICES.txt", "LICENSE"
   end
 
   test do

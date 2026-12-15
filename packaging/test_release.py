@@ -105,7 +105,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(scoop["architecture"]["64bit"]["hash"], checksum(bundle))
         self.assertIn(checksum(bundle), winget)
         with zipfile.ZipFile(bundle) as archive:
-            self.assertEqual(archive.namelist(), scoop["bin"] + [release.NOTICES])
+            self.assertEqual(archive.namelist(), scoop["bin"] + [release.NOTICES, release.LICENSE])
+            self.assertEqual(archive.read(release.LICENSE), (release.HERE.parent / "LICENSE").read_bytes())
             for tool in release.TOOLS:
                 self.assertIn(f"RelativeFilePath: {tool}.exe", winget)
                 self.assertIn(f"PortableCommandAlias: {tool}\n", winget)
@@ -118,7 +119,9 @@ class ReleaseTests(unittest.TestCase):
             bundle = self.dist / f"voodoo-{target}.tar.gz"
             self.assertIn(checksum(bundle), brew)
             with tarfile.open(bundle) as archive:
-                self.assertEqual(archive.getnames(), [*release.TOOLS, release.NOTICES])
+                self.assertEqual(archive.getnames(), [*release.TOOLS, release.NOTICES, release.LICENSE])
+                self.assertEqual(archive.getmember(release.LICENSE).mode, 0o644)
+                self.assertEqual(archive.extractfile(release.LICENSE).read(), (release.HERE.parent / "LICENSE").read_bytes())
                 for tool in release.TOOLS:
                     self.assertEqual(archive.getmember(tool).mode, 0o755)
                     actual = archive.extractfile(tool).read()
@@ -197,6 +200,7 @@ class ReleaseTests(unittest.TestCase):
         win = "voodoo-windows-amd64.zip"
         scoop = json.loads(files["scoop/voodoo.json"])
         self.assertEqual(scoop["version"], "2.3.4")
+        self.assertEqual(scoop["license"], "MIT")
         self.assertEqual(scoop["bin"], [tool + ".exe" for tool in release.TOOLS])
         self.assertEqual(scoop["architecture"], {"64bit": {"url": base + win, "hash": sums[win]}})
 
@@ -209,6 +213,9 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(manifest["ManifestVersion"], "1.10.0")
             self.assertEqual(manifest["PackageIdentifier"], "datphalm.voodoo")
             self.assertEqual(manifest["PackageVersion"], "2.3.4")
+            if kind == "defaultLocale":
+                self.assertEqual(manifest["License"], "MIT")
+                self.assertEqual(manifest["LicenseUrl"], "https://github.com/datphalm/Voodoo/blob/v2.3.4/LICENSE")
             if kind == "installer":
                 self.assertEqual(manifest["InstallerType"], "zip")
                 self.assertEqual(manifest["NestedInstallerType"], "portable")
@@ -249,7 +256,8 @@ class ReleaseTests(unittest.TestCase):
         install = re.search(r"  def install\n    bin.install (.*?)\n    doc.install", brew, re.S)
         self.assertIsNotNone(install)
         self.assertEqual(json.loads("[" + install[1] + "]"), list(release.TOOLS))
-        self.assertIn('doc.install "THIRD_PARTY_NOTICES.txt"', brew)
+        self.assertIn('license "MIT"', brew)
+        self.assertIn('doc.install "THIRD_PARTY_NOTICES.txt", "LICENSE"', brew)
         self.assertIn('assert_match "voodoo #{version}", shell_output("#{bin}/voodoo version")', brew)
 
     def test_final_checksums_and_manifests(self):
@@ -304,9 +312,11 @@ class ReleaseTests(unittest.TestCase):
     def test_playground_is_standalone(self):
         path = self.dist / release.PLAYGROUND
         with zipfile.ZipFile(path) as archive:
-            self.assertEqual(archive.namelist(), list(release.PAGES))
+            self.assertEqual(archive.namelist(), [*release.PAGES, release.LICENSE])
+            self.assertEqual(archive.read(release.LICENSE), (release.HERE.parent / "LICENSE").read_bytes())
             for name in archive.namelist():
-                self.assertIn(Path(name).suffix, (".html", ".css", ".js", ".json", ".svg"))
+                if name != release.LICENSE:
+                    self.assertIn(Path(name).suffix, (".html", ".css", ".js", ".json", ".svg"))
                 self.assertFalse(archive.getinfo(name).external_attr >> 16 & 0o111)
                 if name.endswith(".html"):
                     body = archive.read(name).decode()

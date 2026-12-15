@@ -8,7 +8,8 @@ PublisherUrl: https://github.com/datphalm
 PublisherSupportUrl: https://github.com/datphalm/Voodoo/issues
 PackageName: voodoo
 PackageUrl: https://github.com/datphalm/Voodoo
-License: License not specified
+License: MIT
+LicenseUrl: https://github.com/datphalm/Voodoo/blob/v@VERSION@/LICENSE
 ShortDescription: Inspect running apps and apply reversible runtime mods.
 ReleaseNotesUrl: https://github.com/datphalm/Voodoo/releases/tag/v@VERSION@
 ManifestType: defaultLocale

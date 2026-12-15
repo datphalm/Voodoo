@@ -4,3 +4,4 @@
 /mods/window-portal/** text eol=lf
 /sdk/vdp/ts/*.mjs text eol=lf
 /sdk/vdp/ts/example_driver.js text eol=lf
+/LICENSE text eol=lf

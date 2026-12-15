@@ -75,4 +75,4 @@ The self-hosted `windows-fixtures` job requires all three conditions in [CI](../
 
 The files under [homebrew](homebrew/), [scoop](scoop/) and [winget](winget/) are templates. The workflow runs [release.py](release.py) against the compiled files and fills in the exact version and archive hashes in `package-manifests.zip`. Use that generated ZIP for review. Rebuilding or replacing a bundle invalidates its manifest hash.
 
-Before submission, confirm the project's license and redistribution rights with the maintainer. This checkout has no project license file. Validate the rendered manifests against the published assets using the target package managers. The workflow publishes only to GitHub Releases.
+Voodoo uses the [MIT license](../LICENSE). The offline playground and all four native bundles include the license. Native bundles include the Go and WebSocket licenses in `THIRD_PARTY_NOTICES.txt`. Preserve the notices when redistributing the files. Validate the rendered manifests against the published assets using the target package managers. The workflow publishes only to GitHub Releases.

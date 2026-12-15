@@ -2,7 +2,7 @@
     "version": "@VERSION@",
     "description": "Inspect running apps and apply reversible runtime mods.",
     "homepage": "https://github.com/datphalm/Voodoo",
-    "license": "Unknown",
+    "license": "MIT",
     "architecture": {
         "64bit": {
             "url": "https://github.com/datphalm/Voodoo/releases/download/v@VERSION@/voodoo-windows-amd64.zip",
