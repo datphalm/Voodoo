@@ -47,6 +47,7 @@ jobs:
             test "$(wc -l < SHA256SUMS)" -eq 44
             sha256sum --check SHA256SUMS
           )
+          python3 -B packaging/release.py --verify-manifests "$GITHUB_REF_NAME" dist
           sh dist/install.sh --from "$PWD/dist" --bin-dir "$RUNNER_TEMP/voodoo-test"
           "$RUNNER_TEMP/voodoo-test/voodoo" version
           sh dist/install.sh --uninstall --bin-dir "$RUNNER_TEMP/voodoo-test"

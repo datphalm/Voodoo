@@ -106,7 +106,7 @@ func TestStudioBrowser(t *testing.T) {
 	s.Publish(Event{Kind: "bus", Target: "self", Name: "second.event"})
 	wait(`document.querySelector("#status").textContent==="Live" && document.querySelectorAll("#bus-log details").length===2`)
 	s.Publish(Event{Kind: "mcp", Name: "fixture.call", Status: "ok"})
-	for _, width := range []int{1152, 360} {
+	for _, width := range []int{1152, 360, 320} {
 		if err := p.Call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 768, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -171,6 +171,20 @@ func TestStudioBrowser(t *testing.T) {
 	wait(`document.readyState==="complete" && !document.querySelector("#gate")?.hidden && document.querySelector("#studio")?.hidden && !document.querySelector("#token")?.value`)
 	login(s.Token)
 	wait(`window.studioErrors===0 && document.querySelector("#status").textContent==="Live" && document.querySelector("#scope").disabled && document.querySelector("#bus-log .log").childElementCount>1`)
+	wait(`document.querySelector("#targets").textContent.includes("voodoo scan") && document.querySelector("#watch-status").disabled`)
+	for _, step := range []struct{ key, panel, check string }{
+		{"ArrowRight", "drivers", `document.querySelector("#driver-events").textContent.includes("No driver events")`},
+		{"ArrowRight", "graph", `document.querySelector("#copy-node").disabled`},
+		{"End", "shader", `document.querySelector("#shader-inspect").disabled && document.querySelector("#shader-stage").disabled`},
+		{"ArrowLeft", "trace", `document.querySelector("#trace-start").disabled && document.querySelector("#trace-window").disabled`},
+		{"ArrowUp", "blueprint", `document.querySelector("#bp-apply").disabled && document.querySelector("#bp-manifest").textContent.includes("Connect")`},
+		{"Home", "activity", `document.querySelector("#watch-status").disabled`},
+	} {
+		if _, err := p.Eval(ctx, fmt.Sprintf(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:%q,bubbles:true}))`, step.key)); err != nil {
+			t.Fatal(err)
+		}
+		wait(fmt.Sprintf(`document.activeElement.dataset.panel===%q && !document.querySelector("#panel-%s").hidden && document.documentElement.scrollWidth<=innerWidth && window.studioErrors===0 && (%s)`, step.panel, step.panel, step.check))
+	}
 	if err := p.Call(ctx, "Page.navigate", map[string]string{"url": "about:blank"}, nil); err != nil {
 		t.Fatal(err)
 	}

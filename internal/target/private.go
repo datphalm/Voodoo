@@ -105,8 +105,9 @@ func privateName(name string) bool {
 	return filepath.IsLocal(name) && name != "." && !strings.ContainsAny(name, "/\\:")
 }
 
-// ReadPrivate reads a bounded regular file via the same handle it verifies.
-func ReadPrivate(root *os.Root, name string, limit int64) ([]byte, error) {
+// OpenPrivateFile verifies a bounded regular file and returns the same handle
+// to the caller. Bound subsequent reads too, since the file may grow.
+func OpenPrivateFile(root *os.Root, name string, limit int64) (*os.File, error) {
 	if !privateName(name) {
 		return nil, errors.New("invalid private filename")
 	}
@@ -121,11 +122,21 @@ func ReadPrivate(root *os.Root, name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	actual, err := f.Stat()
-	if err != nil || !os.SameFile(info, actual) {
+	if err != nil || !os.SameFile(info, actual) || actual.Size() > limit {
+		f.Close()
 		return nil, errors.New("private file changed while opening")
 	}
+	return f, nil
+}
+
+// ReadPrivate reads a bounded regular file via the same handle it verifies.
+func ReadPrivate(root *os.Root, name string, limit int64) ([]byte, error) {
+	f, err := OpenPrivateFile(root, name, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if len(b) > int(limit) {
 		return nil, errors.New("oversized private file")

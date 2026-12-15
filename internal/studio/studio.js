@@ -125,7 +125,7 @@ function setTargets(list) {
   get("target-count").textContent = list.length;
   const container = get("targets");
   container.replaceChildren();
-  if (!list.length) container.append(empty("No connected targets", "Attach an app or connect a VDP driver."));
+  if (!list.length) container.append(empty("No connected targets", "Run voodoo scan or voodoo vdp connect --help, connect a target, then choose Refresh."));
   for (const t of list) {
     const row = button("", () => selectTarget(t.id));
     row.className = t.id === target ? "item selected" : "item";
@@ -193,6 +193,22 @@ function revealPanel() {
 }
 window.addEventListener("resize", revealPanel);
 for (const item of navigation) {
+  item.onkeydown = e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+    const index = Array.prototype.indexOf.call(navigation, item);
+    const n = navigation.length;
+    let next;
+    switch (e.key) {
+      case "ArrowRight": case "ArrowDown": next = (index + 1) % n; break;
+      case "ArrowLeft": case "ArrowUp": next = (index + n - 1) % n; break;
+      case "Home": next = 0; break;
+      case "End": next = n - 1; break;
+      default: return;
+    }
+    e.preventDefault();
+    navigation[next].focus();
+    navigation[next].click();
+  };
   item.onclick = () => {
     for (const other of navigation) other.removeAttribute("aria-current");
     item.setAttribute("aria-current", "page");
@@ -222,7 +238,7 @@ async function loadPanel() {
     section.inert = false;
     section.removeAttribute("aria-busy");
     render([]);
-    notice("Choose a connected target.");
+    notice("Connect a target, then choose Refresh.");
     return;
   }
   section.setAttribute("aria-busy", "true");
@@ -690,7 +706,8 @@ function showBranches(list) {
   table.replaceChildren();
   host.replaceChildren();
   if (!list.length) {
-    host.append(empty("No branch history", "Capture a session or fork a branch to start."));
+    host.append(empty("No branch history", target ? "Run voodoo branch fork <name> to create a branch." : "Connect a target to see its history."));
+    table.append(empty("No branches", "Branches available for checkout will appear here."));
     return;
   }
   const positions = new Map(), lanes = [];
@@ -765,7 +782,7 @@ function showMods(list) {
   get("mod-count").textContent = list.length;
   const table = get("mod-list");
   table.replaceChildren();
-  if (!list.length) table.append(empty("No active mods", "Apply a mod to the selected target to see its priority and capabilities."));
+  if (!list.length) table.append(empty("No active mods", target ? "Apply a mod to see its priority and capabilities." : "Connect a target to inspect its mods."));
   for (const mod of list) {
     const row = make("div", "item");
     const description = titleLine(mod.name || mod.id, [mod.id, mod.version].filter(Boolean).join(" · "));

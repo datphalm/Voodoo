@@ -39,7 +39,7 @@ func TestDoctorReport(t *testing.T) {
 	if report.Version != target.Version || report.Go != runtime.Version() || report.Platform != runtime.GOOS+"/"+runtime.GOARCH {
 		t.Fatalf("wrong platform report: %s", data)
 	}
-	required := []string{"version", "Chromium", "CDP", "Sidecar", "WAL",
+	required := []string{"version", "PATH", "Install receipt", "Config / data", "Chromium", "CDP", "Sidecar", "WAL",
 		"VDP android", "VDP fsclip", "VDP audio", "VDP sysmon",
 		"VDP native", "VDP gfx", "VDP vm", "VDP net",
 		"SDK Go", "SDK Python", "SDK TypeScript", "SDK Rust", "SDK C++"}

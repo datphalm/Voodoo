@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The CLI and MCP server now report 2.0.0. Drivers continue to speak VDP v1. The [driver guide](docs/WRITING_A_DRIVER.md) and [four local examples](examples/quickstart/) cover reversible writes, events, MCP, tracing and replay.
+- `voodoo doctor` checks PATH, installation receipts and access to the data directory. Redirected output stays JSON. Use `--human` for a checklist in a pipe.
+- Press `?` in `voodoo top` for keyboard help. Use the arrow keys with the Studio navigation focused to switch panels.
+- Small VDP frames reuse cleared scratch buffers. [Benchmark results](docs/BENCHMARKS.md) include allocation counts, measured latency and reproduction commands.
 - The release workflow builds the CLI and eight Go drivers for Windows x64, Linux x64 and both Intel and Apple silicon Macs. It keeps individual executable downloads and adds a ZIP or tar archive per platform. The [local fixtures](README.md#local-drivers) require separate Windows x64 builds.
 - Added [11 local recipes](examples/drivers/recipes/) for the native, graphics, VM and network drivers. A successful local apply returns a single-use undo handle. Six additional MCP tools work with the native score fixture.
 - DirectX 12 now renders offscreen with WARP, compiles HLSL at runtime and restores the original pipeline on undo. The graphics driver also supports DirectX 11, OpenGL and Vulkan test renderers.

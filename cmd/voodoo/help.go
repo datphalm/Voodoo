@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -8,6 +10,45 @@ import (
 	"strings"
 	"time"
 )
+
+// Use only validated command names for suggestions. Never echo a full
+// command line, which can include driver credentials or request bodies.
+func printFailure(w io.Writer, cmd string, args []string, err error) {
+	name := "voodoo " + cmd
+	if len(args) > 0 && validOperation(cmd, args[0]) {
+		name += " " + args[0]
+	}
+	reason := err.Error()
+	if strings.HasPrefix(reason, "usage: ") {
+		fmt.Fprintf(w, "%s: invalid arguments\n%s\n", name, reason)
+		return
+	}
+	fmt.Fprintf(w, "%s: %s\n", name, reason)
+	switch {
+	case strings.Contains(reason, "(see voodoo "), cmd == "_keep", errors.Is(err, context.Canceled):
+		return
+	case errors.Is(err, os.ErrNotExist):
+		fmt.Fprintln(w, "Check the input path and retry with the full path to an existing file or directory.")
+	case errors.Is(err, os.ErrPermission):
+		fmt.Fprintln(w, "Check file and directory permissions for your account. Run voodoo doctor to check the data directory.")
+	case errors.Is(err, context.DeadlineExceeded):
+		fmt.Fprintln(w, "Run voodoo sidecar status and voodoo doctor to check availability before retrying.")
+	case reason == "no active session" && cmd == "trace":
+		fmt.Fprintln(w, "Start a recording with voodoo trace start before taking a snapshot or stopping it.")
+	case reason == "no active session" && cmd == "diff":
+		fmt.Fprintln(w, "Capture named snapshots first with voodoo diff capture <name>.")
+	case reason == "no active session" && cmd == "vdp":
+		fmt.Fprintln(w, "Run voodoo vdp list to check which drivers are connected.")
+	case reason == "no active session":
+		fmt.Fprintln(w, "Run voodoo top --once to check active targets and mods.")
+	case strings.HasPrefix(reason, "no connected target "):
+		fmt.Fprintln(w, "Run voodoo scan, then voodoo attach <app> --isolated for the intended app.")
+	case cmd == "wish" && strings.Contains(reason, "locked mod.toml"):
+		fmt.Fprintln(w, "Review the wish and recompile it with voodoo wish compile <wish.json> --out <new-dir>.")
+	default:
+		fmt.Fprintf(w, "Run %s --help for usage and options.\n", name)
+	}
+}
 
 // Keep operands separate from flags. Help uses the same flag definitions as
 // parsing and the same runtime operations as dispatch.
@@ -76,10 +117,11 @@ func commandHelp(w io.Writer, fs *flag.FlagSet, sub string) {
 	switch cmd {
 	case "doctor":
 		fmt.Fprintln(w, "Check local capabilities without starting a session. Redirected output is JSON.")
-		fmt.Fprintln(w, "Check the driver binaries and optional local runtimes with voodoo doctor --json.")
+		fmt.Fprintln(w, "Check PATH, the install receipt, data access, drivers and optional runtimes.")
+		fmt.Fprintln(w, "Use --human for a checklist in a pipe or --out FILE for a private JSON report.")
 	case "top":
 		fmt.Fprintln(w, "See connected VDP drivers, active backends, per-target mods and recent bus topics.")
-		fmt.Fprintln(w, "Tab cycles panels. Use j/k to select, u to undo, r to refresh and q to quit.")
+		fmt.Fprintln(w, "Tab cycles panels. Use j/k or arrows to select, u to undo, r to refresh, ? for help and q to quit.")
 	case "studio":
 		fmt.Fprintln(w, "Use voodoo studio start and enter the printed token in the local Studio page.")
 		fmt.Fprintln(w, "Open Drivers to inspect native, gfx, vm and net objects, preview pixels and rules, or undo one driver mod.")

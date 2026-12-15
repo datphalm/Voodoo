@@ -59,6 +59,7 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
       get("uia-pid").value = get("uia-selector").value = get("package-path").value = "";
       get("package-result").hidden = true;
       get("trace-filter").value = "";
+      traceKey = undefined;
       setTrace({});
       passes.clear();
       inspect([]);
@@ -77,7 +78,7 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
     } else if (next === "shader") {
       if (inspected) refreshShader();
     } else return false;
-    if (!target) notice("Choose a connected target.");
+    if (!target) notice("Connect a target, then choose Refresh.");
     return true;
   }
   get("watch-status").onclick = () => run(send("watch/status"), list => {
@@ -133,7 +134,7 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
     verified = null;
     const tag = get("bp-validation"), output = get("bp-manifest");
     get("bp-apply").disabled = get("bp-download").disabled = true;
-    output.textContent = "";
+    output.textContent = target ? "" : "Connect a target to validate the blueprint and preview mod.toml.";
     tag.textContent = target ? "Checking…" : "No target";
     tag.className = "tag";
     if (panel !== "blueprint" || !target) return;
@@ -322,7 +323,8 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
     const events = data.events || [], spans = data.spans || [];
     get("trace-start").disabled = !target || Boolean(data.recording);
     get("trace-stop").disabled = !data.recording;
-    get("trace-window").disabled = Boolean(data.recording);
+    get("trace-window").disabled = !target || Boolean(data.recording);
+    get("trace-filter").disabled = !target;
     get("trace-save").disabled = !events.length;
     const state = get("trace-state");
     state.textContent = data.recording ? "Recording" : events.length ? "Stopped" : "Idle";
@@ -375,7 +377,8 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
       if (count >= 300) break;
     }
     if (!count) groups.push(term ? empty("No matching events", "Try another topic, source or node.") :
-      empty(trace.recording ? "Listening for events" : "No recorded events", "Record a trace and interact with the selected target."));
+      empty(trace.recording ? "Listening for events" : "No recorded events", target ?
+        "Record a trace and interact with the selected target." : "Connect a target to start recording."));
     else if (count >= 300) groups.push(make("p", "footnote", "Showing the latest 300 matches. Export JSON for the full trace."));
     area.replaceChildren(...groups);
   }
@@ -469,7 +472,7 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
     if (!uniforms.length) {
       const plain = currentCanvas()?.kind === "2d";
       controls.append(plain ? empty("Canvas 2D", "Use a canvas pass above to change this surface.") :
-        empty("No active uniforms", "Inspect a WebGL canvas or capture its programs on reload."));
+        empty("No active uniforms", target ? "Inspect a WebGL canvas or capture its programs on reload." : "Connect a browser target to inspect a canvas."));
       return;
     }
     let total = 0;
@@ -518,7 +521,9 @@ export function createLabs({get, make, svg, button, empty, api, notice, report, 
   }
   function showSource() {
     const text = currentProgram()?.[stage.value];
-    get("shader-source").textContent = text || (currentCanvas()?.kind === "2d" ? "Canvas 2D has no GLSL source." : "No source captured. Try Capture on reload.");
+    stage.disabled = !currentProgram();
+    get("shader-source").textContent = text || (!target ? "Connect a browser target to view shader source." :
+      currentCanvas()?.kind === "2d" ? "Canvas 2D has no GLSL source." : "No source captured. Try Capture on reload.");
   }
   function showPass() {
     for (const b of passButtons.querySelectorAll("button")) {

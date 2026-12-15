@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -78,5 +79,10 @@ func TestWindowsConsole(t *testing.T) {
 	c := TopController{Snapshot: func(context.Context) (DashboardSnapshot, error) { calls++; return sample(), nil }}
 	if err := c.Run(t.Context(), in, out, false); err != nil || calls != 1 || mode(in) != im || mode(out) != om {
 		t.Fatalf("live mode calls=%d, err=%v", calls, err)
+	}
+	want := errors.New("cannot read dashboard")
+	c.Snapshot = func(context.Context) (DashboardSnapshot, error) { return DashboardSnapshot{}, want }
+	if err := c.Run(t.Context(), in, out, false); !errors.Is(err, want) || mode(in) != im || mode(out) != om {
+		t.Fatalf("console modes after failed snapshot: %v", err)
 	}
 }

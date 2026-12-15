@@ -46,7 +46,7 @@
   <div id="studio" hidden>
     <aside>
       <div class="brand"><svg><use href="#mark"/></svg>voodoo <span>Studio</span></div>
-      <nav aria-label="Workspace">
+      <nav aria-label="Workspace" aria-describedby="nav-keys">
         <button data-panel="activity" aria-current="page"><svg><use href="#activity"/></svg>Activity</button>
         <button data-panel="drivers"><svg><use href="#drivers"/></svg>Drivers</button>
         <button data-panel="graph"><svg><use href="#graph"/></svg>Semantic graph</button>
@@ -58,6 +58,7 @@
         <button data-panel="trace"><svg><use href="#trace"/></svg>Causal X-Ray</button>
         <button data-panel="shader"><svg><use href="#shader"/></svg>Shader Lab</button>
       </nav>
+      <p id="nav-keys">Use <kbd>←</kbd> <kbd>→</kbd> to switch panels</p>
       <div class="sidebar-end">
         <span class="mono" id="address"></span>
         <button id="disconnect"><svg><use href="#lock"/></svg>Disconnect</button>
