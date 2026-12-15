@@ -76,7 +76,8 @@ try {
         $tests = @(
             'TestFaultDriverRecovery','TestFaultControlDisconnect','TestFaultControlOversizeShutdown',
             'TestFaultControlIdleShutdown','TestFaultActiveHTTPDrain',
-            'TestFaultJournalRecovery','TestFaultJournalSharing','TestFaultJournalChurn','TestFaultCLIRecovery',
+            'TestFaultJournalRecovery','TestFaultJournalSharing','TestFaultJournalChurn','TestJournalReindexFileClaims',
+            'TestFaultCLIRecovery',
             'TestStageJunction','TestCacheJunction','TestStateAppJunction','TestDirectoryJunctions',
             'TestDriverSessionBoundary','TestChildAuthorityBoundary','TestSessionObservationBoundary',
             'TestDriverResultBoundary','TestDriverEventProjection',

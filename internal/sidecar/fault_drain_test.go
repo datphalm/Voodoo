@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,26 +13,18 @@ import (
 	"time"
 )
 
-// The server can discard an unused transport on shutdown, but a request
-// already reading its body must get the opportunity to finish and persist.
-func TestFaultActiveHTTPDrain(t *testing.T) {
-	dir := t.TempDir()
-	s := startTestServerIn(t, dir)
-	info := s.Info()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+func beginStateUpload(t *testing.T, ctx context.Context, info Info, path string, size int) (net.Conn, *bufio.Reader) {
+	t.Helper()
 	conn, err := new(net.Dialer).DialContext(ctx, "tcp4", info.Addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { _ = conn.Close() })
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	const path = "/api/state/app/drain"
-	const body = `{"data":{"count":37}}`
-	_, err = fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: %s\r\nX-Voodoo-Token: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n", path, info.Addr, info.Token, len(body))
+	_, err = fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: %s\r\nX-Voodoo-Token: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n", path, info.Addr, info.Token, size)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +37,20 @@ func TestFaultActiveHTTPDrain(t *testing.T) {
 	if resp.StatusCode != http.StatusContinue {
 		t.Fatalf("before state upload: %d", resp.StatusCode)
 	}
+	return conn, reader
+}
+
+// The server can discard an unused transport on shutdown, but a request
+// already reading its body must get the opportunity to finish and persist.
+func TestFaultActiveHTTPDrain(t *testing.T) {
+	dir := t.TempDir()
+	s := startTestServerIn(t, dir)
+	info := s.Info()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	const path = "/api/state/app/drain"
+	const body = `{"data":{"count":37}}`
+	conn, reader := beginStateUpload(t, ctx, info, path, len(body))
 
 	closed := make(chan error, 1)
 	go func() { closed <- s.Close() }()
@@ -55,7 +62,7 @@ func TestFaultActiveHTTPDrain(t *testing.T) {
 	if _, err := io.WriteString(conn, body); err != nil {
 		t.Fatal(err)
 	}
-	resp, err = http.ReadResponse(reader, nil)
+	resp, err := http.ReadResponse(reader, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,5 +84,40 @@ func TestFaultActiveHTTPDrain(t *testing.T) {
 	}
 	if err := restarted.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A stalled body must still exhaust the HTTP grace period. Both callers
+// should see that failure, even with a hijacked WebSocket to shut down.
+func TestFaultStalledHTTPShutdown(t *testing.T) {
+	s := startTestServer(t)
+	info := s.Info()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	room := dialTestWS(t, info.WSURL+"/ws/room/drain?token="+info.Token)
+	if welcome := readWSJSON(t, ctx, room); welcome["type"] != "welcome" {
+		t.Fatal(welcome)
+	}
+	_, reader := beginStateUpload(t, ctx, info, "/api/state/app/stalled", 1)
+
+	closed := make(chan error, 2)
+	for range 2 {
+		go func() { closed <- s.Close() }()
+	}
+	for range 2 {
+		select {
+		case err := <-closed:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("shutdown with an unfinished upload: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("shutdown did not force the stalled connection closed")
+		}
+	}
+	if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("stalled upload after shutdown: %v", err)
+	}
+	if st := s.Status(); st.Rooms != 0 || st.RoomPeers != 0 {
+		t.Fatalf("room still registered after shutdown: %+v", st)
 	}
 }

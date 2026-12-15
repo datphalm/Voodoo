@@ -57,7 +57,7 @@ func faultDriverOverlay(t *testing.T) {
 	if s.id != "net" { faultBarrier("apply") }
 	result, err := apply()
 	if err == nil && s.id == "net" { faultBarrier("apply") }
-	if err == nil && s.id == "native" { faultBarrier("committed") }`)
+	if err == nil && s.id != "net" { faultBarrier("committed") }`)
 	insert("if err := undo(); err != nil {", "if s.id != \"net\" { faultBarrier(\"undo\") }\nif err := undo(); err != nil {")
 	insert("if committed && publish != nil", "if s.id == \"net\" { faultBarrier(\"undo\") }\nif committed && publish != nil")
 	source += `
@@ -144,7 +144,7 @@ func (p faultProcess) exited(t *testing.T, expected uint32) {
 // Validate the current driver against the journal's creation time, not
 // just a numeric PID. Only its direct children with exact private build
 // paths can be interrupted, and only via the handle checked here.
-func faultTree(t *testing.T, driver, recipe string, pid int) (faultProcess, []faultProcess) {
+func faultTree(t *testing.T, driver, recipe, runtimePath string, pid int, interrupt bool) (faultProcess, []faultProcess) {
 	t.Helper()
 	c := driverClaims(t, 1)[0]
 	if c.PID != pid || pid < 2 {
@@ -156,10 +156,20 @@ func faultTree(t *testing.T, driver, recipe string, pid int) (faultProcess, []fa
 		t.Fatalf("driver creation time differs from WAL: %v", err)
 	}
 	names := map[string]int{}
+	dir := filepath.Join(filepath.Dir(driver), "testdata", "fixture")
 	if recipe == "net" {
 		names = map[string]int{"schannel-fixture.exe": 2, "openssl-fixture.exe": 2, "server-fixture.exe": 1}
+	} else if runtimePath != "" {
+		if interrupt || !filepath.IsAbs(runtimePath) {
+			t.Fatal("managed fixture hosts require an absolute image path and observation only")
+		}
+		dir = filepath.Dir(runtimePath)
+		names[filepath.Base(runtimePath)] = 1
 	} else {
-		backend := map[string]string{"native": "native", "gfx-dx11": "dx11", "vm-unity": "unity"}[recipe]
+		_, backend, explicit := strings.Cut(recipe, "-")
+		if !explicit {
+			backend = recipe
+		}
 		names[backend+"-fixture.exe"] = 1
 	}
 	snapshot, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
@@ -178,8 +188,7 @@ func faultTree(t *testing.T, driver, recipe string, pid int) (faultProcess, []fa
 		if names[name] < 1 {
 			t.Fatalf("unexpected child image %s", name)
 		}
-		expected := filepath.Join(filepath.Dir(driver), "testdata", "fixture", name)
-		children = append(children, faultPin(t, entry.ProcessID, expected, recipe != "net"))
+		children = append(children, faultPin(t, entry.ProcessID, filepath.Join(dir, name), interrupt))
 		names[name]--
 	}
 	if !errors.Is(err, syscall.ERROR_NO_MORE_FILES) {
@@ -190,7 +199,7 @@ func faultTree(t *testing.T, driver, recipe string, pid int) (faultProcess, []fa
 			t.Fatalf("missing %d live %s", count, name)
 		}
 	}
-	t.Logf("checked WAL owner PID %d and %d live children against private build", pid, len(children))
+	t.Logf("checked private driver WAL owner PID %d and %d live child images", pid, len(children))
 	return parent, children
 }
 
@@ -199,15 +208,25 @@ func TestFaultDriverRecovery(t *testing.T) {
 	t.Setenv("VOODOO_TEST_FAULT_PHASE", "")
 	cli := compileCLI(t, t.TempDir())
 	faultDriverOverlay(t)
-	for _, recipe := range []string{"native", "gfx-dx11", "vm-unity", "net"} {
+	// Resolve the runtime images before isolatedHost redirects LOCALAPPDATA.
+	runtimes := map[string]string{
+		"vm-jvm":    filepath.Join(os.Getenv("JAVA_HOME"), "bin", "java.exe"),
+		"vm-python": filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Python", "Python314", "python.exe"),
+		"vm-dotnet": filepath.Join(os.Getenv("ProgramFiles"), "dotnet", "dotnet.exe"),
+	}
+	for _, recipe := range []string{"native", "gfx-dx11", "gfx-dx12", "gfx-opengl", "gfx-vulkan", "vm-unity", "vm-unreal", "vm-jvm", "vm-python", "vm-dotnet", "net"} {
 		t.Run(recipe, func(t *testing.T) {
 			provider, backend, _ := strings.Cut(recipe, "-")
 			driver := build(t, provider, backend)
 			t.Setenv("VOODOO_DRIVER_DIR", filepath.Dir(driver))
-			phases := []string{"apply", "undo", "concurrent"}
-			if recipe == "native" {
-				// Separate fixture loss from provider exit after a verified
-				// score write, before the host receives its undo handle.
+			var phases []string
+			switch recipe {
+			case "native", "gfx-dx11", "vm-unity", "net":
+				phases = []string{"apply", "undo", "concurrent"}
+			}
+			if recipe != "net" {
+				// Exit after the change, before sending the receipt. The
+				// network apply case already interrupts at this point.
 				phases = append(phases, "committed")
 			}
 			for _, phase := range phases {
@@ -222,14 +241,14 @@ func TestFaultDriverRecovery(t *testing.T) {
 						faultConcurrent(t, h, recipe, req)
 						return
 					}
-					faultInterrupt(t, h, driver, recipe, phase, req)
+					faultInterrupt(t, h, driver, recipe, runtimes[recipe], phase, req)
 				})
 			}
 		})
 	}
 }
 
-func faultInterrupt(t *testing.T, h hostCLI, driver, recipe, phase string, req session.Request) {
+func faultInterrupt(t *testing.T, h hostCLI, driver, recipe, runtimePath, phase string, req session.Request) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
@@ -280,9 +299,9 @@ func faultInterrupt(t *testing.T, h hostCLI, driver, recipe, phase string, req s
 	if _, err := fmt.Fscanln(bufio.NewReader(conn), &gotNonce, &gotPhase, &pid); err != nil || gotNonce != nonce || gotPhase != phase {
 		t.Fatalf("barrier authentication or direction failed: %v", err)
 	}
-	parent, children := faultTree(t, driver, recipe, pid)
-	parentExit := uint32(0)
 	providerExit := recipe == "net" || phase == "committed"
+	parent, children := faultTree(t, driver, recipe, runtimePath, pid, !providerExit)
+	parentExit := uint32(0)
 	if providerExit {
 		parentExit = 86
 		if _, err := conn.Write([]byte("X")); err != nil {
@@ -309,6 +328,9 @@ func faultInterrupt(t *testing.T, h hostCLI, driver, recipe, phase string, req s
 	if providerExit && !strings.Contains(err.Error(), "EOF") && !strings.Contains(err.Error(), "closed pipe") {
 		t.Errorf("missing driver channel error: %v", err)
 	}
+	if providerExit && op == "driver.apply" && !strings.Contains(err.Error(), "exit status 86") {
+		t.Errorf("missing provider exit error on failed apply: %v", err)
+	}
 	if !providerExit && !strings.Contains(err.Error(), fmt.Sprintf("fixture %d:", children[0].pid)) {
 		t.Errorf("missing failed fixture identity: %v", err)
 	}
@@ -326,9 +348,17 @@ func faultInterrupt(t *testing.T, h hostCLI, driver, recipe, phase string, req s
 	}
 	parent.exited(t, parentExit)
 	if providerExit {
-		for _, p := range children {
-			p.exited(t, 0)
+		childExit := uint32(0)
+		if phase == "committed" && (recipe == "vm-unity" || recipe == "vm-unreal") {
+			// abi::serve checks the original snapshot at EOF. The provider
+			// exited after the write, so the ABI fixture must detect the
+			// missing rollback. Normal undo below must still exit zero.
+			childExit = 1
 		}
+		for _, p := range children {
+			p.exited(t, childExit)
+		}
+		t.Logf("verified provider exit %d and %d child exits with status %d", parentExit, len(children), childExit)
 	}
 	// The connection watcher removes the exited driver asynchronously.
 	faultWaitEmpty(t, h)

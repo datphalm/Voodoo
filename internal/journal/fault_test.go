@@ -10,6 +10,53 @@ import (
 	"testing"
 )
 
+// A release after several in-memory compactions must refer to the moved
+// entry. Check this by recovering actual owned files in reverse order.
+func TestJournalReindexFileClaims(t *testing.T) {
+	ctx := t.Context()
+	s := WALStore{Dir: t.TempDir()}
+	track := func(name string) string {
+		t.Helper()
+		path := filepath.Join(s.Dir, name)
+		must(t, os.WriteFile(path, []byte(name), 0600))
+		id, err := s.TrackFile(ctx, "temp", path)
+		must(t, err)
+		return id
+	}
+	first := track("first.tmp")
+	released := track("released.tmp")
+	last := track("last.tmp")
+	must(t, s.Release(ctx, first))
+	for range 32 {
+		must(t, s.Claim(ctx, claim("temporary")))
+		must(t, s.Release(ctx, "temporary"))
+	}
+	must(t, s.Release(ctx, released))
+	newest := track("newest.tmp")
+	log := filepath.Join(s.Dir, logName)
+	before := readFile(t, log)
+	pending, err := s.Pending(ctx)
+	must(t, err)
+	if len(pending) != 2 || pending[0].ID != last || pending[1].ID != newest || !bytes.Equal(before, readFile(t, log)) {
+		t.Fatalf("pending order or original log changed: %+v", pending)
+	}
+	report, err := s.Recover(ctx)
+	must(t, err)
+	if report.Corrupt != 0 || len(report.Failed) != 0 || !slices.Equal(report.Recovered, []string{newest, last}) {
+		t.Fatalf("unexpected replay: %+v", report)
+	}
+	for _, name := range []string{"released.tmp", "first.tmp"} {
+		if string(readFile(t, filepath.Join(s.Dir, name))) != name {
+			t.Fatalf("changed released file %s", name)
+		}
+	}
+	for _, name := range []string{"newest.tmp", "last.tmp"} {
+		if _, err := os.Lstat(filepath.Join(s.Dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("recovery of %s: %v", name, err)
+		}
+	}
+}
+
 // Exercise real file receipts and durable releases. A damaged release cannot
 // erase its claim. A different MAC with an intact CRC must stop the entire
 // recovery before even an unrelated, authentic resource can be removed.
