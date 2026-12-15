@@ -361,11 +361,6 @@ func parseMessage(protocol string, wire []byte, response bool) (message, error) 
 	return m, nil
 }
 
-func payload(protocol string, wire []byte, response bool) ([]byte, error) {
-	m, err := parseMessage(protocol, wire, response)
-	return m.body, err
-}
-
 // Splice only matched string literals. This preserves key order, whitespace,
 // escape spelling, nested objects and numbers too large for a float64.
 func rewriteBody(protocol string, body []byte, rules []Rule) ([]byte, bool, error) {

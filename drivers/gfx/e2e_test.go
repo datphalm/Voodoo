@@ -366,6 +366,20 @@ func testRendering(t *testing.T, exe, backend, source string) string {
 		if after.count(t, "pipelineCreates") != outlined.count(t, "pipelineCreates") {
 			t.Fatal("failed HLSL compilation created a PSO")
 		}
+		// This compiles successfully. D3DReflect must still reject a shader
+		// requiring a resource that the empty root signature cannot supply.
+		unbound := map[string]string{"source": `Texture2D<float4> image : register(t0);
+float4 main() : SV_Target { return image.Load(int3(0, 0, 0)); }`}
+		if _, err := s.call("shader.push", unbound); !errors.As(err, &rpc) || rpc.Code != -32000 ||
+			!strings.Contains(rpc.Message, "no shader resource bindings") {
+			t.Fatalf("expected DX12 resource reflection rejection: %v", err)
+		}
+		unchanged := s.expectRestored(outlined)
+		for _, metric := range []string{"pipelineCreates", "pipelineDestroys", "livePipelines"} {
+			if unchanged.count(t, metric) != outlined.count(t, metric) {
+				t.Fatalf("unbound resource affected %s", metric)
+			}
+		}
 	}
 	if err := s.client.Rollback(t.Context(), replace); err == nil {
 		t.Fatal("out of order shader rollback succeeded")

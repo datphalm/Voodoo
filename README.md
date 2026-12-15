@@ -110,6 +110,8 @@ voodoo doctor --json
 
 For a developer check, install the [five SDK toolchains](docs/VDP_V1_SPEC.md#try-a-driver) and run `& ./scripts/verify-drivers.ps1 -RaceChildren`. It rebuilds the checkout fixtures, runs conformance tests and checks export and fresh replay. See [VDP launch and rollback](docs/VDP_V1_SPEC.md#launch-a-separately-built-target) for supported target types and pinning.
 
+For a longer Windows x64 check, close any fixtures running from this checkout and run `& ./scripts/verify-reliability.ps1`. It runs 100 apply and undo cycles per recipe on a shared host, exercises 640 extra loopback TLS connections, interrupts private test processes during apply and rollback, and fuzzes 12 parsers and transforms. Use `-Suite soak`, `-Suite pressure`, `-Suite fault` or `-Suite fuzz` to repeat one group. The suite requires local toolchains and a populated Go module cache. It checks for leftover processes and rejects skipped cases.
+
 ## Four demos
 
 Run the [launchers](scripts/demos/) from a checkout on Windows with PowerShell 5.1 or later. They use `voodoo.exe` in the repository root or build it with Go 1.27. Use disposable sessions on systems you have permission to modify.

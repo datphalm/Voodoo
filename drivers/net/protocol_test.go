@@ -11,6 +11,11 @@ import (
 	"testing"
 )
 
+func payload(protocol string, wire []byte, response bool) ([]byte, error) {
+	m, err := parseMessage(protocol, wire, response)
+	return m.body, err
+}
+
 func BenchmarkTransformRequest(b *testing.B) {
 	body := []byte(`{"name":"item","details":{"qty":42},"note":"` + strings.Repeat("x", 2048) + `"}`)
 	rules := []Rule{{"name", "item", "replacement", "both"}}
