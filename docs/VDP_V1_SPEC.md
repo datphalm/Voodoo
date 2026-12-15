@@ -4,6 +4,8 @@ A driver serves one authenticated local session. The host sends requests and the
 
 ## Try a driver
 
+The [ten-minute guide](WRITING_A_DRIVER.md) covers the three runnable reference drivers, optional event delivery, and per-driver conformance tests.
+
 From the checkout with `voodoo.exe` built, run this in PowerShell 7. The example changes an in-memory lamp and restores it at disconnect.
 
 ```powershell

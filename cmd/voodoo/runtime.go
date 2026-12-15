@@ -69,8 +69,8 @@ func inputJSON(text string) (json.RawMessage, error) {
 			return nil, err
 		}
 	}
-	if !json.Valid(b) {
-		return nil, errors.New("expected JSON or @file.json")
+	if !jsontext.Value(b).IsValid() {
+		return nil, errors.New("expected JSON or @file.json with valid UTF-8 and unique field names")
 	}
 	return b, nil
 }
@@ -81,7 +81,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	var app, config, scope, value, attrs, kind, pipe, command, out, format, encoding, path, addr, cert, key, code, room, url, method, text string
 	var pid, hwnd, source, event uint64
 	var fromTrace, modID, commands string
-	var values, reload bool
+	var values, reload, human bool
 	var index int
 	var x, y, depth int
 	var duration time.Duration
@@ -97,6 +97,8 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		fs.StringVar(&out, "out", "", "write result to this path")
 	}
 	switch cmd {
+	case "doctor":
+		fs.BoolVar(&human, "human", false, "print the checklist even when redirected")
 	case "trace":
 		fs.StringVar(&format, "format", "json", "json or mermaid")
 		fs.StringVar(&config, "config", "", "trace filter JSON or @file")
@@ -182,10 +184,13 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		return err
 	}
 	if cmd == "doctor" {
-		if fs.NArg() != 0 || len(extra) != 0 {
-			return errors.New("usage: voodoo doctor [--json] [--out report.json]")
+		if human && (*asJSON || out != "") {
+			return errors.New("--human requires terminal-style output. Omit --json and --out, or use voodoo doctor --json")
 		}
-		return runDoctor(ctx, *asJSON, out)
+		if fs.NArg() != 0 || len(extra) != 0 {
+			return errors.New("usage: voodoo doctor [--human | --json [--out report.json]]")
+		}
+		return runDoctor(ctx, *asJSON, human, out)
 	}
 	sub := fs.Arg(0)
 	if sub == "" && (cmd == "studio" || cmd == "expose") {
@@ -409,7 +414,7 @@ func bindOperands(fs *flag.FlagSet, op string, r *session.Request, text string) 
 	switch op {
 	case "graph.read", "graph.write", "graph.invoke", "branch.diff", "diff.compare":
 		if fs.NArg() != 3 {
-			return fmt.Errorf("%s %s requires two arguments", cmd, sub)
+			return fmt.Errorf("%s %s requires two arguments. Use voodoo %s %s %s", cmd, sub, cmd, sub, operationArgs[op])
 		}
 		if op == "branch.diff" || op == "diff.compare" {
 			r.From, r.To = fs.Arg(1), fs.Arg(2)
@@ -421,7 +426,7 @@ func bindOperands(fs *flag.FlagSet, op string, r *session.Request, text string) 
 		r.Node, r.Name = graph.NodeID(fs.Arg(1)), fs.Arg(2)
 	case "diff.capture", "diff.drop", "branch.checkout", "branch.fork", "branch.merge", "vdp.disconnect", "ghost.key", "ghost.text", "replay.record", "replay.serve", "wish.compile", "wish.verify":
 		if fs.NArg() != 2 {
-			return fmt.Errorf("%s %s requires one argument", cmd, sub)
+			return fmt.Errorf("%s %s requires one argument. Use voodoo %s %s %s", cmd, sub, cmd, sub, operationArgs[op])
 		}
 		r.Name = fs.Arg(1)
 	case "uia.invoke", "uia.set-value", "uia.toggle", "uia.select", "uia.remove-from-selection":

@@ -1,0 +1,3 @@
+[mcp_servers.voodoo]
+command = "voodoo"
+args = ["mcp"]

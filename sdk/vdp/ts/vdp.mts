@@ -4,6 +4,14 @@ import { timingSafeEqual } from "node:crypto";
 const limit = 1 << 20;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 export type Params = Record<string, unknown>;
+export type Handler = (method: string, params: Params) => unknown;
+export type CellRef = { node: string; name: string };
+export type StateCell = { name: string; value: unknown; writable: boolean; revision: number };
+export type Effect = { value?: unknown; undoId?: string };
+export type DriverEvent = {
+  sequence: number; topic: string; node?: string; cell?: string; data?: unknown;
+  diff?: { from: number; to: number; added?: Params[]; updated?: Params[]; removed?: string[] };
+};
 export class Fault extends Error {
   code: number;
   constructor(code: number, message: string) {
@@ -36,7 +44,7 @@ function request(data: Buffer) {
     else {
       if (!token[1] && !token[0].includes("\\u")) continue;
       const name = JSON.parse(token[1] ? token[0].slice(0, -1) : token[0]);
-      if (!name.isWellFormed()) throw new Error("invalid Unicode escape");
+      if (/[\uD800-\uDFFF]/u.test(name)) throw new Error("invalid Unicode escape");
       if (!token[1]) continue;
       const scope = scopes.at(-1)!;
       if (scope.has(name)) throw new Error("duplicate key");
@@ -47,6 +55,8 @@ function request(data: Buffer) {
         // Check the original number token before binary64 rounding.
         const integer = /^\s*(\d{1,20})\s*[,}]/.exec(tail)?.[1];
         invalidInteger = !integer || BigInt(integer) > 0xffffffffffffffffn;
+        if (integer && name === "expected" && BigInt(integer) > BigInt(Number.MAX_SAFE_INTEGER))
+          req.params.expected = BigInt(integer);
       }
       if (scopes.length === 1 && name === "id") {
         id = /^\s*("(?:[^"\\]|\\.)*"|[^,}\s]+)/.exec(tail)?.[1] ?? "";
@@ -60,11 +70,19 @@ function request(data: Buffer) {
       Array.isArray(params) || !id || Buffer.byteLength(id) > 128 ||
       (id[0] !== '"' && (!/^-?\d+$/.test(id) || BigInt.asIntN(64, BigInt(id)) !== BigInt(id))))
     throw new Error("invalid request");
-  return { id: JSON.rawJSON(id), invalidInteger, method: method as string, params: params as Params };
+  return { id, invalidInteger, method, params: params as Params };
 }
 
-function send(fields: Params) {
-  const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...fields }));
+// id is the already validated raw token, including quotes and escapes.
+// Keep it out of the binary64 conversion and echo it exactly.
+function send({ id, ...fields }: Params & { id?: string }) {
+  const payload = JSON.stringify({ jsonrpc: "2.0", ...fields }, (key, value: unknown) => {
+    if (typeof value === "number" && !Number.isFinite(value)) throw new Error("invalid number");
+    if (/[\uD800-\uDFFF]/u.test(key) || typeof value === "string" && /[\uD800-\uDFFF]/u.test(value))
+      throw new Error("bad Unicode");
+    return value;
+  });
+  const body = Buffer.from(id === undefined ? payload : payload.slice(0, -1) + ',"id":' + id + '}');
   if (body.length > limit) throw new Error("reply too large");
   const header = Buffer.allocUnsafe(4);
   header.writeUInt32LE(body.length);
@@ -77,12 +95,21 @@ function send(fields: Params) {
   }
 }
 
-export function emit(subscription: string, event: Params) {
-  send({ method: "event.emit", params: { subscription, event } });
+export function emit(subscription: string, event: DriverEvent) {
+  if (!subscription || Buffer.byteLength(subscription) > 128)
+    throw new Fault(-32602, "invalid subscription");
+  try { send({ method: "event.emit", params: { subscription, event } }); }
+  catch { throw new StreamError(); }
 }
 
-export function serve(driver: string, methods: string[],
-                      handle: (method: string, params: Params) => unknown, restore: () => void) {
+class StreamError extends Error {}
+
+export function serve(driver: string, methods: readonly string[], handle: Handler, restore: () => void) {
+  if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(driver) || driver === "." || driver === ".." ||
+      methods.length !== new Set(methods).size ||
+      methods.some(m => !m || m.trim() !== m || Buffer.byteLength(m) > 128) ||
+      methods.includes("state.subscribe") !== methods.includes("state.unsubscribe"))
+    throw new Error("invalid driver or capabilities");
   const session = process.env.VOODOO_VDP_SESSION ?? "";
   const token = process.env.VOODOO_VDP_TOKEN ?? "";
   if (!session || Buffer.byteLength(session) > 128 || Buffer.byteLength(token) < 16 ||
@@ -114,11 +141,18 @@ export function serve(driver: string, methods: string[],
           throw new Fault(-32602, "invalid parameters");
         if (method === "vdp.close") {
           ready = false;
-          restore();
+          try { restore(); } catch { throw new Fault(-32000, "restore failed"); }
           send({ id, result: {} });
           return;
         }
-        send({ id, result: handle(method, p) ?? null });
+        let result: unknown;
+        try { result = handle(method, p); }
+        catch (error) {
+          if (error instanceof Fault) throw error;
+          if (error instanceof StreamError) throw error;
+          throw new Fault(-32000, "driver error");
+        }
+        send({ id, result: result ?? null });
       } catch (e) {
         if (!(e instanceof Fault)) throw e;
         send({ id, error: { code: e.code, message: e.message || "driver error" } });
@@ -128,6 +162,8 @@ export function serve(driver: string, methods: string[],
   } catch {
     process.exitCode = 1;
   } finally {
-    if (ready) restore();
+    if (ready) {
+      try { restore(); } catch { process.exitCode = 1; }
+    }
   }
 }

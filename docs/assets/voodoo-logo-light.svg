@@ -1,46 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="390" height="116" viewBox="0 0 390 116" role="img" aria-label="voodoo">
-  <style>
-    @media (prefers-reduced-motion: no-preference) {
-      .lift { transform-origin: 79px 18px; animation: lift 5s ease-in-out infinite; }
-      .eyes { transform-origin: 0 65px; animation: glance 5s ease-in-out infinite; }
-      @keyframes lift {
-        0%, 18%, 72%, 100% { transform: rotate(0deg); }
-        34%, 45% { transform: rotate(-2.4deg); }
-        60% { transform: rotate(1.2deg); }
-      }
-      @keyframes glance {
-        0%, 12%, 76%, 84%, 90%, 100% { transform: translate(0, 0); }
-        26%, 43% { transform: translate(5px, -4px); }
-        61% { transform: translate(5px, 3px); }
-        87% { transform: scaleY(.12); }
-      }
-    }
-  </style>
-  <g fill="#171819">
-    <path d="M2 38h15l15 37-9 12ZM68 38h12L41 94H29Z"/>
-    <path fill="#db410b" d="M14 109 76 16l5 4Z"/>
-    <circle fill="#db410b" cx="79" cy="18" r="6"/>
-    <circle cx="79" cy="18" r="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 104" width="330" height="104" role="img" aria-label="voodoo">
+  <defs>
+    <mask id="voodoo-v-cut-light">
+      <rect width="330" height="104" fill="#ffffff" />
+      <polygon points="73,16 80,21 26,92 19,87" fill="#000000" />
+    </mask>
+  </defs>
+
+  <!-- Foundry v + first oo -->
+  <g fill="#0F172A" fill-rule="evenodd">
+    <path d="M22 36 L33 36 L47 69.5 L61 36 L72 36 L52 80 L42 80 Z" mask="url(#voodoo-v-cut-light)" />
+    <path transform="translate(92 58)" d="M0,-22.5 C12.8,-22.5 21,-13.8 21,0 C21,13.8 12.8,22.5 0,22.5 C-12.8,22.5 -21,13.8 -21,0 C-21,-13.8 -12.8,-22.5 0,-22.5 Z M0,-14.2 C-6.8,-14.2 -11.5,-8.4 -11.5,0 C-11.5,8.4 -6.8,14.2 0,14.2 C6.8,14.2 11.5,8.4 11.5,0 C11.5,-8.4 6.8,-14.2 0,-14.2 Z" />
+    <path transform="translate(140 58)" d="M0,-22.5 C12.8,-22.5 21,-13.8 21,0 C21,13.8 12.8,22.5 0,22.5 C-12.8,22.5 -21,13.8 -21,0 C-21,-13.8 -12.8,-22.5 0,-22.5 Z M0,-14.2 C-6.8,-14.2 -11.5,-8.4 -11.5,0 C-11.5,8.4 -6.8,14.2 0,14.2 C6.8,14.2 11.5,8.4 11.5,0 C11.5,-8.4 6.8,-14.2 0,-14.2 Z" />
   </g>
-  <g stroke="#171819" fill="none" stroke-width="12">
-    <circle cx="97" cy="66" r="23"/>
-    <circle cx="161" cy="66" r="23"/>
-  </g>
-  <g fill="#db410b" class="eyes">
-    <circle cx="97" cy="65" r="5"/>
-    <circle cx="162" cy="65" r="5"/>
-  </g>
-  <g class="lift">
-    <g stroke="#171819" fill="none" stroke-width="12">
-      <circle cx="226" cy="66" r="23"/>
-      <path d="M249 17V94"/>
-      <circle cx="291" cy="66" r="23"/>
-      <circle cx="356" cy="66" r="23"/>
+
+  <!-- Expressive eye pair tracking the puppet motion -->
+  <g transform="translate(92 58)">
+    <g>
+      <animateTransform attributeName="transform" type="scale" values="1 1;1 1;1 0.1;1 1;1 1" keyTimes="0;0.74;0.78;0.82;1" dur="4.4s" repeatCount="indefinite" />
+      <circle cx="-3" cy="-2" r="3.6" fill="#FF4D00">
+        <animate attributeName="cx" values="-4;-4;5;5;-4" keyTimes="0;0.18;0.34;0.76;0.92" dur="4.4s" repeatCount="indefinite" />
+        <animate attributeName="cy" values="-3;-3;-4;2;-3" keyTimes="0;0.18;0.42;0.64;0.92" dur="4.4s" repeatCount="indefinite" />
+      </circle>
     </g>
-    <g stroke="#db410b" stroke-width="1.6" fill="#db410b">
-      <path d="M249 18H79l277 25" fill="none"/>
-      <circle cx="249" cy="18" r="3"/>
-      <circle cx="356" cy="43" r="3"/>
+  </g>
+  <g transform="translate(140 58)">
+    <g>
+      <animateTransform attributeName="transform" type="scale" values="1 1;1 1;1 0.1;1 1;1 1" keyTimes="0;0.74;0.78;0.82;1" dur="4.4s" repeatCount="indefinite" />
+      <circle cx="-3" cy="-2" r="3.6" fill="#FF4D00">
+        <animate attributeName="cx" values="-4;-4;5;5;-4" keyTimes="0;0.18;0.34;0.76;0.92" dur="4.4s" repeatCount="indefinite" />
+        <animate attributeName="cy" values="-3;-3;-4;2;-3" keyTimes="0;0.18;0.42;0.64;0.92" dur="4.4s" repeatCount="indefinite" />
+      </circle>
     </g>
+  </g>
+
+  <!-- Taut orange puppet strings anchored from pinhead to d & final o -->
+  <g fill="none" stroke="#FF4D00" stroke-width="1.4" stroke-dasharray="260" stroke-dashoffset="260">
+    <line x1="75.5" y1="18.5" x2="205.4" y2="17">
+      <animate attributeName="stroke-dashoffset" values="260;260;0;0;260;260" keyTimes="0;0.14;0.24;0.74;0.84;1" dur="4.4s" repeatCount="indefinite" />
+      <animate attributeName="x1" values="75.5;75.5;71.4;78.7;75.5;75.5" keyTimes="0;0.26;0.42;0.60;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1" dur="4.4s" repeatCount="indefinite" />
+      <animate attributeName="y1" values="18.5;18.5;15.8;21.0;18.5;18.5" keyTimes="0;0.26;0.42;0.60;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1" dur="4.4s" repeatCount="indefinite" />
+      <animate attributeName="x2" values="205.4;205.4;201.0;208.6;205.4;205.4" keyTimes="0;0.26;0.42;0.60;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1" dur="4.4s" repeatCount="indefinite" />
+      <animate attributeName="y2" values="17;17;15.5;18.4;17;17" keyTimes="0;0.26;0.42;0.60;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1" dur="4.4s" repeatCount="indefinite" />
+    </line>
+    <line x1="75.5" y1="18.5" x2="286" y2="35">
+      <animate attributeName="stroke-dashoffset" values="260;260;0;0;260;260" keyTimes="0;0.16;0.26;0.74;0.84;1" dur="4.4s" repeatCount="indefinite" />
+      <animate attributeName="x1" values="75.5;75.5;71.4;78.7;75.5;75.5" keyTimes="0;0.26;0.42;0.60;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1" dur="4.4s" repeatCount="indefinite" />
+      <animate attributeName="y1" values="18.5;18.5;15.8;21.0;18.5;18.5" keyTimes="0;0.26;0.42;0.60;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1" dur="4.4s" repeatCount="indefinite" />
+      <animate attributeName="x2" values="286;286;283.1;287.5;286;286" keyTimes="0;0.26;0.42;0.60;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1" dur="4.4s" repeatCount="indefinite" />
+      <animate attributeName="y2" values="35;35;25.0;42.7;35;35" keyTimes="0;0.26;0.42;0.60;0.74;1" calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1" dur="4.4s" repeatCount="indefinite" />
+    </line>
+  </g>
+
+  <!-- Controlled d o o block pulled and tilted cleanly, then restored -->
+  <g fill="#0F172A" fill-rule="evenodd">
+    <animateTransform attributeName="transform" type="rotate"
+      values="0 189 58; 0 189 58; -6 189 58; 4.5 189 58; 0 189 58; 0 189 58"
+      keyTimes="0; 0.26; 0.42; 0.60; 0.74; 1"
+      calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1"
+      dur="4.4s" repeatCount="indefinite" />
+    <path transform="translate(189 58)" d="M0,-22.5 C12.8,-22.5 21,-13.8 21,0 C21,13.8 12.8,22.5 0,22.5 C-12.8,22.5 -21,13.8 -21,0 C-21,-13.8 -12.8,-22.5 0,-22.5 Z M0,-14.2 C-6.8,-14.2 -11.5,-8.4 -11.5,0 C-11.5,8.4 -6.8,14.2 0,14.2 C6.8,14.2 11.5,8.4 11.5,0 C11.5,-8.4 6.8,-14.2 0,-14.2 Z" />
+    <rect x="200.5" y="17" width="9.8" height="63" />
+    <path transform="translate(238 58)" d="M0,-22.5 C12.8,-22.5 21,-13.8 21,0 C21,13.8 12.8,22.5 0,22.5 C-12.8,22.5 -21,13.8 -21,0 C-21,-13.8 -12.8,-22.5 0,-22.5 Z M0,-14.2 C-6.8,-14.2 -11.5,-8.4 -11.5,0 C-11.5,8.4 -6.8,14.2 0,14.2 C6.8,14.2 11.5,8.4 11.5,0 C11.5,-8.4 6.8,-14.2 0,-14.2 Z" />
+    <path transform="translate(286 58)" d="M0,-22.5 C12.8,-22.5 21,-13.8 21,0 C21,13.8 12.8,22.5 0,22.5 C-12.8,22.5 -21,13.8 -21,0 C-21,-13.8 -12.8,-22.5 0,-22.5 Z M0,-14.2 C-6.8,-14.2 -11.5,-8.4 -11.5,0 C-11.5,8.4 -6.8,14.2 0,14.2 C6.8,14.2 11.5,8.4 11.5,0 C11.5,-8.4 6.8,-14.2 0,-14.2 Z" />
+    <circle cx="205.4" cy="17" r="2.6" fill="#FF4D00" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.22;0.26;0.74;0.80;1" dur="4.4s" repeatCount="indefinite" />
+    </circle>
+    <circle cx="286" cy="35" r="2.6" fill="#FF4D00" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.24;0.28;0.74;0.80;1" dur="4.4s" repeatCount="indefinite" />
+    </circle>
+  </g>
+
+  <!-- Tapered pin lever -->
+  <g>
+    <animateTransform attributeName="transform" type="rotate"
+      values="0 48 56; 0 48 56; -6 48 56; 5 48 56; 0 48 56; 0 48 56"
+      keyTimes="0; 0.26; 0.42; 0.60; 0.74; 1"
+      calcMode="spline" keySplines="0 0 1 1; 0.4 0 0.2 1; 0.4 0 0.2 1; 0.3 0 0.2 1; 0 0 1 1"
+      dur="4.4s" repeatCount="indefinite" />
+    <polygon points="73.2,18.2 76.2,20.5 22.8,89.4 22.1,88.8" fill="#FF4D00" />
+    <circle cx="75.5" cy="18.5" r="4.4" fill="#FF4D00" />
+    <circle cx="75.5" cy="18.5" r="1.4" fill="#FFFFFF" />
   </g>
 </svg>

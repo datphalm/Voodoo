@@ -54,7 +54,7 @@ func (d *decoder) read(b byte) byte {
 		}
 	case !d.paste:
 		switch b {
-		case 'j', 'k', 'u', 'q', 'r', '\t':
+		case 'j', 'k', 'u', 'q', 'r', '?', '\t':
 			return b
 		}
 	}
@@ -68,6 +68,7 @@ type dashboard struct {
 	message  string
 	focus    int
 	offset   int
+	help     bool
 }
 
 func (d *dashboard) update(s DashboardSnapshot) {
@@ -96,6 +97,13 @@ func (d *dashboard) update(s DashboardSnapshot) {
 }
 
 func (d *dashboard) key(ctx context.Context, k byte, undo func(context.Context, TopAction) error) (refresh bool) {
+	if k == '?' {
+		d.help = !d.help
+		return false
+	}
+	if d.help {
+		return false
+	}
 	switch k {
 	case 'j', 'k':
 		d.message = ""
@@ -192,9 +200,10 @@ func (c TopController) live(ctx context.Context, out io.Writer, term *terminal) 
 	if p.noColor {
 		exit = restoreScreen
 	}
-	defer func() {
-		err = errors.Join(err, terminalSequence(out, exit), term.restore())
-	}()
+	// Restore console modes even if the writer fails while leaving the
+	// alternate screen. Keep VT output enabled until after that write.
+	defer func() { err = errors.Join(err, term.restore()) }()
+	defer func() { err = errors.Join(err, terminalSequence(out, exit)) }()
 	if err := terminalSequence(out, enter); err != nil {
 		return err
 	}

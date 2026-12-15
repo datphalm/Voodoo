@@ -15,6 +15,8 @@ broken = failed = False
 
 def handle(method, params):
     global broken
+    if method == "state.unsubscribe":
+        return {}
     if method == "state.subscribe":
         vdp.emit(params["id"], {"sequence": 1, "topic": "sample"})
         return {}
@@ -23,7 +25,7 @@ def handle(method, params):
 
 
 try:
-    vdp.serve("demo", ["state.subscribe", "graph.query"], handle, lambda: restored.append(True))
+    vdp.serve("demo", ["state.subscribe", "state.unsubscribe", "graph.query"], handle, lambda: restored.append(True))
 except SystemExit as error:
     failed = True
     assert error.code == 1

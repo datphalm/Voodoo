@@ -277,6 +277,33 @@ func TestInstallFailures(t *testing.T) {
 		}
 	}
 }
+func TestChangedStageRetainsJournal(t *testing.T) {
+	src, parent := project(t), t.TempDir()
+	dest := filepath.Join(parent, "dest")
+	var stage string
+	aborted := false
+	_, err := Pull(t.Context(), PackageRef{Source: src}, PullOptions{
+		Dest: dest,
+		BeforeStage: func(r Receipt) error {
+			stage = filepath.Join(filepath.Dir(r.Path), r.Stage)
+			return nil
+		},
+		BeforeInstall: func(r Receipt) error {
+			if r.SHA256 == "" || filepath.Base(stage) != r.Stage {
+				t.Fatal("missing staged digest or identity")
+			}
+			return os.WriteFile(filepath.Join(stage, "mod.js"), []byte("new edit"), 0600)
+		},
+		Abort: func() error { aborted = true; return nil },
+	})
+	if !errors.Is(err, ErrChanged) || aborted || string(read(t, filepath.Join(stage, "mod.js"))) != "new edit" {
+		t.Fatalf("lost edited stage or its claim: abort=%t err=%v", aborted, err)
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("published changed stage", err)
+	}
+}
+
 func TestConcurrentPublication(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

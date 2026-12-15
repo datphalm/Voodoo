@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import struct
@@ -23,6 +24,39 @@ def checksum(path):
 def unix(path):
     value = path.as_posix()
     return "/" + value[0].lower() + value[2:] if os.name == "nt" else value
+
+
+def read_winget(data):
+    """Parse only the emitted YAML subset (scalars and lists of flat maps)."""
+    top, group = {}, None
+    for line in data.decode("utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"(  - |    )?([A-Za-z][A-Za-z0-9]*):(?: (.+))?", line)
+        if not match:
+            raise ValueError(f"invalid Winget line: {line}")
+        prefix, key, value = match.groups()
+        if prefix is None:
+            row, group = top, None
+        elif group is not None and value is not None:
+            if prefix == "  - ":
+                group.append({})
+            if not group:
+                raise ValueError("expected list item")
+            row = group[-1]
+        else:
+            raise ValueError("unexpected indentation")
+        if key in row:
+            raise ValueError(f"duplicate Winget key: {key}")
+        if value is None:
+            group = row[key] = []
+        elif value.startswith('"'):
+            row[key] = json.loads(value)
+        elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .:/_-]*", value) and ": " not in value:
+            row[key] = value
+        else:
+            raise ValueError(f"unexpected Winget scalar: {value}")
+    return top
 
 
 class ReleaseTests(unittest.TestCase):
@@ -109,6 +143,18 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(subprocess.run, [*installer, "--uninstall"], check=True, timeout=60)
         self.assertEqual(json.loads(subprocess.check_output(
             [self.bin / ("voodoo" + suffix), "version", "--json"], timeout=15))["vdp"], 1)
+        profile = self.root / "test profile"
+        profile.mkdir()
+        env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
+                   HOME=str(profile), XDG_CONFIG_HOME=str(profile), APPDATA=str(profile), LOCALAPPDATA=str(profile))
+        env.pop("VOODOO_DRIVER_DIR", None)
+        doctor = json.loads(subprocess.check_output([self.bin / ("voodoo" + suffix), "doctor", "--json"],
+                                                    env=env, cwd=self.root, timeout=30))
+        checks = {item["name"]: item for item in doctor["checks"]}
+        for label in ["Install receipt", "PATH", *("VDP " + name.removeprefix("voodoo-driver-") for name in release.TOOLS[1:])]:
+            self.assertEqual(checks[label]["status"], "ok", checks[label])
+        self.assertIn("8 drivers", checks["Install receipt"]["detail"])
+        self.assertEqual(list(profile.iterdir()), [])
 
         def frame(number, method, params):
             data = json.dumps(dict(jsonrpc="2.0", id=number, method=method, params=params)).encode()
@@ -139,6 +185,98 @@ class ReleaseTests(unittest.TestCase):
                 closed = json.loads(out[8+n:])
                 self.assertEqual(closed["id"], 2)
                 self.assertIn("result", closed)
+
+    def test_manifest_structures(self):
+        base = "https://github.com/datphalm/Voodoo/releases/download/v2.3.4/"
+        sums = {line[66:]: line[:64] for line in self.sums.read_text().splitlines()}
+        with zipfile.ZipFile(self.dist / "package-manifests.zip") as z:
+            files = {name: z.read(name) for name in z.namelist()}
+        win = "voodoo-windows-amd64.zip"
+        scoop = json.loads(files["scoop/voodoo.json"])
+        self.assertEqual(scoop["version"], "2.3.4")
+        self.assertEqual(scoop["bin"], [tool + ".exe" for tool in release.TOOLS])
+        self.assertEqual(scoop["architecture"], {"64bit": {"url": base + win, "hash": sums[win]}})
+
+        for kind, suffix in [("version", ""), ("installer", ".installer"), ("defaultLocale", ".locale.en-US")]:
+            data = files[f"winget/datphalm.voodoo{suffix}.yaml"]
+            self.assertEqual(data.splitlines()[0].decode(),
+                             f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.{kind}.1.10.0.schema.json")
+            manifest = read_winget(data)
+            self.assertEqual(manifest["ManifestType"], kind)
+            self.assertEqual(manifest["ManifestVersion"], "1.10.0")
+            self.assertEqual(manifest["PackageIdentifier"], "datphalm.voodoo")
+            self.assertEqual(manifest["PackageVersion"], "2.3.4")
+            if kind == "installer":
+                self.assertEqual(manifest["InstallerType"], "zip")
+                self.assertEqual(manifest["NestedInstallerType"], "portable")
+                self.assertEqual(manifest["NestedInstallerFiles"],
+                                 [{"RelativeFilePath": t + ".exe", "PortableCommandAlias": t} for t in release.TOOLS])
+                self.assertEqual(manifest["Installers"], [{"Architecture": "x64", "InstallerUrl": base + win,
+                                                            "InstallerSha256": sums[win]}])
+            elif kind == "defaultLocale":
+                self.assertEqual(manifest["PackageLocale"], "en-US")
+                self.assertEqual(manifest["ReleaseNotesUrl"], "https://github.com/datphalm/Voodoo/releases/tag/v2.3.4")
+                self.assertEqual(manifest["PackageName"], "voodoo")
+            else:
+                self.assertEqual(manifest["DefaultLocale"], "en-US")
+
+        brew = files["homebrew/voodoo.rb"].decode()
+        if shutil.which("ruby"):
+            subprocess.run(["ruby", "-c"], input=brew, text=True, check=True, timeout=20)
+        self.assertEqual(re.findall(r'^  version "([^"]+)"$', brew, re.M), ["2.3.4"])
+        blocks, downloads = [], {}
+        for line in brew.splitlines():
+            statement = line.strip()
+            if statement == "end":
+                self.assertTrue(blocks)
+                blocks.pop()
+            elif statement.startswith(("class ", "def ")) or statement.endswith(" do"):
+                blocks.append(statement)
+            elif statement.startswith(("url ", "sha256 ")):
+                key = tuple(blocks)
+                downloads.setdefault(key, []).append(statement.replace("#{version}", "2.3.4"))
+        self.assertEqual(blocks, [])
+        expected = {}
+        for target, scope in [("darwin-arm64", ("on_macos do", "on_arm do")),
+                              ("darwin-amd64", ("on_macos do", "on_intel do")),
+                              ("linux-amd64", ("on_linux do",))]:
+            bundle = f"voodoo-{target}.tar.gz"
+            expected[("class Voodoo < Formula", *scope)] = [f'url "{base}{bundle}"', f'sha256 "{sums[bundle]}"']
+        self.assertEqual(downloads, expected)
+        install = re.search(r"  def install\n    bin.install (.*?)\n    doc.install", brew, re.S)
+        self.assertIsNotNone(install)
+        self.assertEqual(json.loads("[" + install[1] + "]"), list(release.TOOLS))
+        self.assertIn('doc.install "THIRD_PARTY_NOTICES.txt"', brew)
+        self.assertIn('assert_match "voodoo #{version}", shell_output("#{bin}/voodoo version")', brew)
+
+    def test_final_checksums_and_manifests(self):
+        self.sums.unlink()
+        release.write_checksums(self.dist)
+        lines = self.sums.read_bytes().splitlines(keepends=True)
+        self.assertEqual(len(lines), 44)
+        release.verify_manifests("v2.3.4", self.dist)
+        with self.assertRaisesRegex(ValueError, "manifest does not match"):
+            release.verify_manifests("v2.3.5", self.dist)
+        raw = b"".join(lines)
+        self.sums.write_bytes(raw.replace(b"  voodoo-", b" *voodoo-"))
+        release.verify_manifests("v2.3.4", self.dist)
+        windows = next(line for line in lines if line.endswith(b"  voodoo-windows-amd64.zip\n"))
+        for damaged in [raw + windows, raw.replace(windows, b""), raw.replace(windows[:64], b"0"*64),
+                        raw.replace(windows[:64], b"broken"), raw.replace(windows[66:], b"../unrelated\n")]:
+            self.sums.write_bytes(damaged)
+            with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+                release.verify_manifests("v2.3.4", self.dist)
+        # A valid checksum for a modified ZIP is insufficient if a manifest
+        # contains a stale hash or points at another release.
+        path = self.dist / "package-manifests.zip"
+        with zipfile.ZipFile(path) as z:
+            files = {name: z.read(name) for name in z.namelist()}
+        files["scoop/voodoo.json"] = files["scoop/voodoo.json"].replace(windows[:64], b"0" * 64)
+        release.zip_files(path, files)
+        self.sums.unlink()
+        release.write_checksums(self.dist)
+        with self.assertRaisesRegex(ValueError, "manifest does not match"):
+            release.verify_manifests("v2.3.4", self.dist)
 
     def test_invalid_inputs(self):
         for tag in ("../v1", "1.0.0", "v01.2.3", "v1.0.0\n", "v1.0.0-rc"):
@@ -183,6 +321,44 @@ class ReleaseTests(unittest.TestCase):
             return result.stdout + result.stderr
 
         return commands, run
+
+    def test_shell_busy_lock(self):
+        _, run = self.shell_runner()
+        local = ("--from", unix(self.dist))
+        lock = self.bin / ".voodoo-install.lock"
+        lock.mkdir(parents=True)
+        backup = lock / "keep"
+        backup.write_bytes(b"pending")
+        # Switching archive targets must still find the same host lock,
+        # including under /tmp on Linux and /var/folders on macOS.
+        for platform in ("Linux/x86_64", "Darwin/arm64"):
+            for args in (local, ("--uninstall",)):
+                with self.subTest(platform=platform, command=args[0]):
+                    self.assertIn("cannot lock", run(*args, platform=platform, success=False))
+                    self.assertEqual(backup.read_bytes(), b"pending")
+                    self.assertEqual(list(self.bin.iterdir()), [lock])
+
+    def test_shell_parent_link(self):
+        _, run = self.shell_runner()
+        outside = self.root / "outside"
+        outside.mkdir()
+        link = self.root / "alias"
+        if os.name == "nt":
+            # Git Bash recognizes junctions even on hosts without symlink privileges.
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                            "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
+                            "-Path $env:TEST_LINK -Target $env:TEST_OUTSIDE | Out-Null"],
+                           env=dict(os.environ, TEST_LINK=str(link), TEST_OUTSIDE=str(outside)),
+                           check=True, timeout=30)
+            self.addCleanup(link.rmdir)
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        self.bin = link / "new" / "bin"
+        self.assertIn("symlink", run("--from", unix(self.dist), success=False))
+        self.assertEqual(list(outside.iterdir()), [])
+        self.bin = self.root / "new" / ".." / "bin"
+        self.assertIn("parent traversal", run("--from", unix(self.dist), success=False))
+        self.assertFalse((self.root / "new").exists())
 
     def test_interrupted_install(self):
         commands, run = self.shell_runner()

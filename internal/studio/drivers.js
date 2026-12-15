@@ -66,7 +66,9 @@ export function createDrivers({get, make, button, svg, empty, titleLine, showNod
     }
     list.replaceChildren(...rows);
     get("driver-count").textContent = groups.size;
-    if (!rows.length) list.append(empty("No universal drivers", "Connect native, gfx, vm or net to the selected target."));
+    if (!rows.length) list.append(empty("No universal drivers", active ?
+      "Connect native, gfx, vm or net. Other VDP drivers appear in Semantic graph." :
+      "Connect a driver with voodoo vdp connect, then choose Refresh."));
   }
 
   function renderPreviews(pipeline, loop) {
@@ -104,7 +106,8 @@ export function createDrivers({get, make, button, svg, empty, titleLine, showNod
       row.append(titleLine(m.name || m.id, [m.id, m.driver, m.backend === m.driver ? "" : m.backend].filter(Boolean).join(" · ")), undo(m));
       return row;
     });
-    if (!rows.length) rows.push(empty("No driver mods", "Manually connected drivers have no mod to undo."));
+    if (!rows.length) rows.push(empty("No driver mods", active ?
+      "Manually connected drivers have no mod to undo." : "Connect a target to inspect its driver mods."));
     get("driver-mods").replaceChildren(...rows);
   }
 
@@ -165,12 +168,12 @@ export function createDrivers({get, make, button, svg, empty, titleLine, showNod
     const destination = get(panel === "drivers" ? "driver-tree" : "graph-home");
     if (tree.parentElement !== destination) destination.append(tree);
     if (panel !== "drivers") return false;
-    previous = previousMods = "";
+    previous = previousMods = previousList = "";
     lastEvent = 0;
     renderGraph([], []);
     renderMods([]);
-    get("driver-events").replaceChildren();
-    drawEvents();
+    if (active) drawEvents();
+    else get("driver-events").replaceChildren(empty("No driver events", "Connect a target to see changes from its drivers."));
     state.textContent = active ? "Reading…" : "No target selected";
     if (active) refresh();
     return true;

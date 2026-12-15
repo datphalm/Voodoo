@@ -2,6 +2,7 @@
 import hmac
 import json
 import os
+import re
 import struct
 import sys
 
@@ -100,11 +101,22 @@ def _send(*, id=None, **fields):
 
 
 def emit(subscription, event):
-    _send(method="event.emit", params={"subscription": subscription, "event": event})
+    if not isinstance(subscription, str) or not 0 < len(subscription.encode()) <= 128:
+        raise Fault(-32602, "invalid subscription")
+    try:
+        _send(method="event.emit", params={"subscription": subscription, "event": event})
+    except (TypeError, ValueError, RecursionError):
+        raise OSError("invalid event") from None
 
 
 def serve(name, methods, handle, restore):
     """Handle calls serially. Restore outstanding receipts on close or a broken stream."""
+    methods = tuple(methods)
+    if (not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name) or name in (".", "..") or
+            len(set(methods)) != len(methods) or
+            any(not m or m.strip() != m or len(m.encode()) > 128 for m in methods) or
+            ("state.subscribe" in methods) != ("state.unsubscribe" in methods)):
+        raise ValueError("invalid driver or capabilities")
     session = os.getenv("VOODOO_VDP_SESSION", "")
     token = os.getenv("VOODOO_VDP_TOKEN", "")
     if (not 0 < len(session.encode()) <= 128 or not 16 <= len(token.encode()) <= 512 or
@@ -138,7 +150,10 @@ def serve(name, methods, handle, restore):
                     if p:
                         raise Fault(-32602, "invalid parameters")
                     ready = False
-                    restore()
+                    try:
+                        restore()
+                    except Exception:
+                        raise Fault(-32000, "restore failed") from None
                     _send(id=key, result={})
                     return
                 result = handle(method, p)
@@ -146,10 +161,18 @@ def serve(name, methods, handle, restore):
                 _send(id=key, error={"code": exc.code, "message": str(exc) or "driver error"})
                 if not ready:
                     raise SystemExit(1)
+            except (OSError, EOFError):
+                raise
+            except Exception:
+                # Do not put arbitrary exception text on the wire.
+                _send(id=key, error={"code": -32000, "message": "driver error"})
             else:
                 _send(id=key, result=result)
     except (EOFError, OSError, TypeError, ValueError, RecursionError):
         raise SystemExit(1) from None
     finally:
         if ready:
-            restore()
+            try:
+                restore()
+            except Exception:
+                raise SystemExit(1) from None

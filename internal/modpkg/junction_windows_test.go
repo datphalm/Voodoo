@@ -5,6 +5,7 @@ package modpkg
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,25 @@ import (
 	"voodoo/internal/target"
 	"voodoo/internal/testdata/junction"
 )
+
+func TestLocalRecipeAliases(t *testing.T) {
+	isolateStateDir(t)
+	alias := filepath.Join(t.TempDir(), "linked")
+	dir := junction.New(t, alias)
+	data, err := os.ReadFile("../../examples/drivers/recipes/native/mod.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mod.toml"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLocalDriver(t.Context(), filepath.Join(dir, "MOD.TOML"), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLocalDriver(t.Context(), filepath.Join(alias, "mod.toml"), false); err == nil {
+		t.Fatal("accepted recipe via a junction")
+	}
+}
 
 func TestCacheJunction(t *testing.T) {
 	isolateStateDir(t)

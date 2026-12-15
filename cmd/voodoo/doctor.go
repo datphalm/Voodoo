@@ -30,12 +30,26 @@ type check struct {
 
 // Keep the redacted session report intact for existing scripts. New checks
 // include only fixed labels, counts, known driver names and loopback ports.
-func runDoctor(ctx context.Context, asJSON bool, out string) error {
+func runDoctor(ctx context.Context, asJSON, human bool, out string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	data, err := session.Doctor(ctx)
-	if err != nil {
-		return err
+	dir := dataCheck(target.DataDir())
+	var sessions map[string]target.Session
+	var data json.RawMessage
+	var err error
+	if dir.Status == "error" {
+		// Do not load session files, probe saved listeners or open the WAL
+		// through a rejected data directory.
+		data = marshal(map[string]any{
+			"version": target.Version, "go": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH,
+			"wal": "skipped", "sidecar": nil, "sessions": map[string]any{}, "mods": map[string]string{},
+		})
+	} else {
+		data, err = session.Doctor(ctx)
+		if err != nil {
+			return err
+		}
+		sessions = target.LoadSessions()
 	}
 	var report map[string]json.RawMessage
 	if err := json.Unmarshal(data, &report); err != nil {
@@ -52,16 +66,23 @@ func runDoctor(ctx context.Context, asJSON bool, out string) error {
 		}
 	}
 	checks := []check{{"version", "ok", "voodoo " + target.Version + " · " + runtime.Version() + " · " + runtime.GOOS + "/" + runtime.GOARCH, ""}}
+	exe, _ := os.Executable()
+	checks = append(checks, pathCheck(exe), receiptCheck(exe), dir)
 	checks = append(checks, platformChecks(ctx)...)
 	apps, scanErr := chromium.New().Scan(ctx)
-	checks = append(checks, browserChecks(ctx, apps, scanErr, target.LoadSessions())...)
-	checks = append(checks, sidecarCheck(status, sidecar.DefaultPort), walCheck(wal))
-	exe, _ := os.Executable()
+	checks = append(checks, browserChecks(ctx, apps, scanErr, sessions)...)
+	if dir.Status == "error" {
+		for _, name := range []string{"Sidecar", "WAL"} {
+			checks = append(checks, check{name, "idle", "Skipped because the data directory failed its check", dir.Fix})
+		}
+	} else {
+		checks = append(checks, sidecarCheck(status, sidecar.DefaultPort), walCheck(wal))
+	}
 	checks = append(checks, driverChecks(filepath.Dir(exe))...)
 	checks = append(checks, sdkChecks()...)
 	checks = append(checks, fixtureChecks()...)
 	if out == "" && !asJSON {
-		if info, err := os.Stdout.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		if info, err := os.Stdout.Stat(); human || err == nil && info.Mode()&os.ModeCharDevice != 0 {
 			return printChecks(os.Stdout, checks)
 		}
 	}

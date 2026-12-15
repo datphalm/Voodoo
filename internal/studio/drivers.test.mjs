@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {driverEvent, rgba, ruleLabel} from "./drivers.js";
+import {createDrivers, driverEvent, rgba, ruleLabel} from "./drivers.js";
 
 test("driver panel renders only complete eight-bit RGBA samples", () => {
   assert.equal(rgba([255, 0, 0, 255]), "#FF0000FF");
@@ -35,4 +35,49 @@ test("driver events require a matching provider, topic and sequence", () => {
     assert.ok(!driverEvent({...event, data: null}));
   }
   assert.ok(!driverEvent({kind: "bus", name: "other", data: {event: "other", driver: "other", sequence: 1}}));
+});
+
+test("losing the target clears driver data and ignores in-flight results", async t => {
+  const original = globalThis.document;
+  globalThis.document = {hidden: false, addEventListener() {}};
+  t.after(() => {
+    if (original === undefined) delete globalThis.document;
+    else globalThis.document = original;
+  });
+  const elements = new Map();
+  const make = () => ({
+    children: [],
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; }
+  });
+  function get(id) {
+    if (!elements.has(id)) elements.set(id, make());
+    return elements.get(id);
+  }
+  let target = "demo", resolveGraph, calls = 0;
+  const errors = [], trees = [];
+  const drivers = createDrivers({get, make, empty: (title, hint) => [title, hint],
+    current: () => ({target, drivers: [], events: []}), report: e => errors.push(e),
+    showNodes: nodes => trees.push(nodes),
+    api: path => {
+      calls++;
+      if (path.startsWith("graph")) return new Promise(resolve => { resolveGraph = resolve; });
+      return Promise.resolve([]);
+    }
+  });
+  drivers.activate("drivers");
+  assert.equal(calls, 2);
+  assert.match(get("driver-events").children[0][0], /Waiting/);
+  target = "";
+  drivers.activate("drivers");
+  resolveGraph([{id: "old", kind: "vdp", provider: "native"}]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 2);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(trees, [[], []]);
+  assert.equal(get("driver-state").textContent, "No target selected");
+  assert.match(get("driver-list").children[0][1], /voodoo vdp connect/);
+  assert.match(get("driver-events").children[0][0], /No driver events/);
+  assert.match(get("driver-mods").children[0][1], /Connect a target/);
+  assert.equal(get("driver-previews").hidden, true);
 });

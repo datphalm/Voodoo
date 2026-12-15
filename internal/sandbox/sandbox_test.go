@@ -11,6 +11,23 @@ import (
 	"voodoo/internal/target"
 )
 
+func TestCanonicalNetworkScope(t *testing.T) {
+	g, err := sandbox.NewGate(3, []string{"net:2001:0DB8:0:0:0:0:0:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"wss://[2001:db8::1]:65535/events", "https://[2001:DB8::1]:1/"} {
+		if c, err := sandbox.URLCapability(u); err != nil || c != "net:2001:db8::1" || g.CheckURL(u) != nil {
+			t.Errorf("%q: %q %v", u, c, err)
+		}
+	}
+	for _, u := range []string{"wss://[2001:db8::2]/", "wss://[2001:db8::1]:0/", "file:///tmp/data"} {
+		if !errors.Is(g.CheckURL(u), sandbox.ErrDenied) {
+			t.Error("accepted out-of-scope URL", u)
+		}
+	}
+}
+
 func TestGate(t *testing.T) {
 	g, err := sandbox.NewGate(3, []string{"net:EXAMPLE.test", "net:::1", "room", "dom"})
 	if err != nil {

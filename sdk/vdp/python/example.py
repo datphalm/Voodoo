@@ -43,4 +43,6 @@ def handle(method, p):
     raise Fault(-32602, "invalid parameters")
 
 
-serve("demo", ["graph.query", "state.read", "state.write", "rollback"], handle, restore)
+methods = ["graph.query", "state.read", "state.write", "rollback"]
+if __name__ == "__main__":
+    serve("demo", methods, handle, restore)

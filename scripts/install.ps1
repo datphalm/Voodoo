@@ -90,9 +90,19 @@ function Update-VoodooPath([string]$Value, [bool]$Remove) {
     return "$Value;$BinDir"
 }
 
-[IO.Directory]::CreateDirectory($BinDir) | Out-Null
-if ([IO.File]::GetAttributes($BinDir) -band [IO.FileAttributes]::ReparsePoint) {
-    throw "Refusing a redirected bin directory $BinDir"
+# Check every ancestor before creating a child. Compare attributes on the
+# actual directory so short names and case differences need no exceptions.
+$dir = [IO.Path]::GetPathRoot($BinDir)
+foreach ($component in $BinDir.Substring($dir.Length).Split('\')) {
+    if (!$component) { continue }
+    $dir = [IO.Path]::Combine($dir, $component)
+    if (![IO.Directory]::Exists($dir)) {
+        if ($Uninstall) { throw 'Bin directory changed during uninstall.' }
+        [IO.Directory]::CreateDirectory($dir) | Out-Null
+    }
+    if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing a redirected bin directory $dir"
+    }
 }
 $stage = Join-Path $BinDir ('.voodoo-' + [guid]::NewGuid().ToString('N'))
 $lock = [IO.FileStream]::new((Join-Path $BinDir '.voodoo-install.lock'), [IO.FileMode]::CreateNew,
@@ -106,7 +116,8 @@ try {
         if ([IO.File]::GetAttributes($state) -band [IO.FileAttributes]::ReparsePoint) {
             throw "Refusing redirected receipt $state"
         }
-        $prior = [IO.File]::ReadAllText($state) | ConvertFrom-Json
+        $priorText = [IO.File]::ReadAllText($state)
+        $prior = $priorText | ConvertFrom-Json
         # Only complete, known layouts confer ownership. Never interpret a
         # receipt key as a path, or claim a new driver on a legacy install.
         $installed = if ($prior.schema -eq 1) { $legacy } elseif ($prior.schema -eq 2) { $tools }
@@ -181,6 +192,11 @@ try {
         if ($owned) {
             foreach ($name in $installed + $receipt) {
                 [IO.File]::Move((Join-Path $BinDir $name), (Join-Path $stage "$name.old"))
+            }
+            $savedReceipt = Join-Path $stage "$receipt.old"
+            if (([IO.File]::GetAttributes($savedReceipt) -band [IO.FileAttributes]::ReparsePoint) -or
+                ![string]::Equals([IO.File]::ReadAllText($savedReceipt), $priorText, [StringComparison]::Ordinal)) {
+                throw 'Installation receipt changed during update.'
             }
             foreach ($name in $installed) {
                 $old = Join-Path $stage "$name.old"

@@ -80,12 +80,28 @@ func (p *painter) layout(d *dashboard, w, h int) {
 		return ok
 	}
 	if w < 34 || h < 11 {
-		add(title, "top  q quit")
-		add("", fmt.Sprintf("%d targets  %d mods", len(d.Targets), len(d.mods)))
+		add(title, "q quit  top")
 		add(muted, "Resize to 34 x 11")
+		add("", fmt.Sprintf("%d targets  %d mods", len(d.Targets), len(d.mods)))
 		return
 	}
-	add(title, "VOODOO   /   TOP")
+	if d.help {
+		add(title, "VOODOO   /   KEYS")
+		add("", "Tab        Cycle panels")
+		add("", "j/k        Select or scroll")
+		add("", "Down/Up    Same as j/k")
+		add("", "u          Undo selected mod")
+		add(muted, "           Full row required")
+		add("", "r          Refresh now")
+		add("", "q, Ctrl+C  Quit")
+		add(title, "?          Return to dashboard")
+		return
+	}
+	if plain {
+		add(title, "VOODOO   /   TOP")
+	} else {
+		add(title, "VOODOO   /   TOP     ? help")
+	}
 	p.row = append(p.row[:0], d.Latency.Round(time.Microsecond).String()...)
 	p.row = append(p.row, " latency   "...)
 	p.row = strconv.AppendInt(p.row, int64(d.Handles), 10)
@@ -94,6 +110,7 @@ func (p *painter) layout(d *dashboard, w, h int) {
 	p.row = append(p.row, " goroutines"...)
 	add("", string(p.row))
 	names := [...]string{"", "TARGETS / VDP", "WATCH", "MOD STACK", "BUS"}
+	empty := [...]string{"", "  No targets. Run voodoo scan", "  No active watches", "  No mods to undo", "  Waiting for events"}
 	count := [...]int{0, len(d.Targets), len(d.Watches), len(d.mods), len(d.Events)}
 	rows := [bus + 1]int{}
 	if plain {
@@ -143,7 +160,7 @@ func (p *painter) layout(d *dashboard, w, h int) {
 		p.row = strconv.AppendInt(p.row, int64(n), 10)
 		add(heading, string(p.row))
 		if n == 0 {
-			add(muted, "  -")
+			add(muted, empty[i])
 		}
 		for j := start; j < end; j++ {
 			switch i {
@@ -229,6 +246,12 @@ func (p *painter) layout(d *dashboard, w, h int) {
 		switch {
 		case d.message != "":
 			add(title, d.message)
+		case w < 55 && p.visible:
+			add(muted, "q quit  Tab panels  j/k  u undo")
+		case w < 55 && (d.focus == 0 || d.focus == stack) && len(d.mods) > 0 && d.selected >= 0:
+			add(muted, "q quit  Tab panels  undo hidden")
+		case w < 55:
+			add(muted, "q quit  Tab panels  r refresh")
 		case p.visible:
 			add(muted, "q quit   j/k select   u undo   tab panels   r refresh")
 		case (d.focus == 0 || d.focus == stack) && len(d.mods) > 0 && d.selected >= 0:

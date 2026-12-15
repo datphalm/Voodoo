@@ -33,6 +33,23 @@ $env:PROCESSOR_ARCHITEW6432 = 'arm64'
 Assert-Failure { & $installer -BinDir $Bin -DryRun } 'No Windows build'
 $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
 
+$outside = [IO.Directory]::CreateDirectory("$Bin-external")
+$aliasDir = New-Item -ItemType Junction -Path "$Bin-alias" -Target $outside.FullName
+try {
+    $nested = Join-Path $aliasDir.FullName 'new\bin'
+    Assert-Failure { & $installer -From $Dist -BinDir $nested } 'redirected bin directory'
+    if ($outside.GetFileSystemInfos().Count) { throw 'Wrote through parent junction' }
+} finally { [IO.Directory]::Delete($aliasDir.FullName) }
+
+$locked = [IO.Directory]::CreateDirectory("$Bin-locked")
+$pending = Join-Path $locked.FullName '.voodoo-install.lock'
+[IO.File]::WriteAllText($pending, 'pending')
+Assert-Failure { & $installer -From $Dist -BinDir $locked.FullName } ''
+Assert-Failure { & $installer -Uninstall -BinDir $locked.FullName } ''
+if ([IO.File]::ReadAllText($pending) -cne 'pending' -or $locked.GetFileSystemInfos().Count -ne 1) {
+    throw 'An existing lock must be left intact'
+}
+
 # Recreate the original schema using actual release executables. An unrelated
 # file with a new driver name must never become installer-owned on upgrade.
 $legacyBin = "$Bin-legacy"
@@ -64,6 +81,16 @@ if ([IO.Directory]::GetFileSystemEntries($legacyBin).Count) { throw 'Incomplete 
 # Inject a failure immediately after the real move, inside a separate scratch
 # install. Exercise each boundary without adding hooks to the shipped script.
 $source = [IO.File]::ReadAllText($installer)
+$changing = "$Bin-changing"
+& $installer -From $Dist -BinDir $changing
+$moving = '[IO.File]::Move((Join-Path $BinDir $name), (Join-Path $stage "$name.old"))'
+$edit = 'if ($name -eq $receipt) { [IO.File]::AppendAllText($state, " ") }'
+$changed = [scriptblock]::Create($source.Replace($moving, $edit + [Environment]::NewLine + $moving))
+Assert-Failure { & $changed -Uninstall -BinDir $changing } 'receipt changed'
+if (![IO.File]::ReadAllText((Join-Path $changing '.voodoo-install.json')).EndsWith(' ') -or
+    (Get-InstalledDigest (Join-Path $changing 'voodoo.exe')) -ne (Get-InstalledDigest (Join-Path $Dist 'voodoo-windows-amd64.exe'))) {
+    throw 'Failed to restore a concurrent receipt edit and the CLI'
+}
 foreach ($scenario in 'backup', 'publish', 'replace') {
     $prefix = "$Bin-$scenario"
     & $installer -From $Dist -BinDir $prefix

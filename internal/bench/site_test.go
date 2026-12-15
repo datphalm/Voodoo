@@ -216,8 +216,12 @@ func TestBrandArtwork(t *testing.T) {
 			}
 			if tag, ok := token.(xml.StartElement); ok {
 				switch tag.Name.Local {
-				case "script", "foreignObject", "image", "animate", "animateTransform":
+				case "script", "foreignObject", "image":
 					t.Fatalf("%s: unexpected %s", name, tag.Name.Local)
+				case "animate", "animateTransform":
+					if !strings.HasPrefix(name, "voodoo-logo") {
+						t.Fatalf("%s: unexpected %s", name, tag.Name.Local)
+					}
 				}
 				for _, attr := range tag.Attr {
 					if strings.HasPrefix(attr.Name.Local, "on") || attr.Name.Local == "href" && !strings.HasPrefix(attr.Value, "#") {
@@ -226,8 +230,8 @@ func TestBrandArtwork(t *testing.T) {
 				}
 			}
 		}
-		if strings.HasPrefix(name, "voodoo-logo") && !strings.Contains(svg, "@media (prefers-reduced-motion: no-preference)") {
-			t.Errorf("%s must respect motion preferences", name)
+		if strings.HasPrefix(name, "voodoo-logo") && !strings.Contains(svg, "<animate") {
+			t.Errorf("%s must preserve SMIL wordmark animation", name)
 		}
 	}
 	cfg, err := png.DecodeConfig(strings.NewReader(readSite(t, "assets/social-preview.png")))

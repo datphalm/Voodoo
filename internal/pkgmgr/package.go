@@ -16,6 +16,7 @@ import (
 
 	"voodoo/internal/modpkg"
 	"voodoo/internal/runtime"
+	"voodoo/internal/target"
 )
 
 const tempPrefix = ".voodoo-pkg-"
@@ -33,18 +34,32 @@ func destination(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(abs); !errors.Is(err, fs.ErrNotExist) {
+	parent := filepath.Dir(abs)
+	root, err := target.OpenLocalDir(parent, true)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	if _, err := root.Lstat(filepath.Base(abs)); !errors.Is(err, fs.ErrNotExist) {
 		if err == nil {
 			err = fmt.Errorf("%s: %w", name, fs.ErrExist)
 		}
 		return "", err
 	}
-	parent := filepath.Dir(abs)
-	if err := os.MkdirAll(parent, 0700); err != nil {
+	// Canonicalize system aliases and Windows short names only after the
+	// component walk. Compare directory identities, not path spellings.
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
 		return "", err
 	}
-	parent, err = filepath.EvalSymlinks(parent)
-	return filepath.Join(parent, filepath.Base(abs)), err
+	opened, err := root.Stat(".")
+	if err != nil {
+		return "", err
+	}
+	if current, err := os.Lstat(parent); err != nil || !os.SameFile(opened, current) {
+		return "", errors.Join(ErrChanged, err)
+	}
+	return filepath.Join(parent, filepath.Base(abs)), nil
 }
 
 func Init(ctx context.Context, dir, id string) (VerifyReport, error) {

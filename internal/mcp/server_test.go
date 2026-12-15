@@ -126,7 +126,7 @@ func TestServePipeRoundTrip(t *testing.T) {
 		t.Fatalf("numeric ID did not round-trip: %#v", initResp["id"])
 	}
 	initRes := initResp["result"].(map[string]any)
-	if info := initRes["serverInfo"].(map[string]any); info["version"] != "1.0.0" {
+	if info := initRes["serverInfo"].(map[string]any); info["version"] != "2.0.0" {
 		t.Fatalf("unexpected server version: %v", info)
 	}
 	if initRes["protocolVersion"] != "2025-03-26" {

@@ -1,0 +1,9 @@
+{
+  "id": "lamp-on",
+  "target": "local",
+  "selector": "switch[kind=vdp]",
+  "action": "graph.write",
+  "name": "power",
+  "expect": false,
+  "value": true
+}

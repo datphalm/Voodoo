@@ -37,7 +37,7 @@ func runCLI(args []string) int {
 	cmd, args := args[0], args[1:]
 	if cmd == "help" && len(args) > 0 {
 		if len(args) > 2 || args[0] == "_keep" || args[0] == "help" || len(args) == 2 && !validOperation(args[0], args[1]) {
-			fmt.Fprintln(os.Stderr, "usage: voodoo help <command> [operation]")
+			fmt.Fprintln(os.Stderr, "voodoo help: invalid command or operation. Run voodoo --help, then voodoo help <command> [operation].")
 			return 2
 		}
 		cmd, args = args[0], append(args[1:], "--help")
@@ -85,7 +85,7 @@ func runCLI(args []string) int {
 			return 0
 		}
 		if len(args) != 0 {
-			fmt.Fprintln(os.Stderr, "usage: voodoo mcp")
+			fmt.Fprintln(os.Stderr, "voodoo mcp: unexpected arguments. Start the stdio server with voodoo mcp.")
 			return 2
 		}
 		err = runMCP(ctx, drv)
@@ -100,7 +100,7 @@ func runCLI(args []string) int {
 	}
 
 	if err != nil && !errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintf(os.Stderr, "voodoo: %v\n", err)
+		printFailure(os.Stderr, cmd, args, err)
 		return 1
 	}
 	return 0
@@ -139,7 +139,7 @@ Runtime commands:
   voodoo init DIR [--id ID]               voodoo pack DIR [--out FILE] [--refresh-lock]
   voodoo verify SOURCE [--sha256 HASH]     voodoo pull SOURCE DEST [--sha256 HASH]
   voodoo top [--once]                     voodoo bench [--n N] [--runs N] [--out FILE]
-  voodoo doctor [--json] [--out report.json]  voodoo version [--json]
+  voodoo doctor [--human | --json [--out report.json]]  voodoo version [--json]
   voodoo <command> --help                  voodoo help <command> [operation]
 
 Chrome, Edge, Brave, Discord and Obsidian use dedicated profiles for live sessions.

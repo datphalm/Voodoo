@@ -20,6 +20,67 @@ PACKAGES = {
 }
 TOOLS = tuple(PACKAGES)
 NOTICES = "THIRD_PARTY_NOTICES.txt"
+MANIFESTS = ("homebrew/voodoo.rb", "scoop/voodoo.json", "winget/datphalm.voodoo.yaml",
+             "winget/datphalm.voodoo.installer.yaml", "winget/datphalm.voodoo.locale.en-US.yaml")
+ARCHIVES = {p: f"voodoo-{p}" + (".zip" if p.startswith("windows-") else ".tar.gz") for p in PLATFORMS}
+DIRECT = tuple(f"{name}-{p}" + (".exe" if p.startswith("windows-") else "")
+               for p in PLATFORMS for name in TOOLS)
+ASSETS = (*DIRECT, *ARCHIVES.values(), "install.sh", "install.ps1", NOTICES, "package-manifests.zip")
+
+
+def digest(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+        raise ValueError(f"missing or invalid input: {path.name}")
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_checksums(dist):
+    lines = [f"{digest(dist / name)}  {name}\n" for name in sorted(ASSETS)]
+    with (dist / "SHA256SUMS").open("xb") as output:
+        output.write("".join(lines).encode("ascii"))
+
+
+def render_manifests(tag, sums):
+    validate_tag(tag)
+    fields = {"VERSION": tag[1:]}
+    for platform, name in ARCHIVES.items():
+        if not re.fullmatch("[a-f0-9]{64}", sums.get(name, "")):
+            raise ValueError(f"missing or invalid checksum for {name}")
+        fields[platform.upper().replace("-", "_")] = sums[name]
+    manifests = {}
+    for name in MANIFESTS:
+        text = (HERE / name).read_text(encoding="utf-8")
+        for key, value in fields.items():
+            text = text.replace(f"@{key}@", value)
+        if "@" in text:
+            raise ValueError(f"unresolved placeholder in {name}")
+        manifests[name] = text.encode("utf-8")
+    return manifests
+
+
+def verify_manifests(tag, dist):
+    """Bind the final published checksums, archive bytes and all five manifest files."""
+    validate_tag(tag)
+    sums = {}
+    for line in (dist / "SHA256SUMS").read_text(encoding="ascii").splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64}) [ *]([A-Za-z0-9_.-]+)", line)
+        if not match or match[2] not in ASSETS or match[2] in sums:
+            raise ValueError("unexpected or duplicate SHA256SUMS entry")
+        sums[match[2]] = match[1]
+    for name in ASSETS:
+        if name not in sums or digest(dist / name) != sums[name]:
+            raise ValueError(f"missing or incorrect SHA256SUMS entry for {name}")
+    expected = render_manifests(tag, sums)
+    with zipfile.ZipFile(dist / "package-manifests.zip") as archive:
+        if sorted(archive.namelist()) != sorted(expected):
+            raise ValueError("unexpected manifest set")
+        for name, data in expected.items():
+            if archive.getinfo(name).file_size != len(data) or archive.read(name) != data:
+                raise ValueError(f"manifest does not match {tag} and SHA256SUMS: {name}")
 
 
 def zip_files(path, files):
@@ -78,7 +139,7 @@ def build(dist):
 
 def package(tag, dist):
     validate_tag(tag)
-    fields = {"VERSION": tag[1:]}
+    sums = {}
     for platform in PLATFORMS:
         windows = platform == "windows-amd64"
         suffix = ".exe" if windows else ""
@@ -87,27 +148,21 @@ def package(tag, dist):
         for source in files.values():
             if source.is_symlink() or not source.is_file() or source.stat().st_size == 0:
                 raise ValueError(f"missing or invalid input: {source}")
-        path = dist / (f"voodoo-{platform}" + (".zip" if windows else ".tar.gz"))
+        path = dist / ARCHIVES[platform]
         if windows:
             zip_files(path, {name: src.read_bytes() for name, src in files.items()})
         else:
             with path.open("wb") as output:
                 tar_files(output, files)
-        fields[platform.upper().replace("-", "_")] = hashlib.sha256(path.read_bytes()).hexdigest()
-
-    manifests = {}
-    for name in ("homebrew/voodoo.rb", "scoop/voodoo.json", "winget/datphalm.voodoo.yaml",
-                 "winget/datphalm.voodoo.installer.yaml", "winget/datphalm.voodoo.locale.en-US.yaml"):
-        text = (HERE / name).read_text(encoding="utf-8")
-        text = re.sub(r"@([A-Z0-9_]+)@", lambda m: fields[m[1]], text)
-        manifests[name] = text.encode("utf-8")
-    zip_files(dist / "package-manifests.zip", manifests)
+        sums[path.name] = digest(path)
+    zip_files(dist / "package-manifests.zip", render_manifests(tag, sums))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--build", action="store_true", help="build all inputs in a new directory first")
+    mode.add_argument("--verify-manifests", action="store_true", help="verify a complete distribution against SHA256SUMS")
     mode.add_argument("--platform", choices=PLATFORMS, help="build commands only for this platform")
     parser.add_argument("tag", nargs="?")
     parser.add_argument("dist", type=Path)
@@ -121,6 +176,12 @@ if __name__ == "__main__":
         if not args.tag:
             parser.error("packaging requires a stable release tag")
         validate_tag(args.tag)
-        if args.build:
-            build(args.dist)
-        package(args.tag, args.dist)
+        if args.verify_manifests:
+            verify_manifests(args.tag, args.dist)
+        else:
+            if args.build:
+                build(args.dist)
+            package(args.tag, args.dist)
+            if args.build:
+                write_checksums(args.dist)
+                verify_manifests(args.tag, args.dist)

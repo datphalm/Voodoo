@@ -74,6 +74,27 @@ func TestLockCoversCompleteMod(t *testing.T) {
 	}
 }
 
+func TestLockIsBoundToOpenDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "mod.toml"), []byte("[mod]\nid='test'"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WriteLock(dir); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(dir, "voodoo.lock")
+	saved := filepath.Join(t.TempDir(), "saved")
+	if err := os.Rename(lock, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(saved, lock); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if rt.VerifyLock(dir) == nil {
+		t.Fatal("accepted a linked lock")
+	}
+}
+
 func TestLockRejectsInvalidRootsAndSizeChanges(t *testing.T) {
 	dir := t.TempDir()
 	if rt.WriteLock(filepath.Join(dir, "missing")) == nil || rt.WriteLock(dir) == nil {

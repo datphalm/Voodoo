@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
-	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
@@ -46,25 +45,11 @@ func LoadLocalDriver(ctx context.Context, source string, locked bool) (*DriverPa
 	if len(filepath.VolumeName(path)) > 2 {
 		return nil, errors.New("driver manifest requires a local volume")
 	}
-	if filepath.Base(path) != "mod.toml" {
+	if filepath.Base(path) != "mod.toml" && !(goruntime.GOOS == "windows" && strings.EqualFold(filepath.Base(path), "mod.toml")) {
 		path = filepath.Join(path, "mod.toml")
 	}
 	dir := filepath.Dir(path)
-	openDir := dir
-	if goruntime.GOOS == "darwin" {
-		for _, alias := range []string{"/var", "/tmp", "/etc"} {
-			if openDir == alias || strings.HasPrefix(openDir, alias+"/") {
-				openDir = "/private" + openDir
-				break
-			}
-		}
-	}
-	base := filepath.VolumeName(openDir) + string(os.PathSeparator)
-	rel, err := filepath.Rel(base, openDir)
-	if err != nil {
-		return nil, err
-	}
-	root, err := target.OpenPrivateDir(base, rel, false)
+	root, err := target.OpenLocalDir(dir, false)
 	if err != nil {
 		return nil, err
 	}
