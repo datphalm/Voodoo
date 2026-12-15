@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,19 +21,29 @@ type object = kit.Object
 type vmDriver struct {
 	backend string
 	child   *kit.Child
+	target  *kit.LaunchOptions
 }
 
 func main() {
 	selected := flag.String("backend", "jvm", "jvm, python, dotnet, unreal or unity")
+	target := kit.LaunchFlags()
 	flag.Parse()
 	if flag.NArg() != 0 || !slices.Contains([]string{"jvm", "python", "dotnet", "unreal", "unity"}, *selected) {
 		os.Exit(2)
 	}
-	kit.Main("vm", &vmDriver{backend: *selected}, true)
+	if err := target.Validate(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if target.Enabled() && *selected != "jvm" && *selected != "python" {
+		fmt.Fprintln(os.Stderr, "external launch requires jvm or python")
+		os.Exit(2)
+	}
+	kit.Main("vm", &vmDriver{backend: *selected, target: target}, true)
 }
 
 func (d *vmDriver) managed() bool { return d.backend != "unreal" && d.backend != "unity" }
-func (d *vmDriver) Close() error  { return d.child.Close() }
+func (d *vmDriver) Close() error  { return errors.Join(d.child.Close(), d.target.Close()) }
 
 func (d *vmDriver) launch() error {
 	dir, err := kit.FixtureDir()
@@ -61,10 +72,46 @@ func (d *vmDriver) launch() error {
 	if !filepath.IsAbs(cmd.Path) {
 		return fmt.Errorf("missing runtime path for %s", d.backend)
 	}
+	if d.target.Enabled() {
+		name := "Counter.class"
+		assets := []string{"Fixture.class", "Fixture$Player.class", "jvm-agent.dll"}
+		if d.backend == "python" {
+			name = "counter.py"
+			assets = []string{"python_fixture.py", "python-adapter.dll"}
+		} else if d.backend != "jvm" {
+			return sdk.Invalid
+		}
+		path, err := d.target.Pin(filepath.Ext(name))
+		if err != nil {
+			return err
+		}
+		if filepath.Base(path) != name {
+			return errors.Join(fmt.Errorf("expected %s", name), d.target.Close())
+		}
+		if err := d.target.PinCompanions(dir, assets...); err != nil {
+			return err
+		}
+		// Supply a single approved file to the bridge, never the containing
+		// directory as a classpath or import search root.
+		if d.backend == "jvm" {
+			if err := d.target.PinCompanions(dir, "jvm-agent.dll", "Fixture.class", "Fixture$Player.class"); err != nil {
+				return err
+			}
+			// JDK 17 on Windows converts argv through the system code page.
+			// A file URI preserves Unicode names as escaped UTF-8.
+			path = (&url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(path)}).String()
+		} else if err := d.target.PinCompanions(dir, "python_fixture.py", "python-adapter.dll"); err != nil {
+			return err
+		}
+		cmd.Args = append(cmd.Args, path)
+	}
 	cmd.Dir = dir
 	// Launch excludes inherited agent, profiler and startup hook options.
 	d.child, err = kit.Launch(cmd)
-	return err
+	if err != nil {
+		return errors.Join(err, d.target.Close())
+	}
+	return nil
 }
 
 func (d *vmDriver) inspect(line string) (*tree, error) {
@@ -79,6 +126,12 @@ func (d *vmDriver) inspect(line string) (*tree, error) {
 	}
 	if reply["pid"] != float64(d.child.PID()) {
 		return nil, errors.New("fixture identity changed")
+	}
+	if d.target.Enabled() {
+		evidence, _ := reply["evidence"].(object)
+		if evidence["launch"] != true {
+			return nil, errors.New("missing external VM launch evidence")
+		}
 	}
 	return buildTree(reply, d.backend, d.managed())
 }

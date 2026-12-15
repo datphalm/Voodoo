@@ -1,8 +1,8 @@
 // Cooperative scanner for the numeric fields owned by this fixture only.
 // The command stream cannot specify addresses, lengths or byte replacements.
 #include "scan.h"
+#include "number.h"
 
-#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -139,17 +139,6 @@ int scan_init(void) {
     fields[3] = (Candidate){"data.limit", &config.limit, 0, 1};
     for (size_t i = 0; i < COUNT(fields); i++)
         fields[i].previous = *fields[i].value;
-    return 1;
-}
-
-static int number(const char *text, int32_t *out) {
-    const char *digits = text + (*text == '-');
-    if (*digits < '0' || *digits > '9') return 0;
-    errno = 0;
-    char *end;
-    long long value = strtoll(text, &end, 10);
-    if (errno || *end || value < INT32_MIN || value > INT32_MAX) return 0;
-    *out = (int32_t)value;
     return 1;
 }
 

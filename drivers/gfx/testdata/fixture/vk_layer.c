@@ -1,8 +1,12 @@
 // Opt-in, process-local Vulkan layer for the single-device test fixture.
 // Keep the downstream dispatch table, never call back through vulkan-1.dll.
 #define VK_NO_PROTOTYPES
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <vulkan/vk_layer.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "vk_stats.h"
 
 static struct {
@@ -19,7 +23,38 @@ static struct {
     PFN_vkDestroyPipeline destroy_pipeline;
     PFN_vkCmdBindPipeline bind_pipeline;
     FixtureStats stats;
+    HANDLE request, response;
+    uint32_t frame;
+    VkPipeline awaiting_bind;
 } chain;
+
+// PalettePreview is a plain, single-threaded offscreen program that creates
+// one pipeline per draw. Both pipe ends are inherited from the launcher.
+static int preview_init(void) {
+    char text[64], extra;
+    unsigned long long input, output;
+    DWORD n = GetEnvironmentVariableA("VOODOO_VK_PIPES", text, sizeof text);
+    if (!n || n >= sizeof text || sscanf(text, "%llu %llu%c", &input, &output, &extra) != 2)
+        return 0;
+    HANDLE in = (HANDLE)(uintptr_t)input, out = (HANDLE)(uintptr_t)output;
+    if (!in || !out || in == out || GetFileType(in) != FILE_TYPE_PIPE ||
+        GetFileType(out) != FILE_TYPE_PIPE)
+        return 0;
+    chain.request = in;
+    chain.response = out;
+    return 1;
+}
+
+static int read_packet(void *buffer, DWORD length) {
+    unsigned char *dst = buffer;
+    while (length != 0) {
+        DWORD got;
+        if (!ReadFile(chain.request, dst, length, &got, NULL) || !got) return 0;
+        length -= got;
+        dst += got;
+    }
+    return 1;
+}
 
 __declspec(dllexport) int fixtureLayerStats(FixtureStats *out, size_t size) {
     if (!out || size != sizeof(*out) || !chain.device)
@@ -32,7 +67,8 @@ static VkResult VKAPI_CALL create_instance(const VkInstanceCreateInfo *info,
         const VkAllocationCallbacks *allocator, VkInstance *out) {
     if (chain.instance || !info->pApplicationInfo ||
         !info->pApplicationInfo->pApplicationName ||
-        strcmp(info->pApplicationInfo->pApplicationName, FIXTURE_APP))
+        (strcmp(info->pApplicationInfo->pApplicationName, FIXTURE_APP) &&
+         (strcmp(info->pApplicationInfo->pApplicationName, "PalettePreview") || !preview_init())))
         return VK_ERROR_INITIALIZATION_FAILED;
     VkLayerInstanceCreateInfo *link = (VkLayerInstanceCreateInfo *)info->pNext;
     while (link && (link->sType != VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO ||
@@ -59,6 +95,8 @@ static VkResult VKAPI_CALL create_instance(const VkInstanceCreateInfo *info,
 static void VKAPI_CALL destroy_instance(VkInstance instance,
         const VkAllocationCallbacks *allocator) {
     chain.destroy_instance(instance, allocator);
+    if (chain.request) CloseHandle(chain.request);
+    if (chain.response) CloseHandle(chain.response);
     memset(&chain, 0, sizeof(chain));
 }
 
@@ -107,10 +145,56 @@ static void VKAPI_CALL destroy_shader(VkDevice device, VkShaderModule shader,
     if (shader) chain.stats.shader_destroys++;
 }
 
+static VkResult preview_pipeline(VkDevice device, VkPipelineCache cache,
+        const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *allocator,
+        VkPipeline *out) {
+    uint32_t header[3];
+    if (chain.awaiting_bind || info->stageCount != 2 || !info->pRasterizationState ||
+        !read_packet(header, sizeof header) || header[0] != chain.frame + 1 ||
+        header[1] > (128u << 10) || header[1] % 4 || header[2] > 1)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    VkGraphicsPipelineCreateInfo copy = *info;
+    VkPipelineRasterizationStateCreateInfo raster = *info->pRasterizationState;
+    if (header[2]) raster.polygonMode = VK_POLYGON_MODE_LINE;
+    copy.pRasterizationState = &raster;
+    VkPipelineShaderStageCreateInfo stages[2] = {info->pStages[0], info->pStages[1]};
+    copy.pStages = stages;
+    VkShaderModule replacement = VK_NULL_HANDLE;
+    if (header[1]) {
+        unsigned i = stages[0].stage == VK_SHADER_STAGE_FRAGMENT_BIT ? 0 : 1;
+        if (stages[i].stage != VK_SHADER_STAGE_FRAGMENT_BIT || header[1] < 20)
+            return VK_ERROR_INITIALIZATION_FAILED;
+        uint32_t *code = malloc(header[1]);
+        if (!code) return VK_ERROR_OUT_OF_HOST_MEMORY;
+        if (!read_packet(code, header[1]) || code[0] != 0x07230203u) {
+            free(code);
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        VkShaderModuleCreateInfo module = {
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize = header[1], .pCode = code
+        };
+        VkResult r = create_shader(device, &module, allocator, &replacement);
+        free(code);
+        if (r != VK_SUCCESS) return r;
+        stages[i].module = replacement;
+    }
+    VkResult result = chain.create_pipelines(device, cache, 1, &copy, allocator, out);
+    if (replacement) destroy_shader(device, replacement, allocator);
+    if (result == VK_SUCCESS) {
+        chain.frame = header[0];
+        chain.awaiting_bind = *out;
+    }
+    return result;
+}
+
 static VkResult VKAPI_CALL create_pipelines(VkDevice device, VkPipelineCache cache,
         uint32_t count, const VkGraphicsPipelineCreateInfo *infos,
         const VkAllocationCallbacks *allocator, VkPipeline *out) {
-    VkResult result = chain.create_pipelines(device, cache, count, infos, allocator, out);
+    if (chain.request && count != 1) return VK_ERROR_INITIALIZATION_FAILED;
+    if (chain.request) *out = VK_NULL_HANDLE;
+    VkResult result = chain.request ? preview_pipeline(device, cache, infos, allocator, out)
+                                    : chain.create_pipelines(device, cache, count, infos, allocator, out);
     // Partial batches can return handles even on failure.
     for (uint32_t i = 0; i < count; ++i) {
         if (out[i]) chain.stats.pipeline_creates++;
@@ -130,6 +214,15 @@ static void VKAPI_CALL bind_pipeline(VkCommandBuffer commands, VkPipelineBindPoi
     if (where == VK_PIPELINE_BIND_POINT_GRAPHICS) {
         chain.stats.pipeline_binds++;
         chain.stats.bound_pipeline = (uint64_t)(uintptr_t)pipeline;
+        if (chain.request && pipeline && pipeline == chain.awaiting_bind) {
+            uint32_t ack[2] = {chain.frame, 1};
+            DWORD written;
+            if (!WriteFile(chain.response, ack, sizeof ack, &written, NULL) || written != sizeof ack) {
+                CloseHandle(chain.response);
+                chain.response = NULL;
+            }
+            chain.awaiting_bind = VK_NULL_HANDLE;
+        }
     }
 }
 

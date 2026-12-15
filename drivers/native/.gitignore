@@ -1,3 +1,4 @@
 /voodoo-driver-native.exe
 /testdata/fixture/native-fixture.exe
+/testdata/fixture/voodoo-native-rt.dll
 /testdata/fixture/e2e-*/

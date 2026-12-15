@@ -54,7 +54,16 @@ func ChildEnv(env []string) []string {
 }
 
 func Launch(cmd *exec.Cmd) (*Child, error) {
+	return LaunchWithLayer(cmd, "")
+}
+
+// LaunchWithLayer adds only explicitly inherited pipe handles for the
+// process-local Vulkan layer. Never inherit a caller-supplied channel.
+func LaunchWithLayer(cmd *exec.Cmd, handles string) (*Child, error) {
 	cmd.Env = ChildEnv(cmd.Environ())
+	if handles != "" {
+		cmd.Env = append(cmd.Env, "VOODOO_VK_PIPES="+handles)
+	}
 	if cmd.Stderr == nil {
 		cmd.Stderr = os.Stderr
 	}

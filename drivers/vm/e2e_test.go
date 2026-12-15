@@ -90,9 +90,9 @@ func (s *vmTest) alive() {
 
 // Retain the process handle after exit, including across a second launch.
 // This prevents a recycled PID from satisfying the relaunch check.
-func startVMTest(t *testing.T, exe, backend string) *vmTest {
+func startVMTest(t *testing.T, exe, backend string, extra ...string) *vmTest {
 	t.Helper()
-	c, err := vdp.Start(t.Context(), exe, "-backend", backend)
+	c, err := vdp.Start(t.Context(), exe, append([]string{"-backend", backend}, extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,10 @@ func startVMTest(t *testing.T, exe, backend string) *vmTest {
 	case "jvm":
 		want = filepath.Join(os.Getenv("JAVA_HOME"), "bin", "java.exe")
 	case "python":
-		want = filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Python", "Python314", "python.exe")
+		want, err = python314()
+		if err != nil {
+			t.Fatal(err)
+		}
 	case "dotnet":
 		want = filepath.Join(os.Getenv("ProgramFiles"), "dotnet", "dotnet.exe")
 	}

@@ -190,6 +190,47 @@ func (s *nativeSession) undo(id string) {
 
 func TestNativeE2E(t *testing.T) {
 	driver := buildNativeE2E(t)
+	t.Run("extensionEOF", func(t *testing.T) {
+		// This ordinary host explicitly borrows its score to the DLL and
+		// returns exit code 6 if it is not restored before unloading.
+		host := filepath.Join(t.TempDir(), "host.exe")
+		build := exec.CommandContext(t.Context(), "C:/msys64/ucrt64/bin/g++.exe",
+			"-std=c++20", "-Wall", "-Wextra", "-Wshadow", "-Werror", "-municode", "-static",
+			"../../examples/drivers/targets/host.cpp", "-o", host)
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("extension host build: %v\n%s", err, out)
+		}
+		dll := filepath.Join(filepath.Dir(driver), "testdata", "fixture", "voodoo-native-rt.dll")
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, host, dll)
+		cmd.Stdin = strings.NewReader("state\nstate -2147483648\nstate 2147483648\nstate\n" +
+			"state 1\x00extra\npatch 1\nscan exact 3\nstate " + strings.Repeat("0", 4096) +
+			"\nstate\nstate 325\n")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("extension child failed: %v\n%s", err, out)
+		}
+		want := []any{107, math.MinInt32, nil, math.MinInt32, nil, nil, nil, nil, math.MinInt32, 325}
+		rows := bytes.Split(bytes.TrimSpace(out), []byte{'\n'})
+		if len(rows) != len(want) {
+			t.Fatalf("unexpected extension output: %s", out)
+		}
+		for i, line := range rows {
+			reply := nativeJSON[struct {
+				PID   int
+				Score *int
+				Error string
+			}](t, line)
+			if want[i] == nil {
+				if reply.Error == "" || reply.Score != nil {
+					t.Fatalf("expected rejection at line %d: %s", i+1, line)
+				}
+			} else if reply.Error != "" || reply.PID != cmd.Process.Pid || reply.Score == nil || *reply.Score != want[i] {
+				t.Fatalf("unexpected extension state at line %d: %s", i+1, line)
+			}
+		}
+	})
 	t.Run("scannerMCP", func(t *testing.T) { testScannerMCP(t, driver) })
 	t.Run("fixtureEOF", func(t *testing.T) {
 		// Truncated or overlong input must never execute a command prefix.

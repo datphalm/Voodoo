@@ -22,6 +22,19 @@ For a single backend pass `-Backend python` or another name to build.ps1 and `-b
 
 The ABI fixtures establish behavior for their declared layouts only. There is no retail engine compatibility claim. The CLR uses in-process diagnostics, without profiler attachment. The GC checks establish object continuity through actual collections. They do not measure physical relocation.
 
+## Launch a self-built Counter
+
+On Windows amd64, build [the clean targets](../../examples/drivers/targets/) into a disposable directory. The JVM and CPython adapters can run the unmodified `Counter.class` and `counter.py` from this directory. The adapters expect a single-file program whose main function returns with an integer `level` and a single live `player` with integer `score`. The samples finish initialization with level 7 and score 107. The VM stays alive for inspection after main returns.
+
+Supply the absolute file name and its independently reviewed SHA-256 to the driver at startup. The first authenticated query verifies and pins the file until the session closes. Only use self-built targets you trust. The digest checks file identity and the code runs with your user privileges. Launch flags are excluded from exported recipes.
+
+| Backend | Startup flags after the VDP command separator | Live access |
+| --- | --- | --- |
+| JVM | `-backend jvm -launch C:\dev\scratch\Counter.class -allow-sha256 <digest>` | The JVMTI startup agent inspects the single Counter class loaded from approved bytes. JNI reads and writes both fields and re-resolves the tagged instance after each collection. |
+| CPython | `-backend python -launch C:\dev\scratch\counter.py -allow-sha256 <digest>` | The isolated interpreter runs the script in its own `__main__` module. The adapter acquires the GIL and reads and writes the live objects through the C API. |
+
+For an automated check, run `go test -race -count=1 -run TestApprovedCounter ./drivers/vm`. It compiles both bridges, checks digest rejection and file pinning, mutates both fields, forces three collections, undoes both changes and verifies process exit and target file integrity.
+
 ## Session operations
 
 Use `graph.query` to list the live nodes. `root` exposes read-only `pid`, `backend`, `evidence` and `collections`, plus writable `level` (initially 7). `player` exposes writable `score` (initially 100). Both integers are signed 32-bit. The engine harnesses also expose booleans and binary32 transform coordinates. Each node has a stable path. Call `state.write` with an optional expected revision. Changes are journaled by path and typed value. Undo verifies the live postimage, then restores and reads back the original. Roll back newest first.

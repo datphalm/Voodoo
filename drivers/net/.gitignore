@@ -1,3 +1,4 @@
 /voodoo-driver-net.exe
 /testdata/fixture/e2e-*/
 /testdata/fixture/*-fixture.exe
+/testdata/fixture/voodoo-net-rt.dll

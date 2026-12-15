@@ -66,10 +66,14 @@ try {
     )
     $cases = @('native','gfx-dx11','gfx-vulkan','gfx-opengl','vm-jvm','vm-python','vm-dotnet','vm-unreal','vm-unity','net')
     $required = @(
-        'TestNativeE2E/scannerMCP','TestNativeE2E/fixtureEOF','TestNativeE2E/recovery',
+        'TestNativeE2E/scannerMCP','TestNativeE2E/fixtureEOF','TestNativeE2E/extensionEOF','TestNativeE2E/recovery',
         'TestNativeE2E/clock','TestNativeE2E/window','TestNativeE2E/recipe',
-        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost','TestFixtureEnvironment'
+        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost','TestFixtureEnvironment','TestLaunchPin',
+        'TestApprovedCounter/jvm','TestApprovedCounter/python'
     )
+    foreach ($mode in @('jvm','python','native','dx11','net','vulkan')) {
+        $required += "TestExternalLaunch/$mode"
+    }
     foreach ($scenario in ($cases + @('ownership','guardrails','wish','MCP','crashRecovery'))) {
         $required += "TestLocalDriverRecipes/$scenario"
     }

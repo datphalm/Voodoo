@@ -32,6 +32,10 @@ The local node is `fixture`, scoped to `native/fixture` in the host registry. Us
 
 Input deliveries and elapsed time cannot be undone. The timer wrappers affect only this fixture. Closing it destroys the window and sampling thread. The exception handler accepts only the two known fault sites on the owner thread. The command thread is the sole caller of the aligned leaf. Flushed preimages for the leaf and score are private delete-on-close files. The associated memory ceases to exist when the child exits. The recipe contains no PID, address or network dependency. Host driver approval and path resolution still apply when installing a manifest outside the demo.
 
+## External score extension
+
+The separately compiled [extension host](../../examples/drivers/targets/host.cpp) can lend its own signed integer to `voodoo-native-rt.dll`. Pass `-launch <absolute-host.exe> -allow-sha256 <reviewed-host-digest>` to the driver when connecting. The host and extension stay pinned while the child runs. The host loads the extension by its absolute path and calls its exported `run` entry point over inherited pipes. The graph exposes only `pid`, `handles` and writable `score` in this mode. The host checks that its original score has been restored on exit, including when the pipe closes with an outstanding change. The ordinary fixture retains the scanner, clock, patch and input features.
+
 ## Optional scanner MCP server
 
 Launch the absolute path to `voodoo-driver-native.exe` with the single argument `--mcp` as a stdio MCP server. It starts its own authenticated VDP session and private fixture. The default invocation still speaks binary VDP. The repository's `voodoo mcp` can inspect drivers connected to its Sidecar. This separate scanner session offers six tools for one disposable fixture only.

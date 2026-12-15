@@ -16,6 +16,9 @@ try {
         & (Join-Path $PSScriptRoot "testdata\fixture\$($scripts[$name]).ps1") -OutDir $fixtureDir
         if (!(Test-Path -LiteralPath (Join-Path $fixtureDir "$name-fixture.exe"))) { throw "Missing $name fixture" }
         $outputs += (Get-Item -LiteralPath (Join-Path $fixtureDir "$name-fixture.exe"))
+        if ($name -eq 'dx11') {
+            $outputs += (Get-Item -LiteralPath (Join-Path $fixtureDir 'voodoo-gfx-dx11-rt.dll'))
+        }
         if ($name -eq 'vulkan') {
             $outputs += (Get-Item -LiteralPath (Join-Path $fixtureDir 'VK_LAYER_VOODOO_live.dll'))
             foreach ($file in @('VK_LAYER_VOODOO_live.dll','VK_LAYER_VOODOO_live.json','vk.vert.spv','vk.frag.spv')) {

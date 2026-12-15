@@ -69,8 +69,17 @@ try {
         foreach ($name in @('native','gfx','vm','net')) {
             if (!(Test-Path -LiteralPath "drivers/$name/voodoo-driver-$name.exe" -PathType Leaf)) { throw "Missing driver $name" }
         }
-        foreach ($name in @('VK_LAYER_VOODOO_live.dll','jvm-agent.dll','python-adapter.dll','dotnet-fixture.dll')) {
-            if ($name -notin $libraries.Name) { throw "Missing expected DLL $name" }
+        $required = @{
+            native = @('voodoo-native-rt.dll')
+            gfx = @('VK_LAYER_VOODOO_live.dll','voodoo-gfx-dx11-rt.dll')
+            vm = @('jvm-agent.dll','python-adapter.dll','dotnet-fixture.dll')
+            net = @('voodoo-net-rt.dll')
+        }
+        foreach ($provider in $required.Keys) {
+            foreach ($name in $required[$provider]) {
+                $path = Join-Path $drivers "$provider/testdata/fixture/$name"
+                if ($path -notin $libraries.FullName) { throw "Missing expected DLL $path" }
+            }
         }
     }
     foreach ($dll in $libraries) {

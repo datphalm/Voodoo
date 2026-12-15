@@ -4,11 +4,10 @@ package session
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-	"syscall"
+
+	"voodoo/internal/filepin"
 )
 
 // trustedDriver resolves a fixed provider name in a host-selected bundle.
@@ -28,53 +27,14 @@ func trustedDriver(id, backend string) (string, func(), error) {
 		}
 		base = filepath.Dir(exe)
 	}
-	if !filepath.IsAbs(base) || len(filepath.VolumeName(base)) != 2 || strings.Contains(base[2:], ":") {
-		return "", nil, errors.New("expected an absolute local VOODOO_DRIVER_DIR")
+	var pins filepin.Set
+	release := func() { _ = pins.Close() }
+	root := filepath.Clean(base)
+	if err := pins.Dir(base); err != nil {
+		release()
+		return "", nil, err
 	}
-	base = filepath.Clean(base)
-	var handles []syscall.Handle
-	release := func() {
-		for _, h := range handles {
-			_ = syscall.CloseHandle(h)
-		}
-	}
-	pin := func(path string, directory bool) error {
-		name, err := syscall.UTF16PtrFromString(path)
-		if err != nil {
-			return err
-		}
-		share := uint32(syscall.FILE_SHARE_READ)
-		flags := uint32(syscall.FILE_FLAG_OPEN_REPARSE_POINT)
-		if directory {
-			flags |= syscall.FILE_FLAG_BACKUP_SEMANTICS
-			share |= syscall.FILE_SHARE_WRITE
-		}
-		h, err := syscall.CreateFile(name, syscall.GENERIC_READ, share, nil, syscall.OPEN_EXISTING, flags, 0)
-		if err != nil {
-			return &os.PathError{Op: "open driver bundle", Path: path, Err: err}
-		}
-		handles = append(handles, h)
-		var info syscall.ByHandleFileInformation
-		if err = syscall.GetFileInformationByHandle(h, &info); err != nil {
-			return err
-		}
-		if info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
-			(info.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY != 0) != directory ||
-			!directory && info.NumberOfLinks != 1 {
-			return fmt.Errorf("unexpected file type or link in trusted driver bundle: %s", path)
-		}
-		return nil
-	}
-	root := base[:3]
-	for component := range strings.SplitSeq(base[3:], string(filepath.Separator)) {
-		if component != "" {
-			root = filepath.Join(root, component)
-			if err := pin(root, true); err != nil {
-				release()
-				return "", nil, err
-			}
-		}
-	}
+	pin := pins.Open
 	sub := filepath.Join(root, id)
 	if err := pin(sub, true); err == nil {
 		root = sub
