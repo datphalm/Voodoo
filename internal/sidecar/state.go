@@ -70,10 +70,6 @@ func checkAppSlot(w http.ResponseWriter, r *http.Request) (string, string, bool)
 	return app, slot, true
 }
 
-func (st *stateStore) indexPath(app, slot string) string {
-	return filepath.Join(st.root, app, slot+indexSuffix)
-}
-
 func (st *stateStore) open(app, subdir string, create bool) (*os.Root, error) {
 	return target.OpenPrivateDir(filepath.Dir(st.root), filepath.Join(filepath.Base(st.root), app, subdir), create)
 }

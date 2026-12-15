@@ -416,11 +416,7 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 			if *dryRun {
 				return writeJSON(map[string]any{"mod": r.Name, "target": "local", "dryRun": true})
 			}
-			result, err := session.Do(ctx, "driver.apply", r)
-			if err != nil {
-				return err
-			}
-			return writeJSON(result)
+			return writeSession(ctx, "driver.apply", r)
 		}
 		if *watch || *asar || *af.isolated || *af.relaunch || *af.url != "" || *af.tab != "" || *af.port != 0 || len(passthrough) != 0 || *pid < 2 || *pid > 1<<32-1 || *hwnd > 1<<32-1 {
 			return errors.New("native apply needs --pid N and optional --hwnd and --source, without browser flags")
@@ -450,11 +446,7 @@ func runApply(ctx context.Context, drv target.Driver, args []string) error {
 		if *dryRun {
 			return writeJSON(pkg.Manifest.Mod)
 		}
-		result, err := session.Do(ctx, "native.apply", r)
-		if err != nil {
-			return err
-		}
-		return writeJSON(result)
+		return writeSession(ctx, "native.apply", r)
 	}
 	if *pid != 0 || *hwnd != 0 || *room != "" {
 		return errors.New("--pid, --hwnd and --room require a local target")
@@ -685,18 +677,10 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 		if *isolated || *relaunch || (*appName != "" && *appName != "local") {
 			return errors.New("expected a local undo handle without desktop flags")
 		}
-		result, err := session.Do(ctx, "undo.handle", session.Request{Target: "local", Name: fs.Arg(0)})
-		if err != nil {
-			return err
-		}
-		return writeJSON(result)
+		return writeSession(ctx, "undo.handle", session.Request{Target: "local", Name: fs.Arg(0)})
 	}
 	if *mod == "" && !*isolated && (*appName == "" || *appName == "local") && fs.Arg(0) == "local" {
-		result, e := session.Do(ctx, "undo.target", session.Request{Target: "local"})
-		if e != nil {
-			return e
-		}
-		return writeJSON(result)
+		return writeSession(ctx, "undo.target", session.Request{Target: "local"})
 	}
 	var app target.App
 	var err error
@@ -723,11 +707,7 @@ func runUndo(ctx context.Context, drv target.Driver, args []string) error {
 				return writeJSON(result)
 			}
 		}
-		result, e := session.Do(ctx, "undo.mod", session.Request{Target: session.TargetKey(*appName, *isolated), Name: *mod})
-		if e != nil {
-			return e
-		}
-		return writeJSON(result)
+		return writeSession(ctx, "undo.mod", session.Request{Target: session.TargetKey(*appName, *isolated), Name: *mod})
 	}
 	res, err := drv.Undo(ctx, app, target.UndoOptions{
 		Isolated: *isolated,

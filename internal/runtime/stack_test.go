@@ -169,8 +169,14 @@ func TestFailedUndoKeepsJournal(t *testing.T) {
 	if err := s.Install(t.Context(), manifest(t, "retry", 0, fmt.Sprintf(intercept, "x")), hook("first"), hook("second"), hook("third")); err != nil {
 		t.Fatal(err)
 	}
+	if !s.HasMod("retry") || s.HasMod("missing") || s.Draining("retry") {
+		t.Fatal("incorrect active mod membership")
+	}
 	if err := s.UndoMod("retry"); err == nil || !s.Draining("retry") || !slices.Equal(order, []string{"third"}) {
 		t.Fatal(err, order)
+	}
+	if !s.HasMod("retry") {
+		t.Fatal("failed undo lost the mod before retry")
 	}
 	out, hits, err := s.Rewrite(t.Context(), "https://example.test:80/api/x", "Fetch", []byte("$"))
 	if err != nil || len(hits) != 0 || string(out) != "$" {
@@ -179,6 +185,9 @@ func TestFailedUndoKeepsJournal(t *testing.T) {
 	locked = false
 	if err := s.UndoMod("retry"); err != nil || !slices.Equal(order, []string{"third", "second", "first"}) || len(s.Mods()) != 0 {
 		t.Fatal(err, order)
+	}
+	if s.HasMod("retry") || s.Draining("retry") {
+		t.Fatal("successful undo retained the mod")
 	}
 	broken := rt.Hook{Target: "fail", Install: func(context.Context) (rt.Undo, error) { return nil, errors.New("install failed") }}
 	if err := s.Install(t.Context(), manifest(t, "retry", 0, ""), hook("a"), broken); err == nil || order[len(order)-1] != "a" || len(s.Mods()) != 0 {
@@ -358,6 +367,10 @@ func TestReadWhileReplacingMod(t *testing.T) {
 				}
 				mods := s.Mods()
 				mods[0].Capabilities[0] = "changed"
+				if !s.HasMod("a") || !s.HasMod("c") || s.HasMod("missing") {
+					t.Error("lost stable membership during replacement")
+					return
+				}
 			}
 		})
 	}

@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,15 +87,11 @@ func payload(b json.RawMessage) json.RawMessage {
 	if !bytes.ContainsRune(b, '"') {
 		return bytes.Clone(b)
 	}
-	clean, err := sandbox.Doctor(b)
-	if err != nil || bytes.Contains(clean, []byte("[redacted]")) {
+	clean, err := sandbox.RedactJSON(b)
+	if err != nil || len(clean) > maxPayload || bytes.Contains(clean, []byte("[redacted]")) {
 		return nil
 	}
-	var out bytes.Buffer
-	if json.Compact(&out, clean) != nil || out.Len() > maxPayload {
-		return nil
-	}
-	return out.Bytes()
+	return clean
 }
 
 func (r *Recorder) Record(e TraceEvent) uint64 {
@@ -312,13 +308,35 @@ func (s *TraceSession) correlate(window time.Duration) {
 
 func (s TraceSession) Mermaid() string {
 	var out strings.Builder
+	// Allow for the usual event label and incoming edge in one allocation.
+	out.Grow(64 * len(s.Events))
+	var digits [20]byte
+	writeID := func(id uint64) {
+		out.WriteByte('e')
+		out.Write(strconv.AppendUint(digits[:0], id, 10))
+	}
 	out.WriteString("flowchart LR\n")
-	for _, e := range s.Events {
-		fmt.Fprintf(&out, "  e%d[\"%s · %s ×%d\"]\n", e.ID, diagramText(e.Source), diagramText(e.Topic), e.Count)
+	for i := range s.Events {
+		e := &s.Events[i]
+		out.WriteString("  ")
+		writeID(e.ID)
+		out.WriteString("[\"")
+		out.WriteString(diagramText(e.Source))
+		out.WriteString(" · ")
+		out.WriteString(diagramText(e.Topic))
+		out.WriteString(" ×")
+		out.Write(strconv.AppendInt(digits[:0], int64(e.Count), 10))
+		out.WriteString("\"]\n")
 	}
 	for _, span := range s.Spans {
 		for _, edge := range span.Edges {
-			fmt.Fprintf(&out, "  e%d -->|%s| e%d\n", edge.From, diagramText(edge.Kind), edge.To)
+			out.WriteString("  ")
+			writeID(edge.From)
+			out.WriteString(" -->|")
+			out.WriteString(diagramText(edge.Kind))
+			out.WriteString("| ")
+			writeID(edge.To)
+			out.WriteByte('\n')
 		}
 	}
 	return out.String()

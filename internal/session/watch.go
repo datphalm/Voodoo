@@ -176,13 +176,7 @@ func (h *host) watchCommand(ctx context.Context, op string, r Request) (any, err
 			if w.packages[m.ID] != nil {
 				err = errors.Join(err, w.remove(context.WithoutCancel(ctx), m.ID))
 			}
-			if w.managed != nil && len(w.packages) == 0 {
-				_, closeErr := w.managed.Close()
-				err = errors.Join(err, closeErr)
-				w.managed = nil
-				err = errors.Join(err, w.unpinPage())
-			}
-			return err
+			return w.cleanupFailedApply(err)
 		},
 		Undo: func(ctx context.Context, rule watch.WatchRule, m watch.Mod) error {
 			h.mu.Lock()

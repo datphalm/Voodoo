@@ -15,7 +15,7 @@ foreach ($file in 'jvmti.h','jni.h','win32\jni_md.h') {
 & "$jdk\bin\javac.exe" --release 17 -encoding UTF-8 -proc:none -Xlint:all -Werror -d $out -h $out "$PSScriptRoot\Fixture.java"
 if ($LASTEXITCODE) { throw "javac failed with exit code $LASTEXITCODE" }
 $dll = Join-Path $out 'jvm-agent.dll'
-& "$bin\gcc.exe" -std=c17 -Wall -Wextra -Werror -O2 -shared -static-libgcc "-I$out" "-I$inc" "-I$inc\win32" "$PSScriptRoot\jvm_agent.c" -o $dll
+& "$bin\gcc.exe" -std=c17 -Wall -Wextra -Wshadow -Werror -O2 -shared -static-libgcc "-I$out" "-I$inc" "-I$inc\win32" "$PSScriptRoot\jvm_agent.c" -o $dll
 if ($LASTEXITCODE) { throw "JVMTI agent build failed with exit code $LASTEXITCODE" }
 $info = & "$bin\objdump.exe" -p $dll
 if ($LASTEXITCODE) { throw "objdump failed for $dll" }

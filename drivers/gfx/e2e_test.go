@@ -533,6 +533,23 @@ func testLayerModes(t *testing.T, exe, source string) {
 	s.close()
 }
 
+func testFailedInstance(t *testing.T, exe string) {
+	probe := filepath.Join(t.TempDir(), "vk-failed-instance.exe")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	build := exec.CommandContext(ctx, "C:/msys64/ucrt64/bin/gcc.exe", "-std=c17", "-O2", "-Wall", "-Wextra",
+		"-Wshadow", "-Werror", "-static-libgcc", "-municode", "testdata/fixture/vk_failed_instance.c", "-o", probe)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build failed-instance probe: %v\n%s", err, out)
+	}
+	layer := filepath.Join(filepath.Dir(exe), "testdata", "fixture", "VK_LAYER_VOODOO_live.dll")
+	out, err := exec.CommandContext(ctx, probe, layer).CombinedOutput()
+	if err != nil {
+		t.Fatalf("failed instance cleanup: %v\n%s", err, out)
+	}
+	t.Logf("layer handle ownership\n%s", out)
+}
+
 func TestGfxE2E(t *testing.T) {
 	for _, spec := range []struct{ backend, source string }{
 		{"dx11", "float4 main() : SV_Target { return float4(0,1,0,1); }"},
@@ -545,6 +562,7 @@ func TestGfxE2E(t *testing.T) {
 			doc := testRendering(t, exe, spec.backend, spec.source)
 			testShaderRecipe(t, exe, spec.backend, doc)
 			if spec.backend == "vulkan" {
+				t.Run("failedInstance", func(t *testing.T) { testFailedInstance(t, exe) })
 				t.Run("layerModes", func(t *testing.T) { testLayerModes(t, exe, spec.source) })
 			}
 			verify.Contract(t, exe, []string{"-backend", spec.backend}, "gfx", "pipeline", "wireframe", true)

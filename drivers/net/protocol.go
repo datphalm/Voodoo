@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -183,6 +182,11 @@ func readFrames(wire []byte, response bool, opcode byte) (message, error) {
 			return message{}, errMessage
 		}
 		m.lengths = append(m.lengths, n)
+		if !final && len(m.lengths) == 1 {
+			// The complete wire bounds the reassembled body, including
+			// continuations. Never reserve beyond the decoded size limit.
+			m.body = make([]byte, 0, min(len(wire), maxJSONBody))
+		}
 		if response {
 			if len(wire) < n {
 				return message{}, errMessage
@@ -199,7 +203,7 @@ func readFrames(wire []byte, response bool, opcode byte) (message, error) {
 			mask := [4]byte(wire[:4])
 			m.masks = append(m.masks, mask)
 			wire = wire[4:]
-			if len(m.lengths) == 1 {
+			if final && len(m.lengths) == 1 {
 				m.body = make([]byte, 0, n)
 			}
 			for j, b := range wire[:n] {
@@ -252,6 +256,9 @@ func readChunks(wire []byte) (message, error) {
 		}
 		if len(m.lengths) >= maxFragments {
 			return message{}, errMessage
+		}
+		if len(m.lengths) == 0 {
+			m.body = make([]byte, 0, min(len(rest), maxJSONBody))
 		}
 		m.body = append(m.body, rest[:n]...)
 		m.lengths = append(m.lengths, n)
@@ -362,7 +369,9 @@ func payload(protocol string, wire []byte, response bool) ([]byte, error) {
 // Splice only matched string literals. This preserves key order, whitespace,
 // escape spelling, nested objects and numbers too large for a float64.
 func rewriteBody(protocol string, body []byte, rules []Rule) ([]byte, bool, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(body))
+	// A bytes.Buffer lets jsontext read the already validated body in place.
+	// Splices always go to a separate slice, even when replacements shrink.
+	dec := jsontext.NewDecoder(bytes.NewBuffer(body))
 	if _, err := dec.ReadToken(); err != nil {
 		return nil, false, errJSONBody
 	}
@@ -385,20 +394,23 @@ func rewriteBody(protocol string, body []byte, rules []Rule) ([]byte, bool, erro
 			if field != r.Field || r.Scope != "both" && r.Scope != protocol || r.From == r.To {
 				continue
 			}
-			var original string
-			if json.Unmarshal(raw, &original) != nil {
-				return nil, false, errJSONBody
-			}
-			if original != r.From {
-				continue
-			}
-			encoded, err := json.Marshal(r.To)
+			var scratch [64]byte
+			original, err := jsontext.AppendUnquote(scratch[:0], raw)
 			if err != nil {
 				return nil, false, errJSONBody
 			}
+			if string(original) != r.From {
+				continue
+			}
+			if out == nil {
+				out = make([]byte, 0, min(maxJSONBody, len(body)-len(raw)+len(r.To)+2))
+			}
 			end := int(dec.InputOffset())
 			out = append(out, body[cursor:end-len(raw)]...)
-			out = append(out, encoded...)
+			out, err = jsontext.AppendQuote(out, r.To)
+			if err != nil || len(out) > maxJSONBody {
+				return nil, false, errJSONBody
+			}
 			cursor = end
 			break
 		}
@@ -436,9 +448,13 @@ func transformRequest(protocol string, wire []byte, rules []Rule) (out []byte, c
 	}
 	if protocol == "chunked" {
 		head, _, _ := bytes.Cut(wire, []byte("\r\n\r\n"))
-		return appendChunks(bytes.Clone(wire[:len(head)+4]), body), true, nil
+		// Three chunks of at most four hex digits and the terminator.
+		out = make([]byte, len(head)+4, len(head)+4+len(body)+3*8+5)
+		copy(out, wire)
+		return appendChunks(out, body), true, nil
 	}
 	head := wire[:len(wire)-len(m.body)]
+	out = make([]byte, 0, len(head)+len(body)+4)
 	out = append(out, head[:m.lengthStart]...)
 	out = strconv.AppendInt(out, int64(len(body)), 10)
 	out = append(out, head[m.lengthEnd:]...)

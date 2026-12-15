@@ -9,6 +9,10 @@ import (
 	"testing"
 )
 
+func (st *stateStore) indexPath(app, slot string) string {
+	return filepath.Join(st.root, app, slot+indexSuffix)
+}
+
 func TestStateRejectsTraversalAndOversizedIndices(t *testing.T) {
 	s := startTestServer(t)
 	info := s.Info()

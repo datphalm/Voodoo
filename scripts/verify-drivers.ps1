@@ -68,7 +68,8 @@ try {
     $required = @(
         'TestNativeE2E/scannerMCP','TestNativeE2E/fixtureEOF','TestNativeE2E/extensionEOF','TestNativeE2E/recovery',
         'TestNativeE2E/clock','TestNativeE2E/window','TestNativeE2E/recipe',
-        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost','TestFixtureEnvironment','TestLaunchPin',
+        'TestGfxE2E/vulkan/layerModes','TestGfxE2E/vulkan/failedInstance',
+        'TestIsolatedHost','TestFixtureEnvironment','TestLaunchPin',
         'TestApprovedCounter/jvm','TestApprovedCounter/python'
         'TestNetE2E/mixedRuleUndo','TestHTTP2Transport','TestHTTP2Loopback','TestHTTP2StreamReset',
         'TestVME2E/python/transactions/setterFailure',

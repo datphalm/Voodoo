@@ -120,8 +120,21 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("disconnect invalidated a live branch: %v: %s", err, out)
 	}
 	rpc("manage_branches", `{"action":"fork","name":"blue"}`)
+	cli("trace", "start")
 	request("POST", info.URL+"/api/bus", info.Token, "", `{"topic":"qa.capture","data":1}`, 200)
 	cli("graph", "invoke", counter, "increment")
+	var snapshot struct{ Mermaid string }
+	if err := json.Unmarshal([]byte(cli("trace", "snapshot", "--format", "mermaid")), &snapshot); err != nil || !strings.Contains(snapshot.Mermaid, "graph.invoke") {
+		t.Fatal("missing CLI mutation in trace snapshot", err, snapshot.Mermaid)
+	}
+	diagram := filepath.Join(root, "trace.mmd")
+	var output struct{ File string }
+	if err := json.Unmarshal([]byte(cli("trace", "stop", "--format", "mermaid", "--out", diagram)), &output); err != nil || output.File != diagram {
+		t.Fatal("wrong trace output path", err, output.File)
+	}
+	if data, err := os.ReadFile(diagram); err != nil || !bytes.HasPrefix(data, []byte("flowchart LR\n")) || !bytes.Contains(data, []byte("graph.invoke")) {
+		t.Fatalf("invalid trace file: %v, %q", err, data)
+	}
 	cli("diff", "capture", "b", "--scope", scope)
 	changes := rpc("diff_state", `{"action":"compare","from":"a","to":"b"}`)
 	if !strings.Contains(changes, "vdp") || !strings.Contains(changes, "qa.capture") {

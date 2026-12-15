@@ -224,6 +224,10 @@ func Compare(a, b Snapshot) []Change {
 	var changes []Change
 	for layer, values := range a {
 		next := b[layer]
+		// A size decrease guarantees removals even before the key walk.
+		if len(values) > len(next) {
+			changes = slices.Grow(changes, len(values)-len(next))
+		}
 		common := 0
 		for key, before := range values {
 			after, ok := next[key]
@@ -235,6 +239,7 @@ func Compare(a, b Snapshot) []Change {
 			}
 		}
 		if common < len(next) {
+			changes = slices.Grow(changes, len(next)-common)
 			for key, after := range next {
 				if _, ok := values[key]; !ok {
 					changes = append(changes, Change{layer, key, nil, after})
@@ -246,6 +251,7 @@ func Compare(a, b Snapshot) []Change {
 		if _, ok := a[layer]; ok {
 			continue
 		}
+		changes = slices.Grow(changes, len(values))
 		for key, after := range values {
 			changes = append(changes, Change{layer, key, nil, after})
 		}

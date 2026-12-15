@@ -18,7 +18,7 @@ try {
         'testdata/fixture/clock_input.c'
         'testdata/fixture/scan.c'
     )
-    & "$bin\gcc.exe" -std=c17 -O2 -Wall -Wextra -Werror -static-libgcc @sources -luser32 -o $fixture
+    & "$bin\gcc.exe" -std=c17 -O2 -Wall -Wextra -Wshadow -Werror -static-libgcc @sources -luser32 -o $fixture
     if ($LASTEXITCODE) { throw "gcc failed with exit code $LASTEXITCODE" }
     # Only the bounded score protocol is linked into the host extension.
     $dll = Join-Path $fixtureDir 'voodoo-native-rt.dll'

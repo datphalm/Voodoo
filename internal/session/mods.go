@@ -58,7 +58,7 @@ func (w *workspace) apply(ctx context.Context, req cdp.InstallRequest) (*target.
 	}
 	m := loaded.Manifest
 	id := m.Mod.ID
-	if w.packages[id] == nil && slices.ContainsFunc(w.mods.Mods(), func(m runtime.ModMeta) bool { return m.ID == id }) {
+	if w.packages[id] == nil && w.mods.HasMod(id) {
 		return nil, errors.New("undo the active blueprint before installing this package")
 	}
 	if w.mods.Len() >= 64 && w.packages[id] == nil {
@@ -221,6 +221,21 @@ func (w *workspace) unpinPage() error {
 	return w.graph.Unregister("cdp")
 }
 
+// Release a stack-owned page after the last removal or a failed apply.
+// Recovery in apply retains the page until the previous package is restored.
+func (w *workspace) detachManaged() error {
+	_, err := w.managed.Close()
+	w.managed = nil
+	return errors.Join(err, w.unpinPage())
+}
+
+func (w *workspace) cleanupFailedApply(err error) error {
+	if err != nil && len(w.packages) == 0 && w.managed != nil {
+		return errors.Join(err, w.detachManaged())
+	}
+	return err
+}
+
 func (w *workspace) remove(ctx context.Context, id string) error {
 	if w.commands != nil && w.commands.owner == id {
 		if err := w.stopCommands(); err != nil {
@@ -230,16 +245,14 @@ func (w *workspace) remove(ctx context.Context, id string) error {
 	if _, ok := w.packages[id]; !ok {
 		return errors.New("unknown package")
 	}
-	if slices.ContainsFunc(w.mods.Mods(), func(m runtime.ModMeta) bool { return m.ID == id }) {
+	if w.mods.HasMod(id) {
 		if err := w.mods.UndoMod(id); err != nil {
 			return err
 		}
 	}
 	if w.managed != nil {
 		if len(w.packages) == 1 {
-			_, closeErr := w.managed.Close()
-			w.managed = nil
-			if err := errors.Join(closeErr, w.unpinPage()); err != nil {
+			if err := w.detachManaged(); err != nil {
 				return err
 			}
 		} else if err := w.managed.Remove(ctx, id); err != nil {

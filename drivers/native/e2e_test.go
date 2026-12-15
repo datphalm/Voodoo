@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,7 +27,7 @@ import (
 
 // Use the same build as the demo, with a private tree for this test run.
 // No caller-supplied fixture paths or PIDs cross the VDP boundary.
-func buildNativeE2E(t *testing.T) string {
+func buildNativeE2E(t testing.TB) string {
 	t.Helper()
 	if _, err := os.Stat("C:/msys64/ucrt64/bin/gcc.exe"); errors.Is(err, os.ErrNotExist) {
 		t.Skipf("SKIPPED_MISSING_TOOLCHAIN: %v", err)
@@ -57,14 +58,14 @@ func buildNativeE2E(t *testing.T) string {
 }
 
 type nativeSession struct {
-	t       *testing.T
+	t       testing.TB
 	driver  *vdp.Client
 	pid     uint32
 	process syscall.Handle
 	closed  bool
 }
 
-func startNativeE2E(t *testing.T, driver string) *nativeSession {
+func startNativeE2E(t testing.TB, driver string) *nativeSession {
 	t.Helper()
 	client, err := vdp.Start(t.Context(), driver)
 	if err != nil {
@@ -122,7 +123,7 @@ func (s *nativeSession) close() {
 	}
 }
 
-func nativeJSON[T any](t *testing.T, data json.RawMessage) T {
+func nativeJSON[T any](t testing.TB, data json.RawMessage) T {
 	t.Helper()
 	var value *T
 	if err := json.Unmarshal(data, &value); err != nil || value == nil {
@@ -185,6 +186,26 @@ func (s *nativeSession) undo(id string) {
 	}
 	if err := s.driver.Rollback(s.t.Context(), id); err != nil {
 		s.t.Fatalf("rollback %q: %v", id, err)
+	}
+}
+
+// Includes the VDP client, driver and child pipe round trip. All four initial
+// fields remain candidates throughout the unchanged refinement.
+func BenchmarkNativeDifferentialScan(b *testing.B) {
+	s := startNativeE2E(b, buildNativeE2E(b))
+	action := graph.Action{Node: "fixture", Name: "scan", Args: json.RawMessage(`{"mode":"unchanged"}`)}
+	var result struct {
+		Matches int
+		Fields  []string
+	}
+	want := []string{"heap.score", "heap.energy", "data.level", "data.limit"}
+	b.ReportAllocs()
+	for b.Loop() {
+		e, err := s.driver.Invoke(b.Context(), action)
+		result.Matches, result.Fields = 0, result.Fields[:0]
+		if err != nil || json.Unmarshal(e.Value, &result) != nil || result.Matches != len(want) || !slices.Equal(result.Fields, want) {
+			b.Fatalf("scan returned %s, %v", e.Value, err)
+		}
 	}
 }
 

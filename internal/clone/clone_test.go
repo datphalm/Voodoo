@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"voodoo/internal/sandbox"
 	"voodoo/internal/target"
 )
 
@@ -166,7 +167,7 @@ func TestProjectionLimitsAndFragments(t *testing.T) {
 	if len(node.Attrs) != 1 || node.Attrs["role"] != "button" || node.Children[0].Attrs != nil {
 		t.Fatal(node)
 	}
-	if s := redactPairs("%zz=ok&show"); s != "%zz=ok&show" {
+	if s := sandbox.RedactQuery("%zz=ok&show"); s != "%zz=ok&show" {
 		t.Fatal(s)
 	}
 }

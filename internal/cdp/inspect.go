@@ -37,7 +37,7 @@ type pageSession struct {
 
 // Redact only the diagnostic copy, after filtering and attaching by ID.
 func diagnosticPage(page target.CDPTarget) target.CDPTarget {
-	page.URL = redactURL(page.URL)
+	page.URL = sandbox.RedactURL(page.URL)
 	page.WebSocketDebuggerURL = ""
 	page.Title = sandbox.Redact(page.Title)
 	return page
@@ -398,7 +398,7 @@ func captureSessionEvents(ctx context.Context, client *CDPClient, sid string, du
 				startTS: p.Timestamp,
 				ex: target.HTTPExchange{
 					Method:          p.Request.Method,
-					URL:             redactURL(p.Request.URL),
+					URL:             sandbox.RedactURL(p.Request.URL),
 					Type:            p.Type,
 					ReqHeaders:      compactHeaders(p.Request.Headers),
 					PostDataPreview: truncatePreview(sandbox.Redact(p.Request.PostData), maxBodyPreviewRunes),
@@ -493,7 +493,7 @@ func captureSessionEvents(ctx context.Context, client *CDPClient, sid string, du
 				URL       string `json:"url"`
 			}
 			if json.Unmarshal(ev.Params, &p) == nil && p.RequestID != "" {
-				wsURLs[p.RequestID] = redactURL(p.URL)
+				wsURLs[p.RequestID] = sandbox.RedactURL(p.URL)
 				recordWS(p.RequestID)
 			}
 
@@ -577,7 +577,7 @@ func captureSessionEvents(ctx context.Context, client *CDPClient, sid string, du
 			}
 			src := formatCallFrame(p.ExceptionDetails.StackTrace)
 			if src == "" && p.ExceptionDetails.URL != "" {
-				src = fmt.Sprintf("%s:%d", redactURL(p.ExceptionDetails.URL), p.ExceptionDetails.LineNumber+1)
+				src = fmt.Sprintf("%s:%d", sandbox.RedactURL(p.ExceptionDetails.URL), p.ExceptionDetails.LineNumber+1)
 			}
 			appendConsole(target.ConsoleEntry{
 				Level:  "exception",
@@ -718,7 +718,7 @@ func formatCallFrame(st *cdpStackTrace) string {
 		return ""
 	}
 	cf := st.CallFrames[0]
-	return fmt.Sprintf("%s:%d", redactURL(cf.URL), cf.LineNumber+1)
+	return fmt.Sprintf("%s:%d", sandbox.RedactURL(cf.URL), cf.LineNumber+1)
 }
 
 func isStaticAssetType(t string) bool {
@@ -784,10 +784,6 @@ func extractPrintableTokens(data []byte, minLen, maxTokens int) []string {
 	return tokens
 }
 
-func redactURL(raw string) string { return sandbox.RedactURL(raw) }
-
-func redactQueryPairs(query string) string { return sandbox.RedactQuery(query) }
-
 func isSensitiveHeader(lowerName string) bool {
 	return lowerName == "sec-websocket-protocol" || strings.Contains(lowerName, "signature") || strings.Contains(lowerName, "token") || strings.Contains(lowerName, "secret") ||
 		strings.Contains(lowerName, "cookie") || strings.Contains(lowerName, "auth") ||
@@ -825,7 +821,7 @@ func compactHeaders(raw map[string]any) map[string]string {
 		}
 		val := fmt.Sprint(raw[k])
 		if lower == "referer" || lower == "location" {
-			val = redactURL(val)
+			val = sandbox.RedactURL(val)
 		}
 		out[k] = truncatePreview(val, 140)
 	}

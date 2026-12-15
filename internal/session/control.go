@@ -15,7 +15,6 @@ import (
 	"voodoo/internal/graph"
 	"voodoo/internal/journal"
 	"voodoo/internal/modpkg"
-	"voodoo/internal/runtime"
 	"voodoo/internal/studio"
 	"voodoo/internal/target"
 	"voodoo/internal/uia"
@@ -97,13 +96,7 @@ func (h *host) run(ctx context.Context, op string, b json.RawMessage) (any, erro
 			return nil, err
 		}
 		result, err := w.apply(ctx, req)
-		if err != nil && len(w.packages) == 0 && w.managed != nil {
-			_, closeErr := w.managed.Close()
-			err = errors.Join(err, closeErr)
-			w.managed = nil
-			err = errors.Join(err, w.unpinPage())
-		}
-		return result, err
+		return result, w.cleanupFailedApply(err)
 	case "undo.all":
 		count, err := h.clear()
 		return map[string]int{"pages": count}, err
@@ -355,8 +348,7 @@ func (w *workspace) ui(ctx context.Context, opts uia.Options) error {
 		return err
 	}
 	if err = w.graph.Register(p); err != nil {
-		p.Close()
-		return err
+		return errors.Join(err, p.Close())
 	}
 	w.uiOpts = opts
 	w.uiGrant = ""
@@ -506,7 +498,7 @@ func (h *host) undoMod(ctx context.Context, key, id string) (any, error) {
 			continue
 		}
 		if w.packages[id] == nil {
-			if !slices.ContainsFunc(w.mods.Mods(), func(m runtime.ModMeta) bool { return m.ID == id }) {
+			if !w.mods.HasMod(id) {
 				continue
 			}
 			for _, mod := range w.driverMods {

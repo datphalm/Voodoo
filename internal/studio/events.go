@@ -94,7 +94,7 @@ func busPreview(topic string, data json.RawMessage) (json.RawMessage, error) {
 		}
 		return json.Marshal(summary)
 	}
-	return sandbox.Doctor(data)
+	return sandbox.RedactJSON(data)
 }
 
 // Publish snapshots the event before returning. Slow observers are detached

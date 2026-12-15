@@ -63,14 +63,15 @@ func RunMedian(ctx context.Context, n, runs int) (report string, err error) {
 		return "", err
 	}
 	defer func() { err = errors.Join(err, cleanup()) }()
-	results := make([][]sample, len(ops))
+	// Keep each operation's samples contiguous for the median sort.
+	results := make([]sample, len(ops)*runs)
 	for r := range runs {
 		for i, op := range ops {
 			count, elapsed, err := measure(ctx, op.run, n)
 			if err != nil {
 				return "", fmt.Errorf("%s (run %d): %w", op.name, r+1, err)
 			}
-			results[i] = append(results[i], sample{count, float64(elapsed.Nanoseconds()) / float64(count)})
+			results[i*runs+r] = sample{count, float64(elapsed.Nanoseconds()) / float64(count)}
 		}
 	}
 	var out strings.Builder
@@ -81,7 +82,7 @@ func RunMedian(ctx context.Context, n, runs int) (report string, err error) {
 	}
 	out.WriteString("| Operation | Iterations | ns/op |\n| --- | ---: | ---: |\n")
 	for i, op := range ops {
-		samples := results[i]
+		samples := results[i*runs : (i+1)*runs]
 		slices.SortFunc(samples, func(a, b sample) int {
 			if a.nsOp < b.nsOp {
 				return -1
