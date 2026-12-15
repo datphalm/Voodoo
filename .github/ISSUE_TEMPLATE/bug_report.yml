@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a reproducible problem with the CLI, playground or a mod
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use sample data only. Omit tokens, screenshots of private sessions and unredacted logs.
+        Keep sensitive security reports out of public issues.
+  - type: input
+    id: platform
+    attributes:
+      label: Environment
+      description: Include OS, architecture and the version of the app or browser involved.
+      placeholder: Windows 11 x64, Chrome
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Use voodoo version, the commit hash or the playground URL.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Use a small example that other people can run on their own machines.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and observed behavior
+      description: Include any relevant error message and what happened after stopping the demo or using Undo.
+    validations:
+      required: true
