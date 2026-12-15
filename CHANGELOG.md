@@ -6,6 +6,7 @@
 - Window Portal can now pick a source and host with `-Pick`. Esc cancels before any setup. The picker leaves an existing overlay alone.
 - Run `voodoo demo` to try an in-memory frame alert on Windows, Linux or macOS. Customize the threshold, export a locked mod with `--out` or inspect observed counts with `--json`.
 - [The offline playground](site/README.md) now includes a playable Sunskipper preview, a rule builder that produces the same manifest as the CLI, a searchable mod gallery and a developer reference. The release workflow packages it separately as `playground.zip`.
+- Save a run as a PNG after a crash or while paused. Share rule settings with a link on the web or a command when offline.
 - Added [contribution guidance](CONTRIBUTING.md) and GitHub forms for bug reports and mod ideas.
 - The CLI and MCP server now report 2.0.0. Drivers continue to speak VDP v1. The [driver guide](docs/WRITING_A_DRIVER.md) and [four local examples](examples/quickstart/) cover reversible writes, events, MCP, tracing and replay.
 - `voodoo doctor` checks PATH, installation receipts and access to the data directory. Redirected output stays JSON. Use `--human` for a checklist in a pipe.

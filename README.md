@@ -28,7 +28,11 @@ Rewind a game from Notepad, dock a live preview in your terminal, or share a scr
 
 ## Quickstart
 
-**Just want to play?** Download the repository with **Code → Download ZIP**, extract it and open `docs/index.html` in a browser. Click **Play demo**, let the rider hit a cactus and press **Rewind**. Try low gravity, explore the 14 mods or build a rule. The playground uses the original Sunskipper game in the current tab. No CLI, account or running desktop app is needed.
+**Just want to play?** Choose **Code → Download ZIP**, extract the repository and open `docs/index.html` in a browser. Sunskipper runs in the current tab without a CLI or account.
+
+1. Click **Play demo** and let the rider hit a cactus.
+2. Press **Rewind**, turn on **Low gravity** and tap the game or press **Space** to jump.
+3. Pause or crash again and choose **Save card** to download a PNG of your run. The image stays on your device.
 
 **Want the Notepad demo in the recording?** Follow the [Chrome + Notepad instructions](#showcases) on Windows.
 

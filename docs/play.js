@@ -5,7 +5,7 @@
 function createPlayback(game) {
   const hz = 120, ring = new Array(3 * hz + 1);
   const initial = game.snapshot();
-  let head = 0, size = 1, fraction = 0, rewind = null;
+  let head = 0, size = 1, fraction = 0, rewind = null, rewinds = 0;
   ring[0] = initial;
 
   function remember() {
@@ -14,6 +14,7 @@ function createPlayback(game) {
 
   function reset() {
     rewind = null;
+    rewinds = 0;
     game.hold(false);
     game.restore(initial);
     head = fraction = 0;
@@ -41,6 +42,7 @@ function createPlayback(game) {
         const paused = rewind.paused;
         game.hold(false);
         rewind = null;
+        rewinds++;
         game.start();
         if (paused) game.pause();
         remember();
@@ -76,9 +78,49 @@ function createPlayback(game) {
 
   return {
     advance, act,
+    get rewinds() { return rewinds; },
     get seconds() { return (size - 1) / hz; },
     get rewinding() { return rewind !== null; }
   };
+}
+
+// Only use the game canvas and visible run statistics. No screenshot, page URL
+// or external image is needed, even when the playground is opened from disk.
+function runCard(canvas, state, rewinds) {
+  const card = document.createElement("canvas");
+  card.width = 1200;
+  card.height = 900;
+  const ctx = card.getContext("2d", {alpha:false});
+  const paper = "#f5f4ee", orange = "#ff8054", gray = "#c0c5c8";
+  const mono = "Consolas, monospace";
+  function text(value, x, y, font, color, align = "left", width = 1104) {
+    ctx.font = font;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.fillText(value, x, y, width);
+  }
+  ctx.fillStyle = "#101214";
+  ctx.fillRect(0, 0, card.width, card.height);
+  text("Voodoo", 48, 78, "bold 49px Arial, sans-serif", paper);
+  text("/   Sunskipper", 248, 78, "italic 48px Georgia, serif", orange);
+  text("BROWSER DEMO", 1152, 73, "bold 25px " + mono, gray, "right");
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(48, 118, 1104, 518, 22);
+  ctx.clip();
+  ctx.drawImage(canvas, 48, 118, 1104, 518);
+  ctx.restore();
+  const meters = Math.floor(state.distance / 12);
+  text(meters + " m", 44, 767, "bold 116px Arial, sans-serif", paper, "left", 610);
+  text(rewinds + (rewinds === 1 ? " rewind" : " rewinds"), 1152, 714,
+    "bold 42px Arial, sans-serif", orange, "right", 460);
+  const mode = (state.night ? "Night" : "Day") + "  /  " + state.gravity + "× gravity";
+  text(mode, 1152, 765, "29px " + mono, gray, "right");
+  ctx.fillStyle = "#393c40";
+  ctx.fillRect(48, 803, 1104, 2);
+  text("Can you go further?", 48, 862, "bold 30px Arial, sans-serif", paper);
+  text("github.com/datphalm/Voodoo", 1152, 862, "bold 28px " + mono, orange, "right");
+  return card;
 }
 
 function playground() {
@@ -114,6 +156,7 @@ function playground() {
     el("rewinding").hidden = !busy;
     el("rewind").disabled = busy || !playback.seconds;
     el("pause").disabled = busy || !(running || paused);
+    el("save-run").hidden = busy || !(crashed || paused);
     label(el("pause"), paused ? "Resume" : "Pause");
     for (const option of ["night", "gravity"]) {
       const on = option === "night" ? state.night : state.gravity !== 1;
@@ -140,8 +183,28 @@ function playground() {
     render();
   }
   for (const id of ["gravity", "night", "pause", "rewind", "reset"]) {
-    el(id).onclick = () => act(id);
+    el(id).onclick = event => {
+      act(id);
+      // A pointer click on a toggle should not steal the next Space jump.
+      // Keep focus on controls activated by keyboard for normal Tab navigation.
+      if (event.detail && game.snapshot().phase === "running") canvas.focus({preventScroll:true});
+    };
   }
+  el("save-run").onclick = () => {
+    const state = game.snapshot();
+    const card = runCard(canvas, state, playback.rewinds);
+    card.toBlob(blob => {
+      if (!blob) {
+        label(el("play-hint"), "Unable to save this card. Please try again.");
+        return;
+      }
+      const link = document.createElement("a");
+      link.download = "sunskipper-" + Math.floor(state.distance / 12) + "m.png";
+      link.href = URL.createObjectURL(blob);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    }, "image/png");
+  };
   canvas.onclick = launch.onclick = () => act("jump");
   canvas.onkeydown = event => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;

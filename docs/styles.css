@@ -73,7 +73,9 @@ h1 em {font-family:Georgia,"Times New Roman",serif;font-weight:400;color:var(--a
 #rewind:enabled:hover {background:#ffac8a}
 #duration {font-variant-numeric:tabular-nums}
 .game-foot {font-size:.84rem;color:#b9bbbe;gap:1rem;padding-block:10px 14px}
-#reset {padding:5px 0;text-decoration:underline;text-underline-offset:3px}
+.game-foot button {padding:5px 0;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+#save-run {margin-left:auto;color:#ffac8a}
+#save-run:hover {color:var(--ink)}
 .reproduce {justify-content:space-between;padding:13px 22px;border-top:1px solid var(--line)}
 .reproduce code {overflow-wrap:anywhere;font-size:.87rem}
 .reproduce button {white-space:nowrap;flex-shrink:0}
@@ -257,6 +259,10 @@ footer p {margin-right:auto}
   footer .brand {margin-right:auto}
 }
 @media (max-width:420px) {
+  .game-foot {flex-wrap:wrap;gap:4px 20px}
+  .game-foot:has(#save-run:not([hidden])) #play-hint {flex-basis:100%}
+  #save-run {margin-left:0}
+  #reset {margin-left:auto}
   .game-controls {grid-template-columns:1fr 1fr;padding:10px 10px 0}
   .game-controls button {font-size:.83rem}
   .mast .brand img {width:103px}
