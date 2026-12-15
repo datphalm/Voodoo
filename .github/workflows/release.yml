@@ -43,8 +43,8 @@ jobs:
             test "$(grep -Ec ' [ *]voodoo(-driver-(android|audio|fsclip|sysmon))?-(windows-amd64\.exe|linux-amd64|darwin-arm64)$' SHA256SUMS)" -eq 15
             test "$(grep -Ec ' [ *]voodoo(-driver-(android|audio|fsclip|sysmon|native|gfx|vm|net))?-(windows-amd64\.exe|linux-amd64|darwin-(amd64|arm64))$' SHA256SUMS)" -eq 36
             test "$(wc -l < SHA256SUMS)" -eq 40
-            sha256sum install.sh install.ps1 THIRD_PARTY_NOTICES.txt package-manifests.zip >> SHA256SUMS
-            test "$(wc -l < SHA256SUMS)" -eq 44
+            sha256sum install.sh install.ps1 THIRD_PARTY_NOTICES.txt package-manifests.zip playground.zip >> SHA256SUMS
+            test "$(wc -l < SHA256SUMS)" -eq 45
             sha256sum --check SHA256SUMS
           )
           python3 -B packaging/release.py --verify-manifests "$GITHUB_REF_NAME" dist

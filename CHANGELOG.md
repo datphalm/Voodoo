@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Run `voodoo demo` to try an in-memory frame alert on Windows, Linux or macOS. Customize the threshold, export a locked mod with `--out` or inspect observed counts with `--json`.
+- [The offline playground](site/README.md) now includes a playable Sunskipper preview, a rule builder that produces the same manifest as the CLI, a searchable mod gallery and a developer reference. The release workflow packages it separately as `playground.zip`.
+- Added [contribution guidance](CONTRIBUTING.md) and GitHub forms for bug reports and mod ideas.
 - The CLI and MCP server now report 2.0.0. Drivers continue to speak VDP v1. The [driver guide](docs/WRITING_A_DRIVER.md) and [four local examples](examples/quickstart/) cover reversible writes, events, MCP, tracing and replay.
 - `voodoo doctor` checks PATH, installation receipts and access to the data directory. Redirected output stays JSON. Use `--human` for a checklist in a pipe.
 - Press `?` in `voodoo top` for keyboard help. Use the arrow keys with the Studio navigation focused to switch panels.

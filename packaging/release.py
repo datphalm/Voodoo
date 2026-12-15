@@ -20,12 +20,20 @@ PACKAGES = {
 }
 TOOLS = tuple(PACKAGES)
 NOTICES = "THIRD_PARTY_NOTICES.txt"
+PLAYGROUND = "playground.zip"
+# No binaries, source checkouts, build tools or network required.
+PAGES = (
+    "index.html", "app.js", "play.js", "runner.js", "styles.css",
+    "assets/mark.svg", "assets/voodoo-logo-dark.svg",
+    "gallery.html", "gallery.css", "gallery.js",
+    "reference.html", "reference.css", "reference.js", "trace.json",
+)
 MANIFESTS = ("homebrew/voodoo.rb", "scoop/voodoo.json", "winget/datphalm.voodoo.yaml",
              "winget/datphalm.voodoo.installer.yaml", "winget/datphalm.voodoo.locale.en-US.yaml")
 ARCHIVES = {p: f"voodoo-{p}" + (".zip" if p.startswith("windows-") else ".tar.gz") for p in PLATFORMS}
 DIRECT = tuple(f"{name}-{p}" + (".exe" if p.startswith("windows-") else "")
                for p in PLATFORMS for name in TOOLS)
-ASSETS = (*DIRECT, *ARCHIVES.values(), "install.sh", "install.ps1", NOTICES, "package-manifests.zip")
+ASSETS = (*DIRECT, *ARCHIVES.values(), "install.sh", "install.ps1", NOTICES, "package-manifests.zip", PLAYGROUND)
 
 
 def digest(path):
@@ -74,6 +82,12 @@ def verify_manifests(tag, dist):
     for name in ASSETS:
         if name not in sums or digest(dist / name) != sums[name]:
             raise ValueError(f"missing or incorrect SHA256SUMS entry for {name}")
+    with zipfile.ZipFile(dist / PLAYGROUND) as archive:
+        if archive.namelist() != list(PAGES):
+            raise ValueError("unexpected playground files")
+        for name, data in playground_files().items():
+            if archive.getinfo(name).file_size != len(data) or archive.read(name) != data:
+                raise ValueError(f"playground does not match the checkout: {name}")
     expected = render_manifests(tag, sums)
     with zipfile.ZipFile(dist / "package-manifests.zip") as archive:
         if sorted(archive.namelist()) != sorted(expected):
@@ -90,6 +104,18 @@ def zip_files(path, files):
             entry.create_system = 3
             entry.external_attr = (0o100755 if name.endswith(".exe") else 0o100644) << 16
             archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
+
+
+def playground_files():
+    # Normalize text for repeatable bundles across Windows and Linux.
+    docs = HERE.parent / "docs"
+    files = {}
+    for name in PAGES:
+        source = docs / name
+        if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(docs.resolve()):
+            raise ValueError(f"invalid playground input: {name}")
+        files[name] = source.read_text(encoding="utf-8").encode("utf-8")
+    return files
 
 
 def tar_files(output, files):
@@ -156,6 +182,7 @@ def package(tag, dist):
                 tar_files(output, files)
         sums[path.name] = digest(path)
     zip_files(dist / "package-manifests.zip", render_manifests(tag, sums))
+    zip_files(dist / PLAYGROUND, playground_files())
 
 
 if __name__ == "__main__":
@@ -164,10 +191,16 @@ if __name__ == "__main__":
     mode.add_argument("--build", action="store_true", help="build all inputs in a new directory first")
     mode.add_argument("--verify-manifests", action="store_true", help="verify a complete distribution against SHA256SUMS")
     mode.add_argument("--platform", choices=PLATFORMS, help="build commands only for this platform")
+    mode.add_argument("--playground", action="store_true", help="package the offline website only in a new directory")
     parser.add_argument("tag", nargs="?")
     parser.add_argument("dist", type=Path)
     args = parser.parse_args()
-    if args.platform:
+    if args.playground:
+        if args.tag:
+            parser.error("--playground takes no tag")
+        args.dist.mkdir()
+        zip_files(args.dist / PLAYGROUND, playground_files())
+    elif args.platform:
         if args.tag:
             parser.error("--platform takes no tag")
         args.dist.mkdir()

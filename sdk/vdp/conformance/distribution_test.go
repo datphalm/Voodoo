@@ -84,9 +84,10 @@ func TestWorkflows(t *testing.T) {
 	require(t, release, "tags:", "uses: ./.github/workflows/ci.yml", "needs: verify", "CGO_ENABLED: \"0\"",
 		"packaging/release.py --build", "android|audio|fsclip|sysmon|native|gfx|vm|net",
 		"sha256sum voodoo-* > SHA256SUMS", "sha256sum --check SHA256SUMS", "-eq 15", "--verify-tag")
-	// The original standalone downloads, 36 commands, four bundles and
-	// four support files must all be covered by the checksum list.
-	require(t, release, "-eq 36", "-eq 40", "-eq 44", "install.sh", "install.ps1")
+	// The 36 commands, four native bundles, four support files and the
+	// offline playground must all be covered by the checksum list.
+	require(t, release, "-eq 36", "-eq 40", "-eq 45",
+		"sha256sum install.sh install.ps1 THIRD_PARTY_NOTICES.txt package-manifests.zip playground.zip >> SHA256SUMS")
 	pin := regexp.MustCompile(`^actions/[a-z-]+@[a-f0-9]{40}$`)
 	for _, workflow := range []string{ci, release} {
 		require(t, workflow, "contents: read", "persist-credentials: false", "go-version-file: go.mod", "git diff --exit-code -- go.mod go.sum")

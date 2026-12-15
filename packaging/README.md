@@ -2,6 +2,10 @@
 
 The existing `v1.0.0` tag predates these installers. Until a new release includes the archives, build from a checkout or test with a local distribution directory.
 
+## Offline playground
+
+Run `python3 -B packaging/release.py --playground .artifacts-playground` from the checkout to build only the web preview in a new directory. Extract `playground.zip` and open `index.html`. It includes the game, rule builder, catalog and developer guide. No executable or network is needed. Links to the GitHub repository need internet access.
+
 ## Install or remove a verified bundle
 
 Review [install.sh](../scripts/install.sh) or [install.ps1](../scripts/install.ps1) before running it. A default install downloads the latest archive and `SHA256SUMS` from GitHub over HTTPS. The installer checks the archive and each of its nine executables against their individual entries. A checksum detects corrupt downloads. You still need to trust the release publisher and installer.
@@ -50,7 +54,7 @@ The `native`, `gfx`, `vm` and `net` commands are standalone VDP adapters. Window
 
 ## Build and validate packages
 
-The [workflow](../.github/workflows/release.yml) requires CI and a stable tag matching the CLI version. It produces 36 direct binary downloads, four bundles, third-party notices, installers, package manifests and `SHA256SUMS`. The source archive holds the example mods and demos.
+The [workflow](../.github/workflows/release.yml) requires CI and a stable tag matching the CLI version. It produces 36 direct binary downloads, four native bundles, the offline playground, third-party notices, installers, package manifests and `SHA256SUMS`. The source archive holds the example mods and demos.
 
 For a local build, choose an empty destination path that does not yet exist. Pass the matching version of the checked-out CLI as the tag. The following example builds a distribution for inspection only.
 
@@ -59,7 +63,7 @@ python3 -B packaging/release.py --build v2.0.0 .artifacts-release
 python3 -B packaging/release.py --verify-manifests v2.0.0 .artifacts-release
 ```
 
-The full build writes `SHA256SUMS` and verifies all 44 assets. The release job repeats verification after generating the final checksum list with `sha256sum`. The verifier compares all five files in `package-manifests.zip` to the templates rendered with the requested tag and the verified archive hashes. Missing, duplicate and unexpected entries fail the check.
+The full build writes `SHA256SUMS` and verifies all 45 assets. The release job repeats verification after generating the final checksum list with `sha256sum`. The verifier compares all five files in `package-manifests.zip` to the templates rendered with the requested tag and the verified archive hashes. It also compares the playground archive with the reviewed static files. Missing, duplicate and unexpected entries fail the check.
 
 Use `--platform linux-amd64` in place of `--build v2.0.0` to build only the nine Linux commands. When all direct downloads and notices already exist, omit `--build` to package just those inputs. That mode leaves any existing checksum file alone. Regenerate it before verifying a repackaged distribution.
 

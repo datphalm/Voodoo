@@ -4,5 +4,6 @@
 /voodoo-driver-*.exe
 /voodoo-driver-*
 /coverage.out
+/.artifacts-playground/
 /*.test
 *.orig.bak

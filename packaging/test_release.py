@@ -256,7 +256,7 @@ class ReleaseTests(unittest.TestCase):
         self.sums.unlink()
         release.write_checksums(self.dist)
         lines = self.sums.read_bytes().splitlines(keepends=True)
-        self.assertEqual(len(lines), 44)
+        self.assertEqual(len(lines), 45)
         release.verify_manifests("v2.3.4", self.dist)
         with self.assertRaisesRegex(ValueError, "manifest does not match"):
             release.verify_manifests("v2.3.5", self.dist)
@@ -300,6 +300,28 @@ class ReleaseTests(unittest.TestCase):
                 subprocess.run([shell, "-NoProfile", "-NonInteractive", "-File",
                                 release.HERE / "test_install.ps1", dest, self.root / (shell + " bin")],
                                check=True, timeout=120, cwd=self.root)
+
+    def test_playground_is_standalone(self):
+        path = self.dist / release.PLAYGROUND
+        with zipfile.ZipFile(path) as archive:
+            self.assertEqual(archive.namelist(), list(release.PAGES))
+            for name in archive.namelist():
+                self.assertIn(Path(name).suffix, (".html", ".css", ".js", ".json", ".svg"))
+                self.assertFalse(archive.getinfo(name).external_attr >> 16 & 0o111)
+                if name.endswith(".html"):
+                    body = archive.read(name).decode()
+                    for link in re.findall(r'(?:src|href)="([^"#]+)', body):
+                        if not link.startswith("https://"):
+                            self.assertIn(link, archive.namelist())
+        # A matching checksum list alone does not establish that the
+        # release carries exactly the reviewed browser assets.
+        files = release.playground_files()
+        files["play.js"] += b"// unexpected"
+        release.zip_files(path, files)
+        self.sums.unlink()
+        release.write_checksums(self.dist)
+        with self.assertRaisesRegex(ValueError, "playground does not match"):
+            release.verify_manifests("v2.3.4", self.dist)
 
     def shell_runner(self):
         if os.name == "nt":
