@@ -23,7 +23,9 @@ class Voodoo < Formula
 
   def install
     bin.install "voodoo", "voodoo-driver-android", "voodoo-driver-audio",
-                "voodoo-driver-fsclip", "voodoo-driver-sysmon"
+                "voodoo-driver-fsclip", "voodoo-driver-sysmon",
+                "voodoo-driver-native", "voodoo-driver-gfx",
+                "voodoo-driver-vm", "voodoo-driver-net"
     doc.install "THIRD_PARTY_NOTICES.txt"
   end
 

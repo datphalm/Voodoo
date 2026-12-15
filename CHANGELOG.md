@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-- The release workflow builds the CLI and four drivers for Windows x64, Linux x64 and both Intel and Apple silicon Macs. It keeps the individual executable downloads and adds a ZIP or tar archive per platform.
+- The release workflow builds the CLI and eight Go drivers for Windows x64, Linux x64 and both Intel and Apple silicon Macs. It keeps individual executable downloads and adds a ZIP or tar archive per platform. The [local fixtures](README.md#local-drivers) require separate Windows x64 builds.
+- Added [11 local recipes](examples/drivers/recipes/) for the native, graphics, VM and network drivers. A successful local apply returns a single-use undo handle. Six additional MCP tools work with the native score fixture.
+- DirectX 12 now renders offscreen with WARP, compiles HLSL at runtime and restores the original pipeline on undo. The graphics driver also supports DirectX 11, OpenGL and Vulkan test renderers.
+- Added atomic field updates and `vm.watch` notifications across JVM, CPython 3.14, CoreCLR and the reduced Unreal and Unity ABI fixtures. The C++ fixtures now expose UTF-8 strings, vectors and arrays alongside scalar fields.
+- Added pinned TLS 1.3, chunked HTTP/1.1, HTTP/2 frame observations and fragmented or binary WebSocket messages in the IPv4 loopback JSON echo fixture. Undo restores rules for future messages.
+- Studio and `voodoo top` show connected providers. Studio exposes redacted driver events and per-mod undo. `voodoo doctor` checks for driver executables and optional local development runtimes.
 - The new [installers and package templates](packaging/README.md) verify release assets by SHA-256. Installers check each executable before replacing managed files and refuse to remove modified binaries.
 - Browser fixes keep the Dino demo active across focus changes and reduce WebGL2 state queries in the shader demo.
 

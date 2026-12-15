@@ -239,14 +239,13 @@ func TestLocalDriverRecipes(t *testing.T) {
 	t.Setenv("GOPROXY", "off")
 	profile := privateDir(t, ".")
 	exe := compileCLI(t, profile)
-	for _, provider := range []string{"native", "gfx", "vm", "net"} {
-		// Move only this test's private build, preserving the fixture layout.
-		driver := build(t, provider, "")
-		if err := os.Rename(filepath.Dir(driver), filepath.Join(profile, provider)); err != nil {
-			t.Fatal(err)
-		}
+	bundle := filepath.Join(profile, "staged drivers")
+	cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive",
+		"-File", "../scripts/stage-driver-fixtures.ps1", "-OutDir", bundle)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("staging drivers: %v\n%s", err, output)
 	}
-	t.Setenv("VOODOO_DRIVER_DIR", profile)
+	t.Setenv("VOODOO_DRIVER_DIR", bundle)
 	sc := isolatedHost(t, profile)
 	c := hostCLI{exe, sc.Info()}
 	run := func(name string, check func(*testing.T)) {
@@ -292,6 +291,7 @@ func TestLocalDriverRecipes(t *testing.T) {
 		})
 	}
 	run("ownership", c.checkOwnership)
+	run("studio", c.checkStudio)
 	run("guardrails", c.checkGuardrails)
 	run("wish", c.checkWish)
 	run("MCP", c.checkScanner)

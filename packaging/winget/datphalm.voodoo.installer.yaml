@@ -15,6 +15,14 @@ NestedInstallerFiles:
     PortableCommandAlias: voodoo-driver-fsclip
   - RelativeFilePath: voodoo-driver-sysmon.exe
     PortableCommandAlias: voodoo-driver-sysmon
+  - RelativeFilePath: voodoo-driver-native.exe
+    PortableCommandAlias: voodoo-driver-native
+  - RelativeFilePath: voodoo-driver-gfx.exe
+    PortableCommandAlias: voodoo-driver-gfx
+  - RelativeFilePath: voodoo-driver-vm.exe
+    PortableCommandAlias: voodoo-driver-vm
+  - RelativeFilePath: voodoo-driver-net.exe
+    PortableCommandAlias: voodoo-driver-net
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/datphalm/Voodoo/releases/download/v@VERSION@/voodoo-windows-amd64.zip

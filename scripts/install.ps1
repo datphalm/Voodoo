@@ -30,8 +30,10 @@ if ($BinDir -notmatch '^[A-Za-z]:[\\/]' -or $BinDir.Contains(';')) {
 }
 $BinDir = [IO.Path]::GetFullPath($BinDir)
 $archive = 'voodoo-windows-amd64.zip'
-$tools = @('voodoo.exe', 'voodoo-driver-android.exe', 'voodoo-driver-audio.exe',
-           'voodoo-driver-fsclip.exe', 'voodoo-driver-sysmon.exe')
+$legacy = @('voodoo.exe', 'voodoo-driver-android.exe', 'voodoo-driver-audio.exe',
+            'voodoo-driver-fsclip.exe', 'voodoo-driver-sysmon.exe')
+$tools = $legacy + @('voodoo-driver-native.exe', 'voodoo-driver-gfx.exe',
+                     'voodoo-driver-vm.exe', 'voodoo-driver-net.exe')
 $receipt = '.voodoo-install.json'
 if ($Uninstall) {
     Write-Output "Uninstall voodoo from $BinDir"
@@ -98,19 +100,37 @@ $lock = [IO.FileStream]::new((Join-Path $BinDir '.voodoo-install.lock'), [IO.Fil
 try {
     $state = Join-Path $BinDir $receipt
     $owned = [IO.File]::Exists($state)
+    $pathAdded = $false
+    $installed = @()
+    if ($owned) {
+        if ([IO.File]::GetAttributes($state) -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing redirected receipt $state"
+        }
+        $prior = [IO.File]::ReadAllText($state) | ConvertFrom-Json
+        # Only complete, known layouts confer ownership. Never interpret a
+        # receipt key as a path, or claim a new driver on a legacy install.
+        $installed = if ($prior.schema -eq 1) { $legacy } elseif ($prior.schema -eq 2) { $tools }
+        $names = @($prior.files.PSObject.Properties.Name)
+        if (!$installed -or $names.Count -ne $installed.Count -or $prior.pathAdded -isnot [bool]) {
+            throw "Unknown receipt at $state"
+        }
+        foreach ($name in $installed) {
+            if ($names -cnotcontains $name -or $prior.files.$name -notmatch '^[0-9a-f]{64}\z') {
+                throw "Invalid receipt at $state"
+            }
+        }
+        $pathAdded = $prior.pathAdded
+        if ($Uninstall) { $tools = $installed }
+    }
     foreach ($name in $tools + $receipt) {
         $file = Join-Path $BinDir $name
         if ([IO.Directory]::Exists($file) -or ([IO.File]::Exists($file) -and
-            (!$owned -or ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)))) {
+            (!$owned -or ($name -ne $receipt -and $installed -cnotcontains $name) -or
+             ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)))) {
             throw "Refusing unmanaged file or link $file"
         }
     }
-    $pathAdded = $false
-    if ($owned) {
-        $prior = [IO.File]::ReadAllText($state) | ConvertFrom-Json
-        if ($prior.schema -ne 1) { throw "Unknown receipt at $state" }
-        $pathAdded = $prior.pathAdded -eq $true
-    } elseif ($Uninstall) { return }
+    if (!$owned -and $Uninstall) { return }
 
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     $key = $null
@@ -153,18 +173,21 @@ try {
             }
         }
         if (!$Uninstall) {
-            $json = @{schema=1; pathAdded=$pathAdded; files=$files} | ConvertTo-Json
+            $json = @{schema=2; pathAdded=$pathAdded; files=$files} | ConvertTo-Json
             [IO.File]::WriteAllText((Join-Path $stage $receipt), $json)
             $files[$receipt] = Get-VoodooDigest (Join-Path $stage $receipt)
         }
 
         if ($owned) {
-            foreach ($name in $tools) {
-                $hash = Get-VoodooDigest (Join-Path $BinDir $name)
-                if ($hash -ne $prior.files.$name) { throw "Installed file changed. Leaving $name untouched." }
-            }
-            foreach ($name in $tools + $receipt) {
+            foreach ($name in $installed + $receipt) {
                 [IO.File]::Move((Join-Path $BinDir $name), (Join-Path $stage "$name.old"))
+            }
+            foreach ($name in $installed) {
+                $old = Join-Path $stage "$name.old"
+                if (([IO.File]::GetAttributes($old) -band [IO.FileAttributes]::ReparsePoint) -or
+                    (Get-VoodooDigest $old) -ne $prior.files.$name) {
+                    throw "Installed file changed. Leaving $name untouched."
+                }
             }
         }
         if (!$Uninstall) {

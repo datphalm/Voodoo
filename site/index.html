@@ -33,7 +33,7 @@
           <a class="primary" href="#start">Get started <span aria-hidden="true">↓</span></a>
           <a href="#guide">How it works <span aria-hidden="true">↘</span></a>
         </div>
-        <small>Pure Go <b>/</b> One dependency <b>/</b> 24 MCP tools</small>
+        <small>Go CLI <b>/</b> 8 drivers <b>/</b> 30 MCP tools</small>
       </div>
       <figure class="preview">
         <svg viewBox="0 0 596 480" class="field" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="An orange pin over a reversible contour grid.">
@@ -82,7 +82,7 @@
           <p class="eyebrow"><b>01</b> Get started</p>
           <h2>Run it locally.</h2>
           <p>Start in a checkout with Go 1.27. Build the CLI first. Drivers run as separate executables.</p>
-          <p class="detail">The release targets are macOS on Intel and Apple silicon, Linux x64 and Windows x64. Window Portal and the WASAPI driver need Windows.</p>
+          <p class="detail">The CLI and eight Go drivers build for macOS on Intel and Apple silicon, Linux x64 and Windows x64. Live support depends on the OS. The <a href="#fixtures">local recipes</a> need separate Windows fixture builds.</p>
         </div>
         <div class="terminal">
           <div class="bar">
@@ -133,6 +133,43 @@
           <button id="next">Next →</button>
         </div>
         <noscript>Enable JavaScript to step through the examples.</noscript>
+      </div>
+    </section>
+    <section class="wrap pair" id="fixtures">
+      <div>
+        <p class="eyebrow"><b>VDP v1</b> 11 local recipes</p>
+        <h2>Try an edit and undo it.</h2>
+        <p>Select a test program to build in PowerShell from the checkout on Windows x64. Each replay starts its own child, applies one saved rule and checks the restored value.</p>
+        <p class="detail">Use Go 1.27 and MSYS2 UCRT64 at <code>C:\msys64\ucrt64</code>. Review the <a href="https://github.com/datphalm/Voodoo/tree/main/examples/drivers/recipes">saved rules</a> and <a href="https://github.com/datphalm/Voodoo/blob/main/docs/VDP_V1_SPEC.md">driver contracts</a>. This page only generates commands.</p>
+      </div>
+      <div class="terminal">
+        <div class="bar">
+          <label for="fixture">Fixture</label>
+          <select id="fixture">
+            <optgroup label="Graphics">
+              <option value="gfx-dx12">DirectX 12 · WARP</option>
+              <option value="gfx-dx11">DirectX 11 · WARP</option>
+              <option value="gfx-opengl">OpenGL</option>
+              <option value="gfx-vulkan">Vulkan</option>
+            </optgroup>
+            <optgroup label="VM">
+              <option value="vm-jvm">JVM</option>
+              <option value="vm-python">CPython</option>
+              <option value="vm-dotnet">CoreCLR</option>
+              <option value="vm-unreal">Unreal ABI fixture</option>
+              <option value="vm-unity">Unity ABI fixture</option>
+            </optgroup>
+            <option value="native">Native score</option>
+            <option value="net">TLS loopback</option>
+          </select>
+          <button class="copy" data-copy="recipe">Copy</button>
+        </div>
+        <pre><code id="recipe">&amp; ./drivers/gfx/build.ps1 -Backend dx12
+go run -mod=readonly ./examples/drivers/demo -replay gfx dx12</code></pre>
+        <div class="observation" role="status">
+          <small id="measurement">Pixel · red → green → red</small>
+          <p id="requirement">DirectX 12, WARP and d3dcompiler_47.dll. The renderer waits for the GPU fence and reads the offscreen texture.</p>
+        </div>
       </div>
     </section>
     <section class="wrap" id="showcase">

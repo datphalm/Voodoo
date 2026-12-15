@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,13 +29,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Build CLI and all four drivers without cgo
+      - name: Build CLI and all eight drivers without cgo
         shell: bash
         run: |
           set -euo pipefail
-          export GOOS="${PLATFORM%/*}" GOARCH="${PLATFORM#*/}"
-          mkdir -p "$RUNNER_TEMP/bin"
-          go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/" ./cmd/voodoo ./cmd/voodoo-driver-{android,audio,fsclip,sysmon}
+          python3 -B packaging/release.py --platform "${PLATFORM/\//-}" "$RUNNER_TEMP/bin"
+          test "$(find "$RUNNER_TEMP/bin" -type f | wc -l)" -eq 9
           git diff --exit-code -- go.mod go.sum
 
   verify:
@@ -68,7 +68,6 @@ jobs:
       - name: Run JavaScript tests
         run: node --test
       - name: Test installers in temporary directories
-        if: hashFiles('packaging/test_release.py') != ''
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -76,12 +75,43 @@ jobs:
           else
             python3 -B packaging/test_release.py
           fi
-      - run: go build ./cmd/...
+      - run: go build ./cmd/... ./drivers/...
         env:
           CGO_ENABLED: "0"
       - run: go vet ./...
-      - name: Race tests including required five-language VDP conformance
+      - name: Unix race tests including required five-language VDP conformance
+        if: runner.os != 'Windows'
         run: go test -p 1 -race -count=1 ./...
         env:
           CGO_ENABLED: "1"
+      - name: Hosted Windows race tests and SDK conformance without local graphics and VM fixtures
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          # These tests build the entire local Windows companion toolchain.
+          # All remaining tests run, including the portable protocol parsers.
+          fixtures='TestExternalLaunch|TestIsolatedHost|TestLocalDriverRecipes|TestNativeContract|TestNativeE2E|TestGfxE2E|TestNetE2E|TestHTTP2Loopback|TestLoopbackFormats|TestVME2E|TestApprovedCounter'
+          go test -p 1 -race -count=1 -skip "^($fixtures)$" ./...
       - run: git diff --exit-code -- go.mod go.sum
+
+  # Never send PR code to a workstation. A maintainer can run this on a
+  # dedicated provisioned Windows machine by dispatching CI on main.
+  windows-fixtures:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Windows, X64, voodoo-fixtures]
+    timeout-minutes: 90
+    env:
+      GOFLAGS: -mod=readonly
+      GOPROXY: "off"
+      VOODOO_SDK_REQUIRED: "1"
+      VOODOO_LIVE_TEST: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: go test -p 1 -race -count=1 ./...
+      - run: ./scripts/verify-drivers.ps1 -RaceChildren
+      - run: ./scripts/audit-drivers.ps1 -RequireBuild -RequireClean

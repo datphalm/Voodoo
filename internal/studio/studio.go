@@ -22,15 +22,16 @@ import (
 	"voodoo/internal/graph"
 )
 
-//go:embed index.html studio.css studio.js labs.js
+//go:embed index.html studio.css studio.js labs.js drivers.js
 var assets embed.FS
 
 type Target struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	PID      int    `json:"pid,omitempty"`
-	Isolated bool   `json:"isolated,omitempty"`
+	Drivers  []string `json:"drivers,omitempty"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	PID      int      `json:"pid,omitempty"`
+	Isolated bool     `json:"isolated,omitempty"`
 }
 
 type Branch struct {
@@ -40,6 +41,9 @@ type Branch struct {
 }
 
 type Mod struct {
+	Driver       string   `json:"driver,omitempty"`
+	Backend      string   `json:"backend,omitempty"`
+	Instance     string   `json:"instance,omitempty"`
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Version      string   `json:"version"`
@@ -48,15 +52,16 @@ type Mod struct {
 }
 
 type Backend struct {
-	Targets  func(context.Context) ([]Target, error)
-	Graph    func(context.Context, string) ([]graph.Node, error)
-	Branches func(context.Context, string) ([]Branch, error)
-	Checkout func(ctx context.Context, target, name string) error
-	Mods     func(context.Context, string) ([]Mod, error)
-	Undo     func(ctx context.Context, target, id string) error
-	Inspect  func(ctx context.Context, format string, data []byte) (any, error)
-	Events   func(context.Context) (<-chan Event, error)
-	Command  func(ctx context.Context, op, target string, payload json.RawMessage) (any, error)
+	Targets    func(context.Context) ([]Target, error)
+	Graph      func(context.Context, string) ([]graph.Node, error)
+	Branches   func(context.Context, string) ([]Branch, error)
+	Checkout   func(ctx context.Context, target, name string) error
+	Mods       func(context.Context, string) ([]Mod, error)
+	Undo       func(ctx context.Context, target, id string) error
+	UndoDriver func(ctx context.Context, target, id, instance string) error
+	Inspect    func(ctx context.Context, format string, data []byte) (any, error)
+	Events     func(context.Context) (<-chan Event, error)
+	Command    func(ctx context.Context, op, target string, payload json.RawMessage) (any, error)
 }
 
 type Server struct {
@@ -188,7 +193,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			// Browsers request this automatically, before the user signs in.
 			w.WriteHeader(http.StatusNoContent)
 			return
-		case "/", "/studio.css", "/studio.js", "/labs.js":
+		case "/", "/studio.css", "/studio.js", "/labs.js", "/drivers.js":
 			name := strings.TrimPrefix(r.URL.Path, "/")
 			switch name {
 			case "":
@@ -196,7 +201,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 				h.Set("Content-Type", "text/html; charset=utf-8")
 			case "studio.css":
 				h.Set("Content-Type", "text/css; charset=utf-8")
-			case "studio.js", "labs.js":
+			case "studio.js", "labs.js", "drivers.js":
 				h.Set("Content-Type", "text/javascript; charset=utf-8")
 			}
 			f, err := assets.Open(name)
@@ -257,8 +262,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		}
 	case "POST /api/checkout", "POST /api/undo":
 		var req struct {
-			Target string `json:"target"`
-			Name   string `json:"name"`
+			Target   string          `json:"target"`
+			Name     string          `json:"name"`
+			Instance json.RawMessage `json:"instance,omitempty"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		decoder.DisallowUnknownFields()
@@ -266,11 +272,19 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "expected target and name", 400)
 			return
 		}
-		call := s.backend.Checkout
-		if r.URL.Path == "/api/undo" {
-			call = s.backend.Undo
+		switch {
+		case req.Instance != nil:
+			var instance string
+			if r.URL.Path != "/api/undo" || s.backend.UndoDriver == nil || json.Unmarshal(req.Instance, &instance) != nil || len(instance) != 32 || !validID(instance) {
+				http.Error(w, "invalid driver installation", http.StatusBadRequest)
+				return
+			}
+			err = s.backend.UndoDriver(ctx, req.Target, req.Name, instance)
+		case r.URL.Path == "/api/undo":
+			err = s.backend.Undo(ctx, req.Target, req.Name)
+		default:
+			err = s.backend.Checkout(ctx, req.Target, req.Name)
 		}
-		err = call(ctx, req.Target, req.Name)
 		if err == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return

@@ -90,6 +90,13 @@ func checkPipeline(t *testing.T, cmd []string) {
 		code               int
 	}{
 		{"-9223372036854775808", "灯", "{}", -32601},
+		{"120", "state.write", write + `,"expected":null}`, -32602},
+		{"121", "state.write", write + `,"expected":false}`, -32602},
+		{"122", "state.write", write + `,"expected":-0}`, -32602},
+		{"123", "state.write", write + `,"expected":18446744073709551616}`, -32602},
+		{"124", "state.write", write + `,"expected":"0"}`, -32602},
+		{"125", "state.write", write + `,"expected":0e0}`, -32602},
+		{"126", "state.write", write + `,"expected":0.0000000001}`, -32602},
 		{`"💡"`, "state.write", write + `,"expected":0.0}`, -32602},
 		{"-0", "state.read", `{"node":"lamp","name":"power","extra":1}`, -32602},
 		{"87", "vdp.close", `{"extra":true}`, -32602},

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"voodoo/internal/sandbox"
 )
 
 type Event struct {
@@ -70,6 +72,31 @@ func (s *Server) consumeTicket(r *http.Request) bool {
 	return time.Now().Before(expiry)
 }
 
+// Only the host-assigned identity and sequence of a driver event enter
+// history. Even a valid driver notification may carry sensitive values.
+func busPreview(topic string, data json.RawMessage) (json.RawMessage, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	switch topic {
+	case "native.rollback", "vm.mutate", "vm.watch", "gfx.swap", "net.trace":
+		var summary struct {
+			Sequence uint64 `json:"sequence"`
+			Driver   string `json:"driver,omitempty"`
+			Event    string `json:"event,omitempty"`
+		}
+		if err := json.Unmarshal(data, &summary); err != nil {
+			return nil, err
+		}
+		driver, _, _ := strings.Cut(topic, ".")
+		if summary.Driver != driver || summary.Event != topic {
+			summary.Driver, summary.Event = "", ""
+		}
+		return json.Marshal(summary)
+	}
+	return sandbox.Doctor(data)
+}
+
 // Publish snapshots the event before returning. Slow observers are detached
 // rather than applying backpressure to the target or its bus.
 func (s *Server) Publish(e Event) {
@@ -79,7 +106,17 @@ func (s *Server) Publish(e Event) {
 	switch e.Kind {
 	case "mcp", "studio":
 		e.Data = nil
-	case "bus", "wire":
+	case "bus":
+		if strings.Contains(e.Name, s.Token) || strings.Contains(e.Status, s.Token) || bytes.Contains(e.Data, []byte(s.Token)) {
+			return
+		}
+		preview, err := busPreview(e.Name, e.Data)
+		if err != nil {
+			return
+		}
+		e.Data = preview
+		e.Name, e.Status = sandbox.Redact(e.Name), sandbox.Redact(e.Status)
+	case "wire":
 	default:
 		return
 	}

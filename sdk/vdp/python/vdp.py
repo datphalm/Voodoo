@@ -25,6 +25,12 @@ def _invalid(_):
     raise ValueError("invalid number")
 
 
+def _integer(source):
+    # int("-0") would let a signed token pass as an unsigned revision.
+    # Preserve its sign. It remains legal as a signed request ID.
+    return -0.0 if source == "-0" else int(source)
+
+
 def _raw_id(source):
     # The complete object has already been validated. Walk only its top-level
     # members to retain the original escapes and the spelling of numeric IDs.
@@ -60,7 +66,7 @@ def _read():
     if not 0 < size <= LIMIT:
         raise ValueError("invalid length")
     source = _exact(size).decode("utf-8")
-    req = json.loads(source, object_pairs_hook=_object, parse_constant=_invalid)
+    req = json.loads(source, object_pairs_hook=_object, parse_constant=_invalid, parse_int=_integer)
     if "\\ud" in source or "\\uD" in source:
         # Python accepts unpaired surrogate escapes. Never dispatch them.
         json.dumps(req, ensure_ascii=False).encode()
@@ -71,7 +77,7 @@ def _read():
     if (req["jsonrpc"] != "2.0" or type(req["params"]) is not dict or
             type(method) is not str or not 0 < len(method.encode()) <= 128 or method != method.strip() or
             len(raw.encode()) > 128 or
-            not (type(key) is int and -(1 << 63) <= key < 1 << 63 or type(key) is str)):
+            not (type(key) is int and -(1 << 63) <= key < 1 << 63 or type(key) is str or raw == "-0")):
         raise ValueError("invalid request")
     req["id"] = raw
     return req
@@ -124,6 +130,10 @@ def serve(name, methods, handle, restore):
                 _send(id=key, result={"version": 1, "driver": name, "capabilities": caps})
                 continue
             try:
+                if method == "state.write" and "expected" in p:
+                    expected = p["expected"]
+                    if type(expected) is not int or not 0 <= expected < 1 << 64:
+                        raise Fault(-32602, "invalid parameters")
                 if method == "vdp.close":
                     if p:
                         raise Fault(-32602, "invalid parameters")

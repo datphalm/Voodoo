@@ -9,10 +9,17 @@ import (
 )
 
 type Target struct {
-	ID      string   `json:"id"`
-	PID     int      `json:"pid,omitempty"`
-	Drivers []string `json:"drivers,omitempty"`
-	Mods    []string `json:"mods,omitempty"`
+	ID         string      `json:"id"`
+	PID        int         `json:"pid,omitempty"`
+	Drivers    []string    `json:"drivers,omitempty"`
+	Mods       []string    `json:"mods,omitempty"`
+	DriverMods []DriverMod `json:"driverMods,omitempty"`
+}
+
+type DriverMod struct {
+	Driver  string `json:"driver"`
+	Backend string `json:"backend"`
+	Mod     string `json:"mod"`
 }
 
 type DashboardSnapshot struct {

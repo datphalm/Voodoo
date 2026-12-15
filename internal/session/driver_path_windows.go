@@ -10,6 +10,17 @@ import (
 	"voodoo/internal/filepin"
 )
 
+// CheckLocalDriver tests the same bundle components as recipe startup, without
+// starting a process. It grants no authority to a later launch, which re-pins
+// everything independently.
+func CheckLocalDriver(id, backend string) error {
+	_, release, err := trustedDriver(id, backend)
+	if err == nil {
+		release()
+	}
+	return err
+}
+
 // trustedDriver resolves a fixed provider name in a host-selected bundle.
 // Hold non-delete-sharing handles on every component through startup. Open
 // reparse points themselves so junctions cannot redirect the trust root.

@@ -85,7 +85,9 @@ install_voodoo() (
     mkdir -p "$bin"
     [ ! -L "$bin" ] || die "refusing a symlinked bin directory"
     cd -P "$bin"
-    tools='voodoo voodoo-driver-android voodoo-driver-audio voodoo-driver-fsclip voodoo-driver-sysmon'
+    legacy='voodoo voodoo-driver-android voodoo-driver-audio voodoo-driver-fsclip voodoo-driver-sysmon'
+    extra='voodoo-driver-native voodoo-driver-gfx voodoo-driver-vm voodoo-driver-net'
+    tools="$legacy $extra"
     receipt=.voodoo-install.sha256
     stage=.voodoo-install.lock
     mkdir "$stage" || die "cannot lock $bin/$stage (another install or interrupted update?)"
@@ -118,22 +120,40 @@ install_voodoo() (
     trap cleanup 0
     trap 'exit 1' HUP INT TERM
     mkdir "$stage/old" "$stage/new"
+    # Only move names from one of the two complete, recognized receipts.
+    # The byte-for-byte comparison after moving still validates every hash.
+    [ ! -L "$receipt" ] || die "refusing symlink $bin/$receipt"
+    installed=
+    if [ -f "$receipt" ]; then
+        names=$(awk '{print $2}' "$receipt") || die 'cannot read installation receipt'
+        if [ "$names" = "$(printf '%s\n' $legacy)" ]; then
+            installed=$legacy
+            if [ "$uninstall" = yes ]; then
+                tools=$legacy
+            else
+                for f in $extra; do
+                    [ ! -e "$f" ] && [ ! -L "$f" ] || die "refusing unmanaged file $bin/$f"
+                done
+            fi
+        elif [ "$names" = "$(printf '%s\n' $tools)" ]; then
+            installed=$tools
+        else
+            die 'invalid installation receipt'
+        fi
+    fi
     for f in $tools "$receipt"; do
         [ ! -L "$f" ] || die "refusing symlink $bin/$f"
         if [ -e "$f" ] && { [ ! -f "$f" ] || [ ! -f "$receipt" ]; }; then
             die "refusing unmanaged file $bin/$f"
         fi
     done
-    owned=no
-    if [ -f "$receipt" ]; then owned=yes
-    elif [ "$uninstall" = yes ]; then exit 0
-    fi
+    if [ -z "$installed" ] && [ "$uninstall" = yes ]; then exit 0; fi
 
     if [ "$uninstall" = no ]; then
         fetch SHA256SUMS
         fetch "$archive"
         verify "$archive" "$stage/$archive"
-        # Never let tar choose an output path. Check the five payloads against
+        # Never let tar choose an output path. Check the nine payloads against
         # the individual binary hashes as well as the enclosing archive hash.
         for f in $tools; do
             tar -xOzf "$stage/$archive" "$f" > "$stage/new/$f"
@@ -142,12 +162,12 @@ install_voodoo() (
             printf '%s  %s\n' "$actual" "$f" >> "$stage/new/$receipt"
         done
     fi
-    if [ "$owned" = yes ]; then
-        for f in $tools "$receipt"; do
+    if [ -n "$installed" ]; then
+        for f in $installed "$receipt"; do
             [ -f "$f" ] && [ ! -L "$f" ] || die "installed file changed or missing at $bin/$f"
             mv "./$f" "$stage/old/$f"
         done
-        for f in $tools; do
+        for f in $installed; do
             hash=$(digest "$stage/old/$f")
             printf '%s  %s\n' "$hash" "$f"
         done > "$stage/current"

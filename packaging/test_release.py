@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
+import secrets
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -24,21 +26,22 @@ def unix(path):
 
 
 class ReleaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # One real cross-build, independent mutable distributions per test.
+        temp = tempfile.TemporaryDirectory(prefix="voodoo release ")
+        cls.addClassCleanup(temp.cleanup)
+        cls.built = Path(temp.name) / "dist"
+        release.build(cls.built)
+        release.package("v2.3.4", cls.built)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="voodoo test ")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.dist = self.root / "dist"
-        self.dist.mkdir()
+        shutil.copytree(self.built, self.dist)
         self.bin = self.root / "test bin"
-        for target in release.PLATFORMS:
-            for tool in release.TOOLS:
-                name = tool + "-" + target + (".exe" if target.startswith("windows") else "")
-                (self.dist / name).write_bytes(name.encode())
-        (self.dist / release.NOTICES).write_bytes(b"notices")
-        release.package("v2.3.4", self.dist)
-        for script in ("install.sh", "install.ps1"):
-            shutil.copyfile(release.HERE.parent / "scripts" / script, self.dist / script)
         self.sums = self.dist / "SHA256SUMS"
         # GNU sha256sum can emit either a space (text) or '*' (binary).
         lines = [f"{checksum(p)} {'*' if p.suffix in ('.zip', '.gz') else ' '}{p.name}\n"
@@ -46,6 +49,10 @@ class ReleaseTests(unittest.TestCase):
         self.sums.write_bytes("".join(lines).encode())
 
     def test_archives_and_manifests(self):
+        self.assertEqual(set(release.TOOLS), {"voodoo", "voodoo-driver-android", "voodoo-driver-audio",
+                                             "voodoo-driver-fsclip", "voodoo-driver-sysmon", "voodoo-driver-native",
+                                             "voodoo-driver-gfx", "voodoo-driver-vm", "voodoo-driver-net"})
+        self.assertEqual(len(self.sums.read_text().splitlines()), 40)
         before = {p: checksum(p) for p in self.dist.iterdir()}
         release.package("v2.3.4", self.dist)
         self.assertEqual(before, {p: checksum(p) for p in self.dist.iterdir()})
@@ -67,7 +74,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(archive.namelist(), scoop["bin"] + [release.NOTICES])
             for tool in release.TOOLS:
                 self.assertIn(f"RelativeFilePath: {tool}.exe", winget)
-                self.assertEqual(archive.read(tool + ".exe"), f"{tool}-windows-amd64.exe".encode())
+                self.assertIn(f"PortableCommandAlias: {tool}\n", winget)
+                self.assertIn(f'"{tool}"', brew)
+                actual = archive.read(tool + ".exe")
+                self.assertEqual(actual[:2], b"MZ")
+                self.assertEqual(actual, (self.dist / f"{tool}-windows-amd64.exe").read_bytes())
+            self.assertEqual(archive.read(release.NOTICES), (self.dist / release.NOTICES).read_bytes())
         for target in ("linux-amd64", "darwin-amd64", "darwin-arm64"):
             bundle = self.dist / f"voodoo-{target}.tar.gz"
             self.assertIn(checksum(bundle), brew)
@@ -75,7 +87,58 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(archive.getnames(), [*release.TOOLS, release.NOTICES])
                 for tool in release.TOOLS:
                     self.assertEqual(archive.getmember(tool).mode, 0o755)
-                    self.assertEqual(archive.extractfile(tool).read(), f"{tool}-{target}".encode())
+                    actual = archive.extractfile(tool).read()
+                    self.assertEqual(actual, (self.dist / f"{tool}-{target}").read_bytes())
+                    if target == "linux-amd64":
+                        self.assertEqual(actual[:5], b"\x7fELF\x02")
+                        self.assertEqual(actual[18:20], b"\x3e\x00")
+                    else:
+                        cpu = 0x01000007 if target == "darwin-amd64" else 0x0100000c
+                        self.assertEqual(struct.unpack_from("<II", actual), (0xfeedfacf, cpu))
+                self.assertEqual(archive.extractfile(release.NOTICES).read(), (self.dist / release.NOTICES).read_bytes())
+
+    def test_installed_commands(self):
+        """Probe the host-native install through actual CLI and VDP stdio, without opening a target."""
+        suffix = ".exe" if os.name == "nt" else ""
+        if os.name == "nt":
+            installer = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+                         self.dist / "install.ps1", "-BinDir", self.bin]
+        else:
+            installer = ["/bin/sh", self.dist / "install.sh", "--bin-dir", self.bin]
+        subprocess.run([*installer, "--from", self.dist], check=True, timeout=120)
+        self.addCleanup(subprocess.run, [*installer, "--uninstall"], check=True, timeout=60)
+        self.assertEqual(json.loads(subprocess.check_output(
+            [self.bin / ("voodoo" + suffix), "version", "--json"], timeout=15))["vdp"], 1)
+
+        def frame(number, method, params):
+            data = json.dumps(dict(jsonrpc="2.0", id=number, method=method, params=params)).encode()
+            return struct.pack("<I", len(data)) + data
+
+        token = secrets.token_hex(32)
+        env = dict(os.environ, VOODOO_VDP_SESSION="distribution", VOODOO_VDP_TOKEN=token)
+        hello = frame(1, "vdp.hello", dict(version=1, session="distribution", token=token))
+        for name in release.TOOLS[1:]:
+            with self.subTest(driver=name):
+                exe = self.bin / (name + suffix)
+                # Audio needs a working WASAPI device. Sysmon is Windows-only.
+                if name == "voodoo-driver-audio" or (not suffix and name == "voodoo-driver-sysmon"):
+                    usage = subprocess.check_output([exe, "--help"], stderr=subprocess.STDOUT, timeout=15)
+                    self.assertIn(b"Usage", usage)
+                    continue
+                command = [exe]
+                if name == "voodoo-driver-fsclip":
+                    command.extend(["--path", self.sums])
+                out = subprocess.check_output(command, input=hello + frame(2, "vdp.close", {}),
+                                              cwd=self.root, env=env, timeout=15)
+                n = struct.unpack_from("<I", out)[0]
+                reply = json.loads(out[4:4+n])
+                self.assertEqual(reply["id"], 1)
+                self.assertEqual(reply["result"]["version"], 1)
+                self.assertEqual(reply["result"]["driver"], name[len("voodoo-driver-"):])
+                self.assertEqual(struct.unpack_from("<I", out, 4+n)[0], len(out) - 8 - n)
+                closed = json.loads(out[8+n:])
+                self.assertEqual(closed["id"], 2)
+                self.assertIn("result", closed)
 
     def test_invalid_inputs(self):
         for tag in ("../v1", "1.0.0", "v01.2.3", "v1.0.0\n", "v1.0.0-rc"):
@@ -169,19 +232,22 @@ esac
         run(*local)
         run(*local)
         cli = self.bin / "voodoo"
-        self.assertEqual(cli.read_bytes(), b"voodoo-linux-amd64")
+        original = (self.dist / "voodoo-linux-amd64").read_bytes()
+        self.assertEqual(cli.read_bytes(), original)
+        for tool in release.TOOLS:
+            self.assertEqual(checksum(self.bin / tool), checksum(self.dist / f"{tool}-linux-amd64"))
         # A modified file must survive an uninstall, including the rollback of
         # files already moved aside before the receipt comparison.
         cli.write_bytes(b"local changes")
         self.assertIn("installed files changed", run("--uninstall", success=False))
         self.assertEqual(cli.read_bytes(), b"local changes")
-        cli.write_bytes(b"voodoo-linux-amd64")
+        cli.write_bytes(original)
         if os.name != "nt":
             cli.unlink()
             cli.symlink_to(self.dist / "voodoo-linux-amd64")
             self.assertIn("symlink", run("--uninstall", success=False))
             cli.unlink()
-            cli.write_bytes(b"voodoo-linux-amd64")
+            cli.write_bytes(original)
         hashes = self.sums.read_bytes()
         bad_raw = hashes.replace(checksum(self.dist / "voodoo-linux-amd64").encode(), b"0" * 64)
         self.sums.write_bytes(bad_raw)
@@ -193,7 +259,7 @@ esac
         with archive.open("ab") as f:
             f.write(b"corrupt")
         self.assertIn("SHA256 mismatch", run(*local, success=False))
-        self.assertEqual(cli.read_bytes(), b"voodoo-linux-amd64")
+        self.assertEqual(cli.read_bytes(), original)
         mine = self.bin / "mine"
         mine.write_bytes(b"preserve")
         run("--uninstall")
@@ -203,6 +269,26 @@ esac
         run(*local, success=False)
         run("--uninstall", success=False)
         self.assertEqual(cli.read_bytes(), b"unmanaged")
+
+    def test_shell_legacy_receipt(self):
+        _, run = self.shell_runner()
+        local = ("--from", unix(self.dist))
+        self.bin.mkdir()
+        receipt = self.bin / ".voodoo-install.sha256"
+        old = release.TOOLS[:5]
+        for tool in old:
+            shutil.copyfile(self.dist / f"{tool}-linux-amd64", self.bin / tool)
+        receipt.write_bytes("".join(f"{checksum(self.bin / t)}  {t}\n" for t in old).encode())
+        mine = self.bin / "voodoo-driver-gfx"
+        mine.write_bytes(b"preserve")
+        self.assertIn("unmanaged", run(*local, success=False))
+        self.assertEqual(mine.read_bytes(), b"preserve")
+        self.assertEqual(len(receipt.read_bytes().splitlines()), 5)
+        mine.unlink()
+        run(*local)
+        self.assertEqual(len(receipt.read_bytes().splitlines()), 9)
+        run("--uninstall")
+        self.assertEqual(list(self.bin.iterdir()), [])
 
 
 if __name__ == "__main__":

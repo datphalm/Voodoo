@@ -162,6 +162,13 @@ func (p *painter) layout(d *dashboard, w, h int) {
 							p.row = append(p.row, ", "...)
 						}
 						p.row = append(p.row, drv...)
+						for _, mod := range t.DriverMods {
+							if mod.Driver == drv && mod.Backend != "" && mod.Backend != drv {
+								p.row = append(p.row, '/')
+								p.row = append(p.row, mod.Backend...)
+								break
+							}
+						}
 					}
 				}
 				add("", string(p.row))
@@ -181,17 +188,18 @@ func (p *painter) layout(d *dashboard, w, h int) {
 			case stack:
 				a := d.mods[j]
 				p.row = p.row[:0]
-				if !plain && j == d.selected {
+				highlight := !plain && j == d.selected
+				if highlight {
 					p.row = append(p.row, "> "...)
-					p.row = append(p.row, a.Mod...)
-					p.row = append(p.row, "   @ "...)
-					p.row = append(p.row, a.Target...)
-					p.visible = add(selected, string(p.row)) && a.Mod != "" && a.Target != ""
 				} else {
 					p.row = append(p.row, "  "...)
-					p.row = append(p.row, a.Mod...)
-					p.row = append(p.row, "   @ "...)
-					p.row = append(p.row, a.Target...)
+				}
+				p.row = append(p.row, a.Mod...)
+				p.row = append(p.row, "   @ "...)
+				p.row = append(p.row, a.Target...)
+				if highlight {
+					p.visible = add(selected, string(p.row)) && a.Mod != "" && a.Target != ""
+				} else {
 					add("", string(p.row))
 				}
 			case bus:

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -59,6 +58,8 @@ func runDoctor(ctx context.Context, asJSON bool, out string) error {
 	checks = append(checks, sidecarCheck(status, sidecar.DefaultPort), walCheck(wal))
 	exe, _ := os.Executable()
 	checks = append(checks, driverChecks(filepath.Dir(exe))...)
+	checks = append(checks, sdkChecks()...)
+	checks = append(checks, fixtureChecks()...)
 	if out == "" && !asJSON {
 		if info, err := os.Stdout.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
 			return printChecks(os.Stdout, checks)
@@ -176,23 +177,4 @@ func browserChecks(ctx context.Context, apps []target.App, scanErr error, sessio
 		}
 	}
 	return []check{browser, debug}
-}
-
-func driverChecks(dir string) []check {
-	var checks []check
-	for _, id := range []string{"android", "audio", "fsclip", "sysmon"} {
-		name := "voodoo-driver-" + id
-		if runtime.GOOS == "windows" {
-			name += ".exe"
-		}
-		c := check{"VDP " + id, "warn", "Driver not found", "Install " + name + " alongside voodoo or on PATH."}
-		for _, candidate := range []string{filepath.Join(dir, name), name} {
-			if path, err := exec.LookPath(candidate); err == nil && filepath.IsAbs(path) {
-				c.Status, c.Detail, c.Fix = "ok", "Executable found", ""
-				break
-			}
-		}
-		checks = append(checks, c)
-	}
-	return checks
 }

@@ -3,6 +3,8 @@ package session
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -36,6 +38,10 @@ func (h *host) targets() []studio.Target {
 	for id, w := range h.work {
 		if w.id == "local" && len(w.graph.Providers()) > 0 {
 			list[id] = studio.Target{ID: id, Name: "Local providers", Kind: "graph"}
+		}
+		if t, ok := list[id]; ok && len(w.vdp) > 0 {
+			t.Drivers = slices.Sorted(maps.Keys(w.vdp))
+			list[id] = t
 		}
 	}
 	out := make([]studio.Target, 0, len(list))
@@ -75,6 +81,13 @@ func (h *host) studioCommand(op string, port int) (any, error) {
 	return map[string]any{"running": true, "url": s.URL, "token": s.Token}, nil
 }
 
+// Give each rendered undo button a precondition without exposing the private
+// rollback handle. A replacement installation may have exactly the same ID.
+func studioInstance(handle string) string {
+	sum := sha256.Sum256([]byte(handle))
+	return hex.EncodeToString(sum[:16])
+}
+
 func (h *host) backend() studio.Backend {
 	return studio.Backend{
 		Command: h.studioAPI,
@@ -96,7 +109,11 @@ func (h *host) backend() studio.Backend {
 			if err := w.attachPage(ctx, ""); err != nil {
 				return nil, err
 			}
-			return w.graph.Query(ctx, graph.Selector{})
+			nodes, err := w.graph.Query(ctx, graph.Selector{})
+			if err != nil {
+				return nil, err
+			}
+			return graph.PublicDriverNodes(nodes), nil
 		},
 		Branches: func(ctx context.Context, id string) ([]studio.Branch, error) {
 			h.mu.Lock()
@@ -131,7 +148,15 @@ func (h *host) backend() studio.Backend {
 			out := []studio.Mod{}
 			if w := h.work[id]; w != nil {
 				for _, m := range w.mods.Mods() {
-					out = append(out, studio.Mod{ID: m.ID, Name: m.Name, Version: m.Version, Priority: m.Priority, Capabilities: m.Capabilities})
+					item := studio.Mod{ID: m.ID, Name: m.Name, Version: m.Version, Priority: m.Priority, Capabilities: m.Capabilities}
+					for handle, installed := range w.driverMods {
+						if installed.id == m.ID && installed.client == w.vdp[installed.provider] {
+							item.Driver, item.Backend = installed.provider, installed.backend
+							item.Instance = studioInstance(handle)
+							break
+						}
+					}
+					out = append(out, item)
 				}
 			}
 			return out, ctx.Err()
@@ -141,6 +166,24 @@ func (h *host) backend() studio.Backend {
 			defer h.mu.Unlock()
 			_, err := h.undoMod(ctx, id, name)
 			return err
+		},
+		UndoDriver: func(ctx context.Context, id, name, instance string) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			w := h.work[id]
+			if w == nil || h.closed || h.clearing {
+				return errDriverHandle
+			}
+			for handle, installed := range w.driverMods {
+				if installed.id == name && installed.client == w.vdp[installed.provider] && instance == studioInstance(handle) {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					_, err := h.undoMod(ctx, id, name)
+					return err
+				}
+			}
+			return errDriverHandle
 		},
 		Inspect: func(ctx context.Context, format string, data []byte) (any, error) {
 			if err := ctx.Err(); err != nil {

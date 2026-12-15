@@ -27,10 +27,16 @@ func (h *host) dashboard() tui.DashboardSnapshot {
 			t.Drivers = slices.Sorted(maps.Keys(w.vdp))
 			for _, m := range w.mods.Mods() {
 				t.Mods = append(t.Mods, m.ID)
+				for _, installed := range w.driverMods {
+					if installed.id == m.ID && installed.client == w.vdp[installed.provider] {
+						t.DriverMods = append(t.DriverMods, tui.DriverMod{Driver: installed.provider, Backend: installed.backend, Mod: m.ID})
+						break
+					}
+				}
 			}
 			w.eventMu.Lock()
 			for _, e := range w.trace[max(0, len(w.trace)-12):] {
-				e.Data = nil
+				e.Data, e.Diff = nil, nil
 				out.Events = append(out.Events, e)
 			}
 			w.eventMu.Unlock()

@@ -72,6 +72,7 @@ try {
         'TestApprovedCounter/jvm','TestApprovedCounter/python'
         'TestNetE2E/mixedRuleUndo','TestHTTP2Transport','TestHTTP2Loopback','TestHTTP2StreamReset',
         'TestVME2E/python/transactions/setterFailure',
+        'TestLocalDriverRecipes/studio',
         'TestVME2E/unreal/typedABI','TestVME2E/unity/typedABI'
     )
     foreach ($backend in 'jvm','python','dotnet','unreal','unity') {

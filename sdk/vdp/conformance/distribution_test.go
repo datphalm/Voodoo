@@ -76,18 +76,16 @@ func TestWorkflows(t *testing.T) {
 	ci := source(t, ".github/workflows/ci.yml")
 	release := source(t, ".github/workflows/release.yml")
 	require(t, ci, "workflow_call:", "windows-latest", "ubuntu-latest", "macos-latest", "CGO_ENABLED: \"0\"",
-		"go build ./cmd/...", "go vet ./...", "go test -p 1 -race -count=1 ./...", "VOODOO_SDK_REQUIRED: \"1\"")
+		"go build ./cmd/... ./drivers/...", "go vet ./...", "go test -p 1 -race -count=1 ./...", "VOODOO_SDK_REQUIRED: \"1\"",
+		"windows/amd64, linux/amd64, darwin/amd64, darwin/arm64", "packaging/release.py --platform", "-eq 9",
+		"github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+		"verify-drivers.ps1 -RaceChildren", "audit-drivers.ps1 -RequireBuild -RequireClean")
 	require(t, release, "tags:", "uses: ./.github/workflows/ci.yml", "needs: verify", "CGO_ENABLED: \"0\"",
-		"windows/amd64 linux/amd64 darwin/arm64", "voodoo voodoo-driver-{android,audio,fsclip,sysmon}",
+		"packaging/release.py --build", "android|audio|fsclip|sysmon|native|gfx|vm|net",
 		"sha256sum voodoo-* > SHA256SUMS", "sha256sum --check SHA256SUMS", "-eq 15", "--verify-tag")
-	// The standalone download names stay available alongside the four bundles.
-	installers, err := filepath.Glob("../../../scripts/install.*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(installers) != 0 || strings.Contains(release, "packaging/release.py") {
-		require(t, release, "darwin/amd64", "packaging/release.py", "-eq 24", "install.sh", "install.ps1")
-	}
+	// The original standalone downloads, 36 commands, four bundles and
+	// four support files must all be covered by the checksum list.
+	require(t, release, "-eq 36", "-eq 40", "-eq 44", "install.sh", "install.ps1")
 	pin := regexp.MustCompile(`^actions/[a-z-]+@[a-f0-9]{40}$`)
 	for _, workflow := range []string{ci, release} {
 		require(t, workflow, "contents: read", "persist-credentials: false", "go-version-file: go.mod", "git diff --exit-code -- go.mod go.sum")

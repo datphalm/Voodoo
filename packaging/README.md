@@ -4,7 +4,7 @@ The existing `v1.0.0` tag predates these installers. Until a new release include
 
 ## Install or remove a verified bundle
 
-Review [install.sh](../scripts/install.sh) or [install.ps1](../scripts/install.ps1) before running it. A default install downloads the latest archive and `SHA256SUMS` from GitHub over HTTPS. The installer checks both the archive and the five executables against their individual entries. A checksum detects corrupt downloads. You still need to trust the release publisher and installer.
+Review [install.sh](../scripts/install.sh) or [install.ps1](../scripts/install.ps1) before running it. A default install downloads the latest archive and `SHA256SUMS` from GitHub over HTTPS. The installer checks the archive and each of its nine executables against their individual entries. A checksum detects corrupt downloads. You still need to trust the release publisher and installer.
 
 Preview the chosen URL and destination without downloading files.
 
@@ -32,13 +32,30 @@ sh scripts/install.sh --from "$PWD/dist" --bin-dir "$PWD/.artifacts/bin"
 .\scripts\install.ps1 -From "$PWD\dist" -BinDir "$PWD\.artifacts\bin"
 ```
 
-The installer records hashes next to the binaries and refuses to replace unmanaged or changed files. If an interrupted install leaves a lock or staging directory, first confirm no installer is active. Preserve any backups in that directory and check them against the original release before restoring them. Uninstall leaves application state, profiles and recovery journals in place.
+The installer records hashes next to the binaries and refuses to replace unmanaged or changed files. It recognizes earlier five-command receipts during an upgrade or uninstall. A collision with an independently installed driver stops the upgrade. If an interrupted install leaves a lock or staging directory, first confirm no installer is active. Preserve any backups in that directory and check them against the original release before restoring them. Uninstall leaves application state, profiles and recovery journals in place.
+
+## Driver availability
+
+All four archives contain the CLI and eight commands named `voodoo-driver-<name>`. The original drivers are `android`, `audio`, `fsclip` and `sysmon`. Audio and sysmon require Windows. Android requires a local ADB server and a device for device operations. File access is portable and clipboard access requires Windows.
+
+The `native`, `gfx`, `vm` and `net` commands are standalone VDP adapters. Windows x64 live tests require the matching, separately built companion programs. From the same source revision, use [stage-driver-fixtures.ps1](../scripts/stage-driver-fixtures.ps1) to prepare the local tree. Point `VOODOO_DRIVER_DIR` at that tree before starting the sidecar. Keep it separate from the installer-managed bin directory. See [the driver examples](../examples/drivers/) for recipes.
 
 ## Build and validate packages
 
-The [workflow](../.github/workflows/release.yml) requires CI and a stable tag matching the CLI version. It produces 20 direct binary downloads, four bundles, third-party notices, installers, package manifests and `SHA256SUMS`. The source archive holds the example mods and demos.
+The [workflow](../.github/workflows/release.yml) requires CI and a stable tag matching the CLI version. It produces 36 direct binary downloads, four bundles, third-party notices, installers, package manifests and `SHA256SUMS`. The source archive holds the example mods and demos.
 
-Run `python3 -B packaging/test_release.py` from the project root, or use `python -B packaging/test_release.py` on Windows. Tests build offline fixtures in temporary directories. They exercise the available shells, bundle contents, checksums and rollback on installation errors.
+For a local build, choose an empty destination path that does not yet exist. Pass the matching version of the checked-out CLI as the tag. The following example builds a distribution for inspection only.
+
+```sh
+python3 -B packaging/release.py --build v1.0.0 .artifacts-release
+(cd .artifacts-release && sha256sum voodoo-* install.sh install.ps1 THIRD_PARTY_NOTICES.txt package-manifests.zip > SHA256SUMS)
+```
+
+The Python command accepts `--platform linux-amd64` in place of `--build v1.0.0` to build only the nine Linux commands. When all direct downloads and notices already exist, omit `--build` to package those inputs.
+
+Run `python3 -B packaging/test_release.py` from the project root, or use `python -B packaging/test_release.py` on Windows. The suite uses Go and its cached module dependencies to cross-build every executable. It exercises the native install, VDP startup, available shells, bundle contents, checksums and rollback on installation errors in temporary directories.
+
+Hosted CI runs portable tests and SDK conformance. The Windows-hosted job explicitly lists tests requiring the local companion toolchain. Run the full Windows checks locally with `./scripts/verify-drivers.ps1 -RaceChildren`. A maintainer can also dispatch CI from `main` on a dedicated Windows x64 runner labeled `voodoo-fixtures` with the project toolchains and Go module cache provisioned. This job runs only on manual dispatch from main. Restrict runner access to trusted workflows.
 
 The files under [homebrew](homebrew/), [scoop](scoop/) and [winget](winget/) are templates. The workflow runs [release.py](release.py) against the compiled files and fills in the exact version and archive hashes in `package-manifests.zip`. Use that generated ZIP for review. Rebuilding or replacing a bundle invalidates its manifest hash.
 

@@ -7,6 +7,14 @@ $cli = Join-Path $Bin 'voodoo.exe'
 $archive = Join-Path $Dist 'voodoo-windows-amd64.zip'
 $sums = Join-Path $Dist 'SHA256SUMS'
 
+function Get-InstalledDigest([string]$File) {
+    # Windows PowerShell 5.1 can inherit a PSModulePath without its utility
+    # modules from a pwsh parent. Read the actual bytes with .NET directly.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($File))).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+
 function Assert-Failure([scriptblock]$Action, [string]$Expected) {
     try { & $Action } catch {
         if ($_.Exception.Message -notlike "*$Expected*") { throw }
@@ -25,6 +33,34 @@ $env:PROCESSOR_ARCHITEW6432 = 'arm64'
 Assert-Failure { & $installer -BinDir $Bin -DryRun } 'No Windows build'
 $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
 
+# Recreate the original schema using actual release executables. An unrelated
+# file with a new driver name must never become installer-owned on upgrade.
+$legacyBin = "$Bin-legacy"
+[IO.Directory]::CreateDirectory($legacyBin) | Out-Null
+$legacy = @{}
+foreach ($tool in 'voodoo','voodoo-driver-android','voodoo-driver-audio','voodoo-driver-fsclip','voodoo-driver-sysmon') {
+    $sourceFile = Join-Path $Dist "$tool-windows-amd64.exe"
+    [IO.File]::Copy($sourceFile, (Join-Path $legacyBin "$tool.exe"))
+    $legacy["$tool.exe"] = Get-InstalledDigest $sourceFile
+}
+$legacyReceipt = Join-Path $legacyBin '.voodoo-install.json'
+$legacyState = @{schema=1;pathAdded=$false;files=$legacy} | ConvertTo-Json
+[IO.File]::WriteAllText($legacyReceipt, $legacyState)
+$unmanaged = Join-Path $legacyBin 'voodoo-driver-gfx.exe'
+[IO.File]::WriteAllText($unmanaged, 'preserve')
+Assert-Failure { & $installer -From $Dist -BinDir $legacyBin } 'unmanaged'
+if ([IO.File]::ReadAllText($unmanaged) -cne 'preserve' -or [IO.File]::ReadAllText($legacyReceipt) -cne $legacyState) {
+    throw 'Changed a legacy installation on collision'
+}
+[IO.File]::Delete($unmanaged)
+& $installer -From $Dist -BinDir $legacyBin
+$receipt = [IO.File]::ReadAllText($legacyReceipt) | ConvertFrom-Json
+if ($receipt.schema -ne 2 -or @($receipt.files.PSObject.Properties.Name).Count -ne 9) {
+    throw 'Missing or incomplete upgraded receipt'
+}
+& $installer -BinDir $legacyBin -Uninstall
+if ([IO.Directory]::GetFileSystemEntries($legacyBin).Count) { throw 'Incomplete upgraded uninstall' }
+
 # Inject a failure immediately after the real move, inside a separate scratch
 # install. Exercise each boundary without adding hooks to the shipped script.
 $source = [IO.File]::ReadAllText($installer)
@@ -33,7 +69,7 @@ foreach ($scenario in 'backup', 'publish', 'replace') {
     & $installer -From $Dist -BinDir $prefix
     $priorFiles = @{}
     foreach ($file in [IO.Directory]::GetFiles($prefix)) {
-        $priorFiles[$file] = [IO.File]::ReadAllText($file)
+        $priorFiles[$file] = Get-InstalledDigest $file
     }
     $move = if ($scenario -eq 'backup') {
         '[IO.File]::Move((Join-Path $BinDir $name), (Join-Path $stage "$name.old"))'
@@ -54,12 +90,12 @@ if ($name -eq 'voodoo-driver-android.exe') {
     $interrupted = [scriptblock]::Create($source.Replace($move, $move + [Environment]::NewLine + $fault))
     Assert-Failure { & $interrupted -From $Dist -BinDir $prefix } 'injected stop after move'
     foreach ($path in $priorFiles.Keys) {
-        $actual = [IO.File]::ReadAllText($path)
+        $actual = Get-InstalledDigest $path
         if ($scenario -eq 'replace' -and $path -eq (Join-Path $prefix 'voodoo.exe')) {
-            if ($actual -cne 'external') { throw 'Lost external replacement' }
+            if ([IO.File]::ReadAllText($path) -cne 'external') { throw 'Lost external replacement' }
             $copies = [IO.Directory]::GetFiles($prefix, 'voodoo.exe.old', 'AllDirectories')
             if ($copies.Count -ne 1) { throw 'Missing original backup' }
-            $actual = [IO.File]::ReadAllText($copies[0])
+            $actual = Get-InstalledDigest $copies[0]
         }
         if ($actual -cne $priorFiles[$path]) { throw "Rollback lost data for $path" }
     }
@@ -77,9 +113,12 @@ if ($name -eq 'voodoo-driver-android.exe') {
 }
 & $installer --from $Dist --bin-dir $Bin
 if ($env:Path -cne $before) { throw 'Changed PATH' }
-$original = [IO.File]::ReadAllText($cli)
-if ($original -ne [IO.File]::ReadAllText((Join-Path $Dist 'voodoo-windows-amd64.exe'))) {
-    throw 'Installed wrong CLI bytes'
+$original = Get-InstalledDigest $cli
+foreach ($tool in 'voodoo','voodoo-driver-android','voodoo-driver-audio','voodoo-driver-fsclip','voodoo-driver-sysmon',
+                  'voodoo-driver-native','voodoo-driver-gfx','voodoo-driver-vm','voodoo-driver-net') {
+    if ((Get-InstalledDigest (Join-Path $Bin "$tool.exe")) -ne (Get-InstalledDigest (Join-Path $Dist "$tool-windows-amd64.exe"))) {
+        throw "Installed wrong $tool bytes"
+    }
 }
 
 $hashes = [IO.File]::ReadAllText($sums)
@@ -87,11 +126,11 @@ $hashes = [IO.File]::ReadAllText($sums)
 $busy = [IO.File]::OpenRead((Join-Path $Bin 'voodoo-driver-android.exe'))
 try { Assert-Failure { & $installer -BinDir $Bin -Uninstall } '' }
 finally { $busy.Dispose() }
-if ([IO.File]::ReadAllText($cli) -cne $original) { throw 'Did not restore CLI' }
+if ((Get-InstalledDigest $cli) -cne $original) { throw 'Did not restore CLI' }
 [IO.File]::WriteAllText($cli, 'local changes')
 Assert-Failure { & $installer -BinDir $Bin -Uninstall } 'Installed file changed'
 if ([IO.File]::ReadAllText($cli) -cne 'local changes') { throw 'Overwrote local changes' }
-[IO.File]::WriteAllText($cli, $original)
+[IO.File]::Copy((Join-Path $Dist 'voodoo-windows-amd64.exe'), $cli, $true)
 $badRaw = $hashes -replace '(?m)^[a-f0-9]{64}(?=  voodoo-windows-amd64.exe)', ('0' * 64)
 [IO.File]::WriteAllText($sums, $badRaw)
 Assert-Failure { & $installer -From $Dist -BinDir $Bin } 'SHA256 mismatch for voodoo-windows-amd64.exe'
@@ -100,7 +139,7 @@ Assert-Failure { & $installer -From $Dist -BinDir $Bin } 'ambiguous checksum'
 [IO.File]::WriteAllText($sums, $hashes)
 [IO.File]::AppendAllText($archive, 'corrupt')
 Assert-Failure { & $installer -From $Dist -BinDir $Bin } 'SHA256 mismatch'
-if ([IO.File]::ReadAllText($cli) -ne $original) { throw 'Corrupted existing CLI' }
+if ((Get-InstalledDigest $cli) -ne $original) { throw 'Corrupted existing CLI' }
 
 [IO.File]::WriteAllText((Join-Path $Bin 'mine.txt'), 'preserve')
 & $installer --uninstall --bin-dir $Bin
