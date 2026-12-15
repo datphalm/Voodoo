@@ -35,6 +35,7 @@ func TestQuickstarts(t *testing.T) {
 		{"wish", "", "false (revision 2)"},
 		{"mcp", "", "inspect_vdp found demo"},
 		{"debug", "", "VDP diff showed false -> true"},
+		{"portable", "", "Python -> locked mod -> Go. Write and rollback verified."},
 		{"vdp", "go", "true (revision 1)"},
 		{"vdp", "python", "true (revision 1)"},
 		{"vdp", "typescript", "true (revision 1)"},
