@@ -18,14 +18,6 @@ import (
 	"voodoo/internal/vdp"
 )
 
-func TestMain(m *testing.M) {
-	if os.Getenv("VOODOO_TEST_SYSMON") == "driver" {
-		main()
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
 func TestVDP(t *testing.T) {
 	t.Setenv("VOODOO_TEST_SYSMON", "driver")
 	exe, err := os.Executable()

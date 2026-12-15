@@ -215,6 +215,25 @@ func TestFrameAndRateLimits(t *testing.T) {
 	waitStats(t, s, 0, 0)
 }
 
+func TestRelayBasePath(t *testing.T) {
+	ctx, s, token := start(t, relay.Config{})
+	for _, suffix := range []string{"/room", "//", "/../", "/%2F", "?", "#"} {
+		if c, err := relay.Join(ctx, s.URL()+suffix, "ABC123", token); err == nil {
+			c.Close()
+			t.Fatal("accepted non-root relay base", suffix)
+		} else if err.Error() != "invalid relay address" {
+			t.Fatalf("%q: expected rejection before dialing, got %v", suffix, err)
+		}
+	}
+	c, err := relay.Join(ctx, s.URL()+"/", "ABC123", token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNoForwardingOrRedirect(t *testing.T) {
 	ctx, s, token := start(t, relay.Config{})
 	for _, addr := range []string{"http://127.0.0.1:80", "ws://host.test", "ws://user:pass@127.0.0.1:1", "wss://169.254.169.254", "wss://[::ffff:10.0.0.1]", "wss://0.0.0.0", "wss://10.0.0.1", "wss://172.16.12.1", "wss://100.64.12.1", s.URL() + "/foo", s.URL() + "?token=x", s.URL() + "#frag"} {

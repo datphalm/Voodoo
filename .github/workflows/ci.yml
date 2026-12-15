@@ -5,6 +5,11 @@ on:
     branches: [main]
   workflow_call:
   workflow_dispatch:
+    inputs:
+      windows_fixtures:
+        description: Run the provisioned Windows fixture suite (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -100,7 +105,7 @@ jobs:
   # Never send PR code to a workstation. A maintainer can run this on a
   # dedicated provisioned Windows machine by dispatching CI on main.
   windows-fixtures:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.windows_fixtures
     runs-on: [self-hosted, Windows, X64, voodoo-fixtures]
     timeout-minutes: 90
     env:

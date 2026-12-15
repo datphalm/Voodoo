@@ -184,6 +184,40 @@ class ReleaseTests(unittest.TestCase):
 
         return commands, run
 
+    def test_shell_busy_lock(self):
+        _, run = self.shell_runner()
+        local = ("--from", unix(self.dist))
+        lock = self.bin / ".voodoo-install.lock"
+        lock.mkdir(parents=True)
+        backup = lock / "keep"
+        backup.write_bytes(b"pending")
+        for args in (local, ("--uninstall",)):
+            self.assertIn("cannot lock", run(*args, success=False))
+            self.assertEqual(backup.read_bytes(), b"pending")
+            self.assertEqual(list(self.bin.iterdir()), [lock])
+
+    def test_shell_parent_link(self):
+        _, run = self.shell_runner()
+        outside = self.root / "outside"
+        outside.mkdir()
+        link = self.root / "alias"
+        if os.name == "nt":
+            # Git Bash recognizes junctions even on hosts without symlink privileges.
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                            "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
+                            "-Path $env:TEST_LINK -Target $env:TEST_OUTSIDE | Out-Null"],
+                           env=dict(os.environ, TEST_LINK=str(link), TEST_OUTSIDE=str(outside)),
+                           check=True, timeout=30)
+            self.addCleanup(link.rmdir)
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        self.bin = link / "new" / "bin"
+        self.assertIn("symlink", run("--from", unix(self.dist), success=False))
+        self.assertEqual(list(outside.iterdir()), [])
+        self.bin = self.root / "new" / ".." / "bin"
+        self.assertIn("parent traversal", run("--from", unix(self.dist), success=False))
+        self.assertFalse((self.root / "new").exists())
+
     def test_interrupted_install(self):
         commands, run = self.shell_runner()
         # Signal only the test installer, after the filesystem operation and

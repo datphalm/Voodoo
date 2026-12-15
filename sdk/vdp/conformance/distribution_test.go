@@ -78,7 +78,8 @@ func TestWorkflows(t *testing.T) {
 	require(t, ci, "workflow_call:", "windows-latest", "ubuntu-latest", "macos-latest", "CGO_ENABLED: \"0\"",
 		"go build ./cmd/... ./drivers/...", "go vet ./...", "go test -p 1 -race -count=1 ./...", "VOODOO_SDK_REQUIRED: \"1\"",
 		"windows/amd64, linux/amd64, darwin/amd64, darwin/arm64", "packaging/release.py --platform", "-eq 9",
-		"github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+		"windows_fixtures:", "type: boolean\n        default: false",
+		"github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.windows_fixtures",
 		"verify-drivers.ps1 -RaceChildren", "audit-drivers.ps1 -RequireBuild -RequireClean")
 	require(t, release, "tags:", "uses: ./.github/workflows/ci.yml", "needs: verify", "CGO_ENABLED: \"0\"",
 		"packaging/release.py --build", "android|audio|fsclip|sysmon|native|gfx|vm|net",

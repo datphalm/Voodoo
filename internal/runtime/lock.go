@@ -36,23 +36,16 @@ func VerifyLock(dir string) error {
 // same directory snapshot checked against voodoo.lock. An empty digest
 // checks only the on-disk package, as in VerifyLock.
 func VerifyManifestLock(dir, manifestSHA256 string) error {
-	f, err := os.OpenInRoot(dir, lockName)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	st, err := f.Stat()
+	defer root.Close()
+	data, err := target.ReadPrivate(root, lockName, maxLockSize)
 	if err != nil {
 		return err
 	}
-	if !st.Mode().IsRegular() || st.Size() > maxLockSize {
-		return errors.New("invalid voodoo.lock")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxLockSize+1))
-	if err != nil {
-		return err
-	}
-	want, err := lockData(dir, manifestSHA256)
+	want, err := lockDataIn(root, manifestSHA256)
 	if err != nil {
 		return err
 	}
@@ -70,12 +63,16 @@ func lockData(dir, manifestSHA256 string) ([]byte, error) {
 		return nil, err
 	}
 	defer root.Close()
+	return lockDataIn(root, manifestSHA256)
+}
+
+func lockDataIn(root *os.Root, manifestSHA256 string) ([]byte, error) {
 	lock := LockFile{Version: 1, Files: make(map[string]string)}
 	remaining := int64(128 << 20)
 	entries := 0
 	digest := sha256.New()
 	buf := make([]byte, 32<<10)
-	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

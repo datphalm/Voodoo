@@ -82,9 +82,28 @@ install_voodoo() (
         [ "$actual" = "$expected" ] || die "SHA256 mismatch for $1"
     }
 
-    mkdir -p "$bin"
-    [ ! -L "$bin" ] || die "refusing a symlinked bin directory"
-    cd -P "$bin"
+    # Walk one component at a time before creating a missing child. Keep
+    # staging, publication and rollback relative to the directory we enter.
+    case "$bin/" in */../*) die "refusing parent traversal in --bin-dir" ;; esac
+    path=$bin
+    if [ "$(uname -s)" = Darwin ]; then
+        case "$path" in
+            /var|/var/*|/tmp|/tmp/*|/etc|/etc/*) path=/private$path ;;
+        esac
+    fi
+    cd -P /
+    rest=${path#/}
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        case "$rest" in */*) rest=${rest#*/} ;; *) rest= ;; esac
+        case "$part" in ''|.) continue ;; esac
+        [ ! -L "./$part" ] || die "refusing a symlink in bin directory $bin"
+        if [ ! -d "./$part" ]; then
+            [ "$uninstall" = no ] || die "bin directory changed"
+            mkdir "./$part"
+        fi
+        cd -P "./$part"
+    done
     legacy='voodoo voodoo-driver-android voodoo-driver-audio voodoo-driver-fsclip voodoo-driver-sysmon'
     extra='voodoo-driver-native voodoo-driver-gfx voodoo-driver-vm voodoo-driver-net'
     tools="$legacy $extra"

@@ -55,7 +55,9 @@ The Python command accepts `--platform linux-amd64` in place of `--build v1.0.0`
 
 Run `python3 -B packaging/test_release.py` from the project root, or use `python -B packaging/test_release.py` on Windows. The suite uses Go and its cached module dependencies to cross-build every executable. It exercises the native install, VDP startup, available shells, bundle contents, checksums and rollback on installation errors in temporary directories.
 
-Hosted CI runs portable tests and SDK conformance. The Windows-hosted job explicitly lists tests requiring the local companion toolchain. Run the full Windows checks locally with `./scripts/verify-drivers.ps1 -RaceChildren`. A maintainer can also dispatch CI from `main` on a dedicated Windows x64 runner labeled `voodoo-fixtures` with the project toolchains and Go module cache provisioned. This job runs only on manual dispatch from main. Restrict runner access to trusted workflows.
+Hosted CI runs portable tests and SDK conformance. The Windows-hosted job explicitly lists tests requiring the local companion toolchain. Run the full Windows checks locally with `./scripts/verify-drivers.ps1 -RaceChildren`.
+
+The self-hosted `windows-fixtures` job requires all three conditions in [CI](../.github/workflows/ci.yml) to be true. The event must be `workflow_dispatch`, the ref must be `refs/heads/main`, and the boolean input `windows_fixtures` must be selected (default off). A push to `main` has event type `push`, so it skips this job, as do pull requests and release calls. To opt in, choose **Actions → CI → Run workflow**, select **main**, and check **Run the provisioned Windows fixture suite**. Restrict the dedicated `voodoo-fixtures` Windows x64 runner to trusted workflows and provision its toolchains and Go module cache in advance.
 
 The files under [homebrew](homebrew/), [scoop](scoop/) and [winget](winget/) are templates. The workflow runs [release.py](release.py) against the compiled files and fills in the exact version and archive hashes in `package-manifests.zip`. Use that generated ZIP for review. Rebuilding or replacing a bundle invalidates its manifest hash.
 

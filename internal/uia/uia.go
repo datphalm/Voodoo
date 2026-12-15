@@ -301,6 +301,9 @@ func clone(n graph.Node) graph.Node {
 		n.Cells[i].Value = bytes.Clone(n.Cells[i].Value)
 	}
 	n.Actions = slices.Clone(n.Actions)
+	for i := range n.Actions {
+		n.Actions[i].Schema = bytes.Clone(n.Actions[i].Schema)
+	}
 	return n
 }
 
@@ -442,6 +445,16 @@ func (w *watch) update(nodes []graph.Node, rev uint64) (graph.Event, error) {
 			}
 			if !matched {
 				continue
+			}
+			// A watched cell can disappear while another still matches.
+			if !changed {
+				for _, prev := range old.Cells {
+					if _, watched := w.cells[graph.CellRef{Node: n.ID, Name: prev.Name}]; watched &&
+						!slices.ContainsFunc(n.Cells, func(c graph.StateCell) bool { return c.Name == prev.Name }) {
+						changed = true
+						break
+					}
+				}
 			}
 			if !changed {
 				now[n.ID] = n

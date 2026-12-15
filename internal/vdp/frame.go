@@ -11,6 +11,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -112,12 +113,36 @@ func readRest(r io.Reader, b []byte) error {
 	return err
 }
 
+// Most requests and replies fit in 1 KiB. Only pool transient wire bytes.
+// DecodeFrame owns its fields, and a Writer may not retain its input.
+const smallFrame = 1024
+
+var frameBuffers = sync.Pool{New: func() any {
+	return bytes.NewBuffer(make([]byte, 0, smallFrame))
+}}
+
+func releaseFrame(buf *bytes.Buffer) {
+	if buf.Cap() == smallFrame {
+		buf.Reset()
+		// Even a failed read or encode can leave session data past Len.
+		clear(buf.AvailableBuffer()[:smallFrame])
+		frameBuffers.Put(buf)
+	}
+}
+
 func readPayload(r io.Reader, prefix [4]byte) (Frame, error) {
 	n := binary.LittleEndian.Uint32(prefix[:])
 	if n == 0 || n > MaxFrameBytes {
 		return Frame{}, errFrame
 	}
-	data := make([]byte, n)
+	var data []byte
+	if n <= smallFrame {
+		buf := frameBuffers.Get().(*bytes.Buffer)
+		defer releaseFrame(buf)
+		data = buf.AvailableBuffer()[:n]
+	} else {
+		data = make([]byte, n)
+	}
 	if err := readRest(r, data); err != nil {
 		return Frame{}, err
 	}
@@ -146,7 +171,14 @@ func WriteFrame(w io.Writer, f Frame) error {
 	if f.Error != nil {
 		size += len(f.Error.Message) + len(f.Error.Data) + 32
 	}
-	buf := bytes.NewBuffer(make([]byte, 4, size+size/4))
+	var buf *bytes.Buffer
+	if size+size/4 <= smallFrame {
+		buf = frameBuffers.Get().(*bytes.Buffer)
+		defer releaseFrame(buf)
+		buf.WriteString("\x00\x00\x00\x00")
+	} else {
+		buf = bytes.NewBuffer(make([]byte, 4, size+size/4))
+	}
 	if err := jsonv2.MarshalWrite(buf, &f, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false),
 		jsontext.EscapeForJS(false), jsontext.PreserveRawStrings(true),
 		jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false)); err != nil {

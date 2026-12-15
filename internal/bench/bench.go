@@ -34,6 +34,9 @@ type operation struct {
 	run  func() error
 }
 
+// A minimal module exporting a single () -> i32 function returning 42.
+const getModule = "\x00asm\x01\x00\x00\x00\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x07\x07\x01\x03get\x00\x00\x0a\x06\x01\x04\x00\x41\x2a\x0b"
+
 func Run(ctx context.Context, n int) (report string, err error) {
 	return RunMedian(ctx, n, 1)
 }
@@ -241,8 +244,7 @@ func workloads(ctx context.Context, dir string) (ops []operation, cleanup func()
 		}
 		return err
 	})
-	// A minimal module exporting a single () -> i32 function returning 42.
-	module := []byte("\x00asm\x01\x00\x00\x00\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x07\x07\x01\x03get\x00\x00\x0a\x06\x01\x04\x00\x41\x2a\x0b")
+	module := []byte(getModule)
 	add("WASM decode · 1 function", func() error {
 		m, err := wasm.Decode(module)
 		if err == nil && m.Functions != 1 {
