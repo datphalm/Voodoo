@@ -1,0 +1,16 @@
+[mod]
+id = "video-shelf"
+name = "Video Shelf"
+version = "1.0.0"
+schema = 3
+description = "Play local MP4s directly in a Python directory listing. Undo leaves the original links in place."
+entry = "mod.js"
+targets = ["chrome"]
+capabilities = ["dom"]
+
+[anchors]
+selectors = ["body > h1", "body > ul"]
+globals = ["HTMLVideoElement"]
+
+[lock]
+required = true

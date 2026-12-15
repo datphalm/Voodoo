@@ -5,3 +5,9 @@
 /sdk/vdp/ts/*.mjs text eol=lf
 /sdk/vdp/ts/example_driver.js text eol=lf
 /LICENSE text eol=lf
+/docs/media/**/*.mp4 binary
+/docs/media/*.webp binary
+/docs/media/*.jpg binary
+/docs/media/*.vtt text eol=lf
+/docs/assets/*.png binary
+/mods/video-shelf/** text eol=lf
