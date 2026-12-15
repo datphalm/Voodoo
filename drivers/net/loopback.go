@@ -27,6 +27,15 @@ type stream struct {
 	endpoint
 	child *kit.Child
 }
+
+func (c *stream) verified(status object, pin string) bool {
+	expected := "TLS1.2"
+	if c.backend == "openssl" {
+		expected = "TLS1.3"
+	}
+	return status["pid"] == float64(c.child.PID()) && status["thumbprint"] == pin && status["tlsVersion"] == expected
+}
+
 type loopback struct {
 	host      *kit.LaunchOptions
 	startHost func() (*kit.Child, error)
@@ -100,7 +109,7 @@ func (l *loopback) start() (err error) {
 		if err != nil {
 			return err
 		}
-		if status["thumbprint"] != l.pin || status["pid"] != float64(c.child.PID()) {
+		if !c.verified(status, l.pin) {
 			return errors.New("unverified client identity")
 		}
 		if c.protocol == "ws" {
@@ -202,7 +211,7 @@ func (l *loopback) status() (object, []object, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if status["pid"] != float64(c.child.PID()) || status["thumbprint"] != l.pin {
+		if !c.verified(status, l.pin) {
 			return nil, nil, errors.New("client identity changed")
 		}
 		status["backend"], status["protocol"] = c.backend, c.protocol
@@ -221,8 +230,8 @@ func unhex(result object, key string) ([]byte, error) {
 
 // Stage each message in its originating fixture. No TLS write takes place
 // until the entire batch is parseable and all transformed lengths fit.
-func (c *stream) prepare(port int, body string, rules []Rule) ([]byte, bool, error) {
-	wire, err := makeRequest(c.protocol, port, []byte(body))
+func (c *stream) prepare(port int, protocol, body string, rules []Rule) ([]byte, bool, error) {
+	wire, err := makeRequest(protocol, port, []byte(body))
 	if err != nil {
 		return nil, false, sdk.Invalid
 	}
@@ -234,19 +243,19 @@ func (c *stream) prepare(port int, body string, rules []Rule) ([]byte, bool, err
 	if err != nil || !bytes.Equal(original, wire) {
 		return nil, false, errors.New("unexpected pending message")
 	}
-	transformed, changed, err := transformRequest(c.protocol, original, rules)
+	transformed, changed, err := transformRequest(protocol, original, rules)
 	if err != nil {
 		return nil, false, sdk.Invalid
 	}
 	return transformed, changed, nil
 }
 
-func (c *stream) commit(wire []byte, body, pin string, changed bool) (object, error) {
+func (c *stream) commit(wire []byte, protocol, body, pin string, changed bool) (object, error) {
 	sent, err := c.child.Call("commit " + hex.EncodeToString(wire))
 	if err != nil {
 		return nil, err
 	}
-	if sent["pid"] != float64(c.child.PID()) || sent["thumbprint"] != pin {
+	if !c.verified(sent, pin) {
 		return nil, errors.New("unverified exchange")
 	}
 	request, err := unhex(sent, "sent")
@@ -257,19 +266,24 @@ func (c *stream) commit(wire []byte, body, pin string, changed bool) (object, er
 	if err != nil {
 		return nil, err
 	}
-	out, err := payload(c.protocol, request, false)
+	out, err := parseMessage(protocol, request, false)
 	if err != nil {
 		return nil, err
 	}
-	in, err := payload(c.protocol, response, true)
+	in, err := parseMessage(protocol, response, true)
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(in, out) {
+	if !bytes.Equal(in.body, out.body) {
 		return nil, errors.New("post-decrypt echo mismatch")
 	}
-	sent["backend"], sent["protocol"] = c.backend, c.protocol
-	sent["original"], sent["sent"], sent["received"] = body, string(out), string(in)
+	if c.protocol == "ws" {
+		sent["opcode"], sent["frameBytes"], sent["responseFrameBytes"] = out.opcode, out.lengths, in.lengths
+	} else if protocol == "chunked" {
+		sent["chunkBytes"] = out.lengths
+	}
+	sent["backend"], sent["protocol"] = c.backend, protocol
+	sent["original"], sent["sent"], sent["received"] = body, string(out.body), string(in.body)
 	sent["requestBytes"], sent["responseBytes"], sent["changed"] = len(request), len(response), changed
 	return sent, nil
 }
@@ -279,17 +293,22 @@ func (l *loopback) traffic(which endpoint, body string, rules []Rule) ([]object,
 		return nil, sdk.Invalid
 	}
 	type pending struct {
-		client  *stream
-		wire    []byte
-		changed bool
+		client   *stream
+		protocol string
+		wire     []byte
+		changed  bool
 	}
 	var batch []pending
 	for i := range l.clients {
 		c := &l.clients[i]
-		if which != (endpoint{}) && c.endpoint != which {
-			continue
+		protocol := c.protocol
+		if which != (endpoint{}) {
+			if c.backend != which.backend || c.protocol != streamProtocol(which.protocol) {
+				continue
+			}
+			protocol = which.protocol
 		}
-		wire, changed, err := c.prepare(l.port, body, rules)
+		wire, changed, err := c.prepare(l.port, protocol, body, rules)
 		if err != nil {
 			// Reject a whole invalid batch, preserving each open session.
 			_, cancel := c.child.Call("cancel")
@@ -302,7 +321,7 @@ func (l *loopback) traffic(which endpoint, body string, rules []Rule) ([]object,
 			}
 			return nil, err
 		}
-		batch = append(batch, pending{c, wire, changed})
+		batch = append(batch, pending{c, protocol, wire, changed})
 	}
 	if len(batch) == 0 {
 		return nil, sdk.Invalid
@@ -311,7 +330,7 @@ func (l *loopback) traffic(which endpoint, body string, rules []Rule) ([]object,
 	errs := make([]error, len(batch))
 	var wg sync.WaitGroup
 	for i, p := range batch {
-		wg.Go(func() { results[i], errs[i] = p.client.commit(p.wire, body, l.pin, p.changed) })
+		wg.Go(func() { results[i], errs[i] = p.client.commit(p.wire, p.protocol, body, l.pin, p.changed) })
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {

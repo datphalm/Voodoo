@@ -292,12 +292,10 @@ func (w *workspace) attachPage(ctx context.Context, tab string) error {
 		return err
 	}
 	if err = p.Track(ctx, w.session); err != nil {
-		p.Close()
-		return err
+		return errors.Join(err, p.Close())
 	}
 	if err = w.graph.Register(p); err != nil {
-		p.Close()
-		return err
+		return errors.Join(err, p.Close())
 	}
 	w.page = p
 	w.host.watch(w, p.Done())

@@ -14,12 +14,12 @@ foreach ($stage in @('vert','frag')) {
 }
 $dll = Join-Path $dir 'VK_LAYER_VOODOO_live.dll'
 $exe = Join-Path $dir 'vulkan-fixture.exe'
-& "$bin\gcc.exe" -std=c17 -O2 -Wall -Wextra -Werror -shared -static-libgcc "$PSScriptRoot\vk_layer.c" -o $dll
+& "$bin\gcc.exe" -std=c17 -O2 -Wall -Wextra -Wshadow -Werror -shared -static-libgcc "$PSScriptRoot\vk_layer.c" -o $dll
 if ($LASTEXITCODE) { throw "Vulkan layer build failed with code $LASTEXITCODE" }
 # libstdc++ comes after user options in g++'s final link command. Include
 # the pthread archive now so later references never import libwinpthread.
 $flags = @('-static-libgcc','-static-libstdc++','-Wl,-Bstatic','-Wl,--whole-archive','-lwinpthread','-Wl,--no-whole-archive','-Wl,-Bdynamic')
-& "$bin\g++.exe" -std=c++20 -O2 -Wall -Wextra -Werror "$PSScriptRoot\vk_fixture.cpp" -o $exe @flags '-lvulkan-1'
+& "$bin\g++.exe" -std=c++20 -O2 -Wall -Wextra -Wshadow -Werror "$PSScriptRoot\vk_fixture.cpp" -o $exe @flags '-lvulkan-1'
 if ($LASTEXITCODE) { throw "Vulkan fixture build failed with code $LASTEXITCODE" }
 if ($dir -ne $PSScriptRoot) {
     Copy-Item -LiteralPath "$PSScriptRoot\VK_LAYER_VOODOO_live.json" -Destination $dir

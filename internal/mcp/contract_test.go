@@ -264,6 +264,10 @@ func TestDriverToolBoundaries(t *testing.T) {
 	for _, tc := range []struct{ name, args string }{
 		{"apply_mod", `{"app":"local","code":"void 0"}`},
 		{"apply_mod", `{"app":"local","mod_path":"mod.toml","port":5}`},
+		{"apply_mod", `{"app":"local","mod_path":"mod.toml","relaunch":true}`},
+		{"inspect_runtime", `{"app":"fixture","relaunch":true}`},
+		{"eval_in_app", `{"app":"fixture","expression":"1","url":"http://127.0.0.1/"}`},
+		{"heal_mod", `{"mod":"mod.toml","relaunch":true}`},
 		{"rollback_mod", `{"app":"local","mod_id":"native/1"}`},
 		{"rollback_mod", `{"app":"wrong","mod_id":"undo_123"}`},
 		{"scan_fields", `{"mode":"exact"}`},

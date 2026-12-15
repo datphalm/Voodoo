@@ -198,6 +198,46 @@ func BenchmarkCompare(b *testing.B) {
 	}
 }
 
+func TestCompareLayerGrowth(t *testing.T) {
+	all := Snapshot{}
+	for i := range 128 {
+		if err := all.Set(Globals, fmt.Sprint(i), i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, empty := range []Snapshot{nil, {Globals: {}}} {
+		for _, pair := range [][2]Snapshot{{empty, all}, {all, empty}} {
+			var changes []Change
+			if n := testing.AllocsPerRun(20, func() { changes = Compare(pair[0], pair[1]) }); n > 3 {
+				t.Fatalf("whole layer delta used %.0f allocations", n)
+			}
+			if len(changes) != 128 {
+				t.Fatalf("got %d changes", len(changes))
+			}
+			for i, c := range changes {
+				if i > 0 && changes[i-1].Key >= c.Key || !bytes.Equal(c.Before, pair[0][Globals][c.Key]) || !bytes.Equal(c.After, pair[1][Globals][c.Key]) {
+					t.Fatalf("bad change at %d: %+v", i, c)
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkCompareAddedLayer(b *testing.B) {
+	next := Snapshot{}
+	for i := range 1024 {
+		if err := next.Set(Globals, fmt.Sprint(i), i); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if len(Compare(nil, next)) != 1024 {
+			b.Fatal("incomplete delta")
+		}
+	}
+}
+
 func TestBrowserSnapshotTransport(t *testing.T) {
 	ctx := t.Context()
 	raw := json.RawMessage(`["broken!"]`)

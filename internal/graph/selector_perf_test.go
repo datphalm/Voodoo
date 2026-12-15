@@ -1,7 +1,10 @@
 package graph
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +57,57 @@ func BenchmarkSubscriptionRefresh(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		s.updateIDs(nodes)
+	}
+}
+
+func attributeNodes() []Node {
+	nodes := make([]Node, 128)
+	for i := range nodes {
+		nodes[i] = Node{ID: NodeID(fmt.Sprint(i)), Role: "button",
+			Attributes: AttributeMap{"class": json.RawMessage(`"primary active"`), "enabled": json.RawMessage("true")}}
+	}
+	return nodes
+}
+
+func TestAttributeSelector(t *testing.T) {
+	nodes := attributeNodes()
+	allocs := testing.AllocsPerRun(25, func() {
+		hits, err := Filter(nodes, Selector{CSS: ".primary[enabled=true]"})
+		if err != nil || len(hits) != len(nodes) || hits[127].ID != "127" {
+			t.Fatalf("dense selector returned %d hits, %v", len(hits), err)
+		}
+	})
+	if allocs > 10 {
+		t.Fatalf("dense attribute selector used %.0f allocations", allocs)
+	}
+	// Match whole words, including escaped and multibyte whitespace.
+	for _, quoted := range []string{`"  red  blue "`, `"red\tblue\n"`, `"red　blue"`, `"\u0072ed\u2003blue"`, `""`} {
+		raw := json.RawMessage(quoted)
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			t.Fatal(err)
+		}
+		nodes[0].Attributes["class"] = raw
+		for _, word := range []string{"", "red", "blue", "re", "red blue"} {
+			got, err := Filter(nodes[:1], Selector{CSS: "[class~='" + word + "']"})
+			if err != nil || (len(got) == 1) != slices.Contains(strings.Fields(value), word) {
+				t.Fatalf("%q in %s returned %d hits, %v", word, raw, len(got), err)
+			}
+		}
+	}
+}
+
+func BenchmarkAttributeSelector(b *testing.B) {
+	nodes := attributeNodes()
+	for css, count := range map[string]int{".primary[enabled=true]": 128, ".absent": 0, "#99": 1} {
+		b.Run(css, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				hits, err := Filter(nodes, Selector{CSS: css})
+				if err != nil || len(hits) != count {
+					b.Fatalf("%d hits for %s, %v", len(hits), css, err)
+				}
+			}
+		})
 	}
 }

@@ -35,8 +35,7 @@ func (w *workspace) traceCommand(ctx context.Context, op string, r Request) (any
 		if w.page != nil {
 			id, err := cdp.ClaimPage(ctx, w.session, w.page.Target.ID, "trace", next.Binding())
 			if err != nil {
-				_ = next.Close()
-				return nil, err
+				return nil, errors.Join(err, next.Close())
 			}
 			w.claims["trace"] = id
 			if err = next.Attach(ctx, w.session.BrowserWSURL, w.page.Target.ID); err != nil {

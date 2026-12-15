@@ -154,11 +154,7 @@ func runSupervisor(ctx context.Context, args []string) error {
 	default:
 		return errors.New("expected watch start, status, remove or stop")
 	}
-	data, err := session.Do(ctx, "watch."+fs.Arg(0), r)
-	if err != nil {
-		return err
-	}
-	return writeJSON(data)
+	return writeSession(ctx, "watch."+fs.Arg(0), r)
 }
 
 func supervisorArgs(args []string) bool {

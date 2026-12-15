@@ -110,7 +110,7 @@ func TestStudioBrowser(t *testing.T) {
 		if err := p.Call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 768, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
 			t.Fatal(err)
 		}
-		for _, panel := range []string{"activity", "graph", "wire", "branches", "mods", "mcp", "blueprint", "trace", "shader"} {
+		for _, panel := range []string{"activity", "drivers", "graph", "wire", "branches", "mods", "mcp", "blueprint", "trace", "shader"} {
 			t.Logf("checking %s at %dpx", panel, width)
 			click("[data-panel=" + panel + "]")
 			wait(fmt.Sprintf(`document.querySelectorAll("section:not([hidden])").length===1 && !document.querySelector("#panel-%s").inert && !document.querySelector("#panel-%[1]s").hidden`, panel))
@@ -120,6 +120,8 @@ func TestStudioBrowser(t *testing.T) {
 				wait(`document.querySelector("#watch-state").textContent==="No active watch"`)
 			case "graph":
 				wait(`!!document.querySelector('#nodes [title="button"]')`)
+			case "drivers":
+				wait(`document.querySelector("#driver-state").textContent.startsWith("Updated ") && document.querySelector("#driver-list").textContent.includes("No universal drivers")`)
 			case "wire":
 				wait(`(document.querySelector("#hex").value="08 15", document.querySelector("#format").value="protobuf",document.querySelector("#decode").requestSubmit(),true)`)
 				wait(`document.querySelector("#decoded").textContent.includes("protobuf:")`)

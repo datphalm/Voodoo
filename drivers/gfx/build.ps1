@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^e2e-[0-9]+$')][string]$TestRun,
-    [ValidateSet('all','dx11','vulkan','opengl')][string]$Backend = 'all'
+    [ValidateSet('all','dx11','dx12','vulkan','opengl')][string]$Backend = 'all'
 )
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
@@ -9,7 +9,7 @@ try {
     if ($TestRun) { $out = Join-Path $PSScriptRoot "testdata\fixture\$TestRun" }
     $fixtureDir = Join-Path $out 'testdata\fixture'
     New-Item -ItemType Directory -Force -Path $fixtureDir | Out-Null
-    $scripts = [ordered]@{dx11='dx11'; vulkan='vk'; opengl='gl'}
+    $scripts = [ordered]@{dx11='dx11'; dx12='dx12'; vulkan='vk'; opengl='gl'}
     $outputs = @()
     foreach ($name in $scripts.Keys) {
         if ($Backend -ne 'all' -and $Backend -ne $name) { continue }

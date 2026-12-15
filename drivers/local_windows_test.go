@@ -239,14 +239,13 @@ func TestLocalDriverRecipes(t *testing.T) {
 	t.Setenv("GOPROXY", "off")
 	profile := privateDir(t, ".")
 	exe := compileCLI(t, profile)
-	for _, provider := range []string{"native", "gfx", "vm", "net"} {
-		// Move only this test's private build, preserving the fixture layout.
-		driver := build(t, provider, "")
-		if err := os.Rename(filepath.Dir(driver), filepath.Join(profile, provider)); err != nil {
-			t.Fatal(err)
-		}
+	bundle := filepath.Join(profile, "staged drivers")
+	cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive",
+		"-File", "../scripts/stage-driver-fixtures.ps1", "-OutDir", bundle)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("staging drivers: %v\n%s", err, output)
 	}
-	t.Setenv("VOODOO_DRIVER_DIR", profile)
+	t.Setenv("VOODOO_DRIVER_DIR", bundle)
 	sc := isolatedHost(t, profile)
 	c := hostCLI{exe, sc.Info()}
 	run := func(name string, check func(*testing.T)) {
@@ -266,7 +265,7 @@ func TestLocalDriverRecipes(t *testing.T) {
 			check(t)
 		})
 	}
-	for _, recipe := range []string{"native", "gfx-dx11", "gfx-opengl", "gfx-vulkan", "vm-jvm", "vm-python", "vm-dotnet", "vm-unity", "vm-unreal", "net"} {
+	for _, recipe := range []string{"native", "gfx-dx11", "gfx-dx12", "gfx-opengl", "gfx-vulkan", "vm-jvm", "vm-python", "vm-dotnet", "vm-unity", "vm-unreal", "net"} {
 		run(recipe, func(t *testing.T) {
 			path := recipePath(t, recipe)
 			var stale string
@@ -292,6 +291,7 @@ func TestLocalDriverRecipes(t *testing.T) {
 		})
 	}
 	run("ownership", c.checkOwnership)
+	run("studio", c.checkStudio)
 	run("guardrails", c.checkGuardrails)
 	run("wish", c.checkWish)
 	run("MCP", c.checkScanner)
@@ -371,14 +371,6 @@ func (c hostCLI) checkGuardrails(t *testing.T) {
 	c.reject(t, "apply", file, "local")
 	// A syntactically valid recipe reaches the live compiler. A failed
 	// compilation must tear down the new driver, including its WAL claim.
-	gfx, err := os.ReadFile(recipePath(t, "gfx-dx11"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(bytes.Replace(gfx, []byte("float4(0,1,0,1)"), []byte("undefinedFunction()"), 1))
-	if _, err := session.LocalDriverRequest(t.Context(), file, false); err != nil {
-		t.Fatalf("test did not reach compiler: %v", err)
-	}
 	// A rejected preflight alone would also leave zero pending claims.
 	// Require the authenticated ledger to show an actual driver lifecycle.
 	ledgerSize := func() int64 {
@@ -389,13 +381,27 @@ func (c hostCLI) checkGuardrails(t *testing.T) {
 		}
 		return file.Size()
 	}
-	before := ledgerSize()
-	c.reject(t, "apply", file, "local")
-	driverClaims(t, 0)
-	if ledgerSize() <= before {
-		t.Fatal("invalid shader did not reach a journal-owned driver")
+	for _, recipe := range []string{"gfx-dx11", "gfx-dx12"} {
+		gfx, err := os.ReadFile(recipePath(t, recipe))
+		if err != nil {
+			t.Fatal(err)
+		}
+		invalid := bytes.Replace(gfx, []byte("float4(0,1,0,1)"), []byte("undefinedFunction()"), 1)
+		if bytes.Equal(invalid, gfx) {
+			t.Fatalf("could not corrupt %s HLSL", recipe)
+		}
+		write(invalid)
+		if _, err := session.LocalDriverRequest(t.Context(), file, false); err != nil {
+			t.Fatalf("%s test did not reach compiler: %v", recipe, err)
+		}
+		before := ledgerSize()
+		c.reject(t, "apply", file, "local")
+		driverClaims(t, 0)
+		if ledgerSize() <= before {
+			t.Fatalf("invalid %s shader did not reach a journal-owned driver", recipe)
+		}
+		checkProviders(t, c.cli(t, "vdp", "list"), nil)
 	}
-	checkProviders(t, c.cli(t, "vdp", "list"), nil)
 }
 
 func (c hostCLI) checkScanner(t *testing.T) {

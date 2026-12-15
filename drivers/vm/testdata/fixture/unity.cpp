@@ -19,8 +19,8 @@ struct Mono {
     struct ClassField { Type *type; const char *name; size_t offset; Class *parent; };
     struct Class {
         const char *name;
-        std::array<Type, 3> types;
-        std::array<ClassField, 3> fields;
+        std::array<Type, 5> types;
+        std::array<ClassField, 5> fields;
         size_t count;
     };
     struct Image { const char *name; std::array<Class, 4> classes; };
@@ -75,7 +75,7 @@ struct Il2Cpp {
     struct Object { Class *klass; void *monitor; };
 
     std::array<Class, 4> classes{};
-    std::array<FieldInfo, 7> fields{};
+    std::array<FieldInfo, 11> fields{};
     size_t used{};
     Image image{"Scene", 0, classes.size()};
     Assembly assembly{&image};
@@ -115,6 +115,7 @@ class Scene {
     using Header = typename Runtime::Object;
     static_assert(sizeof(Header) == 16);
     struct GameObject;
+    using Vector3 = Vec3;
     struct Component { Header header; GameObject *gameObject; };
     struct Transform {
         Component component;
@@ -122,6 +123,7 @@ class Scene {
         std::array<Transform*, 1> children;
         size_t childCount;
         float x, y, z;
+        Vector3 velocity{};
     };
     struct Behaviour { Component component; bool enabled{true}; };
     struct GameObject {
@@ -131,7 +133,14 @@ class Scene {
         size_t count;
     };
     struct World { GameObject base; int32_t level{7}; };
-    struct Player { GameObject base; int32_t score{100}; bool active{true}; };
+    struct Player {
+        GameObject base;
+        int32_t score{100};
+        bool active{true};
+        Text displayName{"Player"};
+        Fixed loadout{1, 2, 3, 4};
+        Dynamic inventory{10, 20};
+    };
 
     Runtime &runtime;
     World world{};
@@ -160,14 +169,14 @@ class Scene {
         } else {
             check(go == &player.base && parent == &rootTransform);
             object(graph, player, go->header, go->id, parent->component.gameObject->id,
-                   {&player.score, &player.active});
+                   {&player.score, &player.active, &player.displayName, &player.loadout, &player.inventory});
         }
         for (size_t i = 0; i < go->count; ++i) {
             auto *c = go->components.at(i);
             check(c && c->gameObject == go);
             if (c == &entry.component) {
                 object(graph, entry, c->header, parent ? "transform" : "rootTransform",
-                       go->id, {&entry.x, &entry.y, &entry.z});
+                       go->id, {&entry.x, &entry.y, &entry.z, &entry.velocity});
             } else {
                 check(c == &behaviour.component);
                 object(graph, behaviour, c->header, "component", go->id, {&behaviour.enabled});
@@ -186,11 +195,15 @@ public:
             {"level", Kind::Int32, offsetof(World, level), sizeof(int32_t)}});
         player.base.header = r.describe(1, "PlayerGameObject", {
             {"score", Kind::Int32, offsetof(Player, score), sizeof(int32_t)},
-            {"active", Kind::Boolean, offsetof(Player, active), sizeof(bool)}});
+            {"active", Kind::Boolean, offsetof(Player, active), sizeof(bool)},
+            {"displayName", Kind::String, offsetof(Player, displayName), sizeof(Text)},
+            {"loadout", Kind::FixedArray, offsetof(Player, loadout), sizeof(Fixed)},
+            {"inventory", Kind::DynamicArray, offsetof(Player, inventory), sizeof(Dynamic)}});
         auto transformType = r.describe(2, "Transform", {
             {"x", Kind::Single, offsetof(Transform, x), sizeof(float)},
             {"y", Kind::Single, offsetof(Transform, y), sizeof(float)},
-            {"z", Kind::Single, offsetof(Transform, z), sizeof(float)}});
+            {"z", Kind::Single, offsetof(Transform, z), sizeof(float)},
+            {"velocity", Kind::Vector, offsetof(Transform, velocity), sizeof(Vector3)}});
         auto behaviourType = r.describe(3, "Behaviour", {
             {"enabled", Kind::Boolean, offsetof(Behaviour, enabled), sizeof(bool)}});
         rootTransform.component = {transformType, &world.base};

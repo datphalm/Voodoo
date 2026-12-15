@@ -67,34 +67,38 @@ static class Fixture
         collections++;
     }
 
-    static bool Write(string line)
+    static string Write(string line, RuntimeEvents listener)
     {
+        const string invalid = "{\"error\":\"invalid CLR fixture command\"}";
         string[] words = line.Split(' ');
-        int value;
-        if (words.Length != 4 || words[0] != "set" ||
-            !int.TryParse(words[3], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value) ||
-            words[3] != value.ToString(CultureInfo.InvariantCulture)) return false;
-        FieldInfo field;
-        Player owner;
-        if (words[1] == "player" && words[2] == "score")
+        if (!(words[0] == "batch" && (words.Length == 4 || words.Length == 7)) &&
+            !(words[0] == "set" && words.Length == 4)) return invalid;
+        int? newLevel = null, newScore = null;
+        for (int i = 1; i < words.Length; i += 3)
         {
-            owner = Resolve();
-            field = scoreField;
+            int value;
+            if (!int.TryParse(words[i+2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value) ||
+                words[i+2] != value.ToString(CultureInfo.InvariantCulture)) return invalid;
+            if (words[i] == "root" && words[i+1] == "level" && !newLevel.HasValue) newLevel = value;
+            else if (words[i] == "player" && words[i+1] == "score" && !newScore.HasValue) newScore = value;
+            else return invalid;
         }
-        else if (words[1] == "root" && words[2] == "level")
+        Player owner = Resolve();
+        int priorLevel = level, priorScore = owner.score;
+        try
         {
-            owner = null;
-            field = levelField;
+            if (newLevel.HasValue) levelField.SetValue(null, newLevel.Value);
+            if (newScore.HasValue) scoreField.SetValue(owner, newScore.Value);
+            if (level != (newLevel ?? priorLevel) || owner.score != (newScore ?? priorScore))
+                throw new InvalidOperationException("Managed write readback mismatch");
+            return Snapshot(listener);
         }
-        else return false;
-        object before = field.GetValue(owner);
-        field.SetValue(owner, value);
-        if (value != (owner == null ? level : owner.score))
+        catch
         {
-            field.SetValue(owner, before);
-            throw new InvalidOperationException("Field write did not reach the managed object");
+            level = priorLevel;
+            owner.score = priorScore;
+            throw;
         }
-        return true;
     }
 
     static string Snapshot(RuntimeEvents listener)
@@ -149,6 +153,7 @@ static class Fixture
             return 2;
         Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
         player = GCHandle.Alloc(new Player(), GCHandleType.Normal);
+        int originalLevel = level, originalScore = ((Player)player.Target).score;
         try
         {
             original = new WeakReference(player.Target);
@@ -160,13 +165,7 @@ static class Fixture
                 while ((line = ReadLine(input, buffer)) != null)
                 {
                     if (line == "gc") Collect(listener);
-                    else if (line != "status" && !Write(line))
-                    {
-                        Console.WriteLine("{\"error\":\"invalid CLR fixture command\"}");
-                        Console.Out.Flush();
-                        continue;
-                    }
-                    Console.WriteLine(Snapshot(listener));
+                    Console.WriteLine(line == "gc" || line == "status" ? Snapshot(listener) : Write(line, listener));
                     Console.Out.Flush();
                 }
             }
@@ -174,6 +173,8 @@ static class Fixture
         catch (EndOfStreamException) { return 1; }
         finally
         {
+            level = originalLevel;
+            ((Player)player.Target).score = originalScore;
             player.Free();
         }
         return 0;

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -249,7 +250,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		d := json.NewDecoder(strings.NewReader(string(b)))
+		d := json.NewDecoder(bytes.NewReader(b))
 		d.DisallowUnknownFields()
 		if err := d.Decode(&r.Scope); err != nil {
 			return err
@@ -270,58 +271,15 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		}
 	}
 	r.Kind = graph.ProviderKind(kind)
-	switch op {
-	case "graph.read", "graph.write", "graph.invoke", "branch.diff", "diff.compare":
-		if fs.NArg() != 3 {
-			return fmt.Errorf("%s %s requires two arguments", cmd, sub)
-		}
-	case "diff.capture", "diff.drop", "branch.checkout", "branch.fork", "branch.merge", "vdp.disconnect", "ghost.key", "ghost.text", "replay.record", "replay.serve", "wish.compile", "wish.verify":
-		if fs.NArg() != 2 {
-			return fmt.Errorf("%s %s requires one argument", cmd, sub)
-		}
-		r.Name = fs.Arg(1)
-	case "uia.invoke", "uia.set-value", "uia.toggle", "uia.select", "uia.remove-from-selection":
-		if pid == 0 && hwnd == 0 || fs.NArg() > 2 || (fs.NArg() == 2) == (r.Selector != "") {
-			return errors.New("UIA action requires --pid or --hwnd and a node ID or --selector")
-		}
-		r.Node = graph.NodeID(fs.Arg(1))
-		if op == "uia.set-value" {
-			supplied := false
-			fs.Visit(func(f *flag.Flag) {
-				if f.Name == "value" {
-					supplied = true
-				}
-			})
-			if !supplied {
-				return errors.New("set-value requires --value")
-			}
-			r.Value = marshal(text)
-		}
-	case "graph.query", "uia.query":
-		if fs.NArg() > 2 || fs.NArg() == 2 && r.Selector != "" {
-			return errors.New("supply a single selector")
-		}
-		if fs.NArg() == 2 {
-			r.Selector = fs.Arg(1)
-		}
-	default:
-		if fs.NArg() > 1 {
-			return fmt.Errorf("unexpected argument %q", fs.Arg(1))
-		}
+	if err := bindOperands(fs, op, &r, text); err != nil {
+		return err
 	}
 	switch op {
-	case "graph.read", "graph.write", "graph.invoke":
-		if op == "graph.write" && len(r.Value) == 0 {
-			return errors.New("graph write requires --value JSON")
-		}
-		r.Node, r.Name = graph.NodeID(fs.Arg(1)), fs.Arg(2)
 	case "graph.watch":
 		if duration < time.Millisecond || duration > 30*time.Second {
 			return errors.New("graph watch duration must be 1ms..30s")
 		}
 		r.DurationMS = int(duration.Milliseconds())
-	case "branch.diff", "diff.compare":
-		r.From, r.To = fs.Arg(1), fs.Arg(2)
 	case "uia.query", "uia.tree":
 		if commands != "" {
 			if !values || r.PID == 0 || r.Selector != "" || modID != "" || app == "" || r.Tab == "" {
@@ -434,28 +392,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		return err
 	}
 	if op == "trace.snapshot" || op == "trace.stop" {
-		if format == "mermaid" {
-			var recording trace.TraceSession
-			if err := json.Unmarshal(data, &recording); err != nil {
-				return err
-			}
-			graph := recording.Mermaid()
-			if out != "" {
-				if err := target.AtomicWriteFile(out, []byte(graph), 0600); err != nil {
-					return err
-				}
-				if *asJSON {
-					return writeJSON(map[string]string{"file": out})
-				}
-				return nil
-			}
-			if *asJSON {
-				return writeJSON(map[string]string{"mermaid": graph})
-			}
-			_, err := fmt.Println(graph)
-			return err
-		}
-		return writeReport(out, data)
+		return writeTrace(data, format, out, *asJSON)
 	}
 	if op == "wish.compile" {
 		var result struct{ Manifest string }
@@ -465,6 +402,91 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		return writeWish(out, &wish.Bundle{Manifest: []byte(result.Manifest)})
 	}
 	return writeJSON(data)
+}
+
+func bindOperands(fs *flag.FlagSet, op string, r *session.Request, text string) error {
+	cmd, sub, _ := strings.Cut(op, ".")
+	switch op {
+	case "graph.read", "graph.write", "graph.invoke", "branch.diff", "diff.compare":
+		if fs.NArg() != 3 {
+			return fmt.Errorf("%s %s requires two arguments", cmd, sub)
+		}
+		if op == "branch.diff" || op == "diff.compare" {
+			r.From, r.To = fs.Arg(1), fs.Arg(2)
+			return nil
+		}
+		if op == "graph.write" && len(r.Value) == 0 {
+			return errors.New("graph write requires --value JSON")
+		}
+		r.Node, r.Name = graph.NodeID(fs.Arg(1)), fs.Arg(2)
+	case "diff.capture", "diff.drop", "branch.checkout", "branch.fork", "branch.merge", "vdp.disconnect", "ghost.key", "ghost.text", "replay.record", "replay.serve", "wish.compile", "wish.verify":
+		if fs.NArg() != 2 {
+			return fmt.Errorf("%s %s requires one argument", cmd, sub)
+		}
+		r.Name = fs.Arg(1)
+	case "uia.invoke", "uia.set-value", "uia.toggle", "uia.select", "uia.remove-from-selection":
+		if r.PID == 0 && r.HWND == 0 || fs.NArg() > 2 || (fs.NArg() == 2) == (r.Selector != "") {
+			return errors.New("UIA action requires --pid or --hwnd and a node ID or --selector")
+		}
+		r.Node = graph.NodeID(fs.Arg(1))
+		if op == "uia.set-value" {
+			supplied := false
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "value" {
+					supplied = true
+				}
+			})
+			if !supplied {
+				return errors.New("set-value requires --value")
+			}
+			r.Value = marshal(text)
+		}
+	case "graph.query", "uia.query":
+		if fs.NArg() > 2 || fs.NArg() == 2 && r.Selector != "" {
+			return errors.New("supply a single selector")
+		}
+		if fs.NArg() == 2 {
+			r.Selector = fs.Arg(1)
+		}
+	default:
+		if fs.NArg() > 1 {
+			return fmt.Errorf("unexpected argument %q", fs.Arg(1))
+		}
+	}
+	return nil
+}
+
+func writeSession(ctx context.Context, op string, r session.Request) error {
+	data, err := session.Do(ctx, op, r)
+	if err != nil {
+		return err
+	}
+	return writeJSON(data)
+}
+
+func writeTrace(data json.RawMessage, format, out string, asJSON bool) error {
+	if format != "mermaid" {
+		return writeReport(out, data)
+	}
+	var recording trace.TraceSession
+	if err := json.Unmarshal(data, &recording); err != nil {
+		return err
+	}
+	graph := recording.Mermaid()
+	if out != "" {
+		if err := target.AtomicWriteFile(out, []byte(graph), 0600); err != nil {
+			return err
+		}
+		if asJSON {
+			return writeJSON(map[string]string{"file": out})
+		}
+		return nil
+	}
+	if asJSON {
+		return writeJSON(map[string]string{"mermaid": graph})
+	}
+	_, err := fmt.Println(graph)
+	return err
 }
 
 // Verification can dispatch a bus event or temporarily change live state.
@@ -581,8 +603,14 @@ func binaryFile(op, file, out, format, encoding, path, value, name string, index
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("rollback path already exists")
 		}
-		a, _ := filepath.Abs(out)
-		b, _ := filepath.Abs(path)
+		a, err := filepath.Abs(out)
+		if err != nil {
+			return err
+		}
+		b, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
 		if strings.EqualFold(a, b) {
 			return errors.New("rollback and output must differ")
 		}
@@ -593,7 +621,7 @@ func binaryFile(op, file, out, format, encoding, path, value, name string, index
 	}
 	if err := target.AtomicWriteFile(out, edited, 0600); err != nil {
 		if undo != nil {
-			_ = os.Remove(path)
+			return errors.Join(err, os.Remove(path))
 		}
 		return err
 	}

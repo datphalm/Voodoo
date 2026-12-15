@@ -159,7 +159,7 @@ func TestAccessAndAssets(t *testing.T) {
 	} {
 		request(t, s, "GET", "/api/targets", "", 403, change)
 	}
-	for _, asset := range []struct{ path, name, mime string }{{"/", "index.html", "text/html"}, {"/studio.js", "studio.js", "text/javascript"}, {"/labs.js", "labs.js", "text/javascript"}, {"/studio.css", "studio.css", "text/css"}} {
+	for _, asset := range []struct{ path, name, mime string }{{"/", "index.html", "text/html"}, {"/studio.js", "studio.js", "text/javascript"}, {"/labs.js", "labs.js", "text/javascript"}, {"/drivers.js", "drivers.js", "text/javascript"}, {"/studio.css", "studio.css", "text/css"}} {
 		h, data := request(t, s, "GET", asset.path, "", 200, noAuth)
 		local, err := os.ReadFile(asset.name)
 		if err != nil || len(local) == 0 || !bytes.Equal(data, local) || !strings.HasPrefix(h.Get("Content-Type"), asset.mime) {
@@ -188,7 +188,11 @@ func TestNoUnsafeSinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script = bytes.Join([][]byte{script, labs}, []byte("\n"))
+	drivers, err := assets.ReadFile("drivers.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script = bytes.Join([][]byte{script, labs, drivers}, []byte("\n"))
 	html, err := assets.ReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +213,7 @@ func TestNoUnsafeSinks(t *testing.T) {
 			t.Errorf("missing element %s", match[1])
 		}
 	}
-	for _, panel := range []string{"activity", "graph", "wire", "branches", "mods", "mcp", "blueprint", "trace", "shader"} {
+	for _, panel := range []string{"activity", "drivers", "graph", "wire", "branches", "mods", "mcp", "blueprint", "trace", "shader"} {
 		if !bytes.Contains(html, []byte(`data-panel="`+panel+`"`)) || !bytes.Contains(html, []byte(`id="panel-`+panel+`"`)) {
 			t.Errorf("missing panel %s", panel)
 		}
@@ -504,6 +508,38 @@ func TestLiveSidecarEvent(t *testing.T) {
 	var event Event
 	if json.Unmarshal(raw, &event) != nil || event.Target != "qa" || event.Name != "qa.selected" || string(event.Data) != `{"id":71}` {
 		t.Fatal("sidecar event changed")
+	}
+	rawSelected := bytes.Clone(raw)
+	const private = "do-not-display"
+	if err := bus.Write(ctx, websocket.MessageText, []byte(`{"type":"publish","topic":"qa.changed","data":{"id":72,"headers":{"Authorization":"do-not-display"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err = bus.Read(ctx)
+	if err != nil || json.Unmarshal(raw, &e) != nil || !bytes.Contains(e.Data, []byte(private)) {
+		t.Fatal("missing original bus payload")
+	}
+	s.Publish(Event{Kind: "bus", Name: e.Topic, Target: e.FromApp, Data: e.Data})
+	// The host can deliver reserved topics directly. Their entire payload
+	// must stay private, even strings unrelated to credential field names.
+	s.Publish(Event{Kind: "bus", Name: "vm.watch", Target: "local", Data: json.RawMessage(`{"driver":"vm","event":"vm.watch","sequence":4,"extra":"` + s.Token + `"}`)})
+	s.Publish(Event{Kind: "bus", Name: "vm.watch", Target: "local", Data: json.RawMessage(`{"driver":"vm","event":"vm.watch","sequence":5,"extra":"do-not-display"}`)})
+	replay := dial("ws"+s.URL[4:]+"/ws/events", s.Token)
+	defer replay.CloseNow()
+	if _, data, err := replay.Read(ctx); err != nil || !bytes.Equal(data, rawSelected) {
+		t.Fatal("initial event missing from replay")
+	}
+	for _, c := range []*websocket.Conn{observer, replay} {
+		for i, want := range []struct{ topic, data string }{
+			{"qa.changed", `{"headers":{"Authorization":"[redacted]"},"id":72}`},
+			{"vm.watch", `{"sequence":5,"driver":"vm","event":"vm.watch"}`},
+		} {
+			_, data, err := c.Read(ctx)
+			var got Event
+			if err != nil || json.Unmarshal(data, &got) != nil || got.Name != want.topic || got.Sequence != uint64(i+2) ||
+				string(got.Data) != want.data || bytes.Contains(data, []byte(private)) || bytes.Contains(data, []byte(s.Token)) {
+				t.Fatalf("unexpected live or replayed summary for %s", want.topic)
+			}
+		}
 	}
 }
 

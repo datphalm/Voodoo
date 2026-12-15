@@ -18,7 +18,7 @@ func TestLocalDriverRecipes(t *testing.T) {
 	isolateStateDir(t)
 	root := filepath.Join("..", "..", "examples", "drivers", "recipes")
 	files, err := filepath.Glob(filepath.Join(root, "*", "mod.toml"))
-	if err != nil || len(files) < 10 {
+	if err != nil || len(files) < 11 {
 		t.Fatalf("expected local driver recipes, got %d: %v", len(files), err)
 	}
 	for _, file := range files {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"voodoo/internal/sandbox"
 	"voodoo/internal/target"
 )
 
@@ -39,8 +40,8 @@ func TestRedactURL(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := redactURL(tc.in); got != tc.want {
-				t.Fatalf("redactURL(%q) = %q, want %q", tc.in, got, tc.want)
+			if got := sandbox.RedactURL(tc.in); got != tc.want {
+				t.Fatalf("sandbox.RedactURL(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
@@ -390,7 +391,7 @@ func TestInspectionBounds(t *testing.T) {
 	if n, s := summarizeWSFrame(2, strings.Repeat("A", 80)); n != 60 || !strings.Contains(s, "hex:"+strings.Repeat("0", 48)+"]") {
 		t.Fatal(n, s)
 	}
-	if got := redactQueryPairs("flag&%zz=bad&%74oken=private"); got != "flag&%zz=bad&%74oken=<redacted>" {
+	if got := sandbox.RedactQuery("flag&%zz=bad&%74oken=private"); got != "flag&%zz=bad&%74oken=<redacted>" {
 		t.Fatal(got)
 	}
 	h := map[string]any{"X-ignore": "none"}

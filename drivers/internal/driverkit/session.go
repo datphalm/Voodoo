@@ -38,6 +38,7 @@ type Session struct {
 	id            string
 	driver        Adapter
 	journal       sdk.Journal
+	afterUndo     func() error
 	revisions     map[graph.CellRef]uint64
 	sequence      uint64
 	subscriptions map[string]graph.Subscription
@@ -102,7 +103,29 @@ func (s *Session) Change(node, name string, apply func() (any, error), undo func
 // ChangeEvent publishes only a committed mutation. If publishing fails, a
 // caller without a receipt must not be left with an unowned pending change.
 func (s *Session) ChangeEvent(node, name, topic string, apply func() (any, error), undo func() error) (Object, error) {
+	var publish func(bool) error
+	if topic != "" {
+		publish = func(restoring bool) error {
+			if restoring {
+				return nil
+			}
+			return s.Emit(node, name, topic, Object{"changed": true})
+		}
+	}
+	return s.ChangeSet([]graph.CellRef{{Node: graph.NodeID(node), Name: name}}, apply, undo, publish)
+}
+
+// ChangeSet reserves one inverse for an atomic fixture command. All affected
+// revisions advance before an observer can receive any of its notifications.
+// The dispatcher serializes calls, including explicit rollbacks.
+func (s *Session) ChangeSet(cells []graph.CellRef, apply func() (any, error), undo func() error, publish func(restoring bool) error) (Object, error) {
+	bump := func() {
+		for _, c := range cells {
+			s.bump(string(c.Node), c.Name)
+		}
+	}
 	armed := false
+	committed := false
 	id, err := s.journal.Save(func() error {
 		if !armed {
 			return nil
@@ -110,7 +133,10 @@ func (s *Session) ChangeEvent(node, name, topic string, apply func() (any, error
 		if err := undo(); err != nil {
 			return err
 		}
-		s.bump(node, name)
+		bump()
+		if committed && publish != nil && len(s.subscriptions) != 0 {
+			s.afterUndo = func() error { return publish(true) }
+		}
 		return nil
 	})
 	if err != nil {
@@ -123,15 +149,19 @@ func (s *Session) ChangeEvent(node, name, topic string, apply func() (any, error
 		_, dropErr := s.journal.Rollback(id)
 		return nil, errors.Join(err, dropErr)
 	}
-	s.bump(node, name)
-	if topic != "" {
-		if err := s.Emit(node, name, topic, Object{"changed": true}); err != nil {
+	bump()
+	if publish != nil && len(s.subscriptions) != 0 {
+		if err := publish(false); err != nil {
 			_, restoreErr := s.journal.Rollback(id)
 			return nil, errors.Join(err, restoreErr)
 		}
 	}
+	committed = true
 	return Object{"value": result, "undoId": id}, nil
 }
+
+// Revision returns the current committed revision for event metadata.
+func (s *Session) Revision(cell graph.CellRef) uint64 { return s.revisions[cell] }
 
 // Assign is for typed fixture properties with atomic, validated setters.
 func (s *Session) Assign(node, name string, value any, get func() (any, error), set func(any) error) (Object, error) {
@@ -254,7 +284,14 @@ func (s *Session) handle(method string, p Object) (any, error) {
 	case "rollback":
 		id, ok := p["undoId"].(string)
 		if ok && len(p) == 1 {
-			return s.journal.Rollback(id)
+			result, err := s.journal.Rollback(id)
+			// A broken event pipe cannot make an already restored inverse
+			// replayable. Consume the receipt before publishing the change.
+			if publish := s.afterUndo; publish != nil {
+				s.afterUndo = nil
+				err = errors.Join(err, publish())
+			}
+			return result, err
 		}
 	case "state.subscribe", "state.unsubscribe":
 		if s.subscriptions == nil {

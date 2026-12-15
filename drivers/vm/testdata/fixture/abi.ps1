@@ -11,7 +11,7 @@ $bin = 'C:\msys64\ucrt64\bin'
 $target = Join-Path $dir "$Backend-fixture.exe"
 $source = Join-Path $PSScriptRoot "$Backend.cpp"
 $flags = @('-static-libgcc','-static-libstdc++','-Wl,-Bstatic,--whole-archive','-lwinpthread','-Wl,--no-whole-archive,-Bdynamic')
-& "$bin\g++.exe" -std=c++20 -Wall -Wextra -Werror -O2 $source -o $target @flags
+& "$bin\g++.exe" -std=c++20 -Wall -Wextra -Wshadow -Werror -O2 $source -o $target @flags
 if ($LASTEXITCODE) { throw "$Backend ABI harness compilation failed with code $LASTEXITCODE" }
 $imports = & "$bin\objdump.exe" -p $target
 if ($LASTEXITCODE) { throw "objdump failed on $target" }

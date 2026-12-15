@@ -27,7 +27,7 @@ public:
     virtual ~Transport() = default;
     virtual void send(const std::string& data) = 0;
     virtual std::string receive() = 0;
-    std::string sent, received, thumbprint;
+    std::string sent, received, thumbprint, tlsVersion;
 };
 
 std::unique_ptr<Transport> connect_tls(unsigned short port, const std::string& expected,

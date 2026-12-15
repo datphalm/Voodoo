@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -38,7 +39,16 @@ func TestDoctorReport(t *testing.T) {
 	if report.Version != target.Version || report.Go != runtime.Version() || report.Platform != runtime.GOOS+"/"+runtime.GOARCH {
 		t.Fatalf("wrong platform report: %s", data)
 	}
-	required := []string{"version", "Chromium", "CDP", "Sidecar", "WAL", "VDP android", "VDP fsclip", "VDP audio", "VDP sysmon"}
+	required := []string{"version", "Chromium", "CDP", "Sidecar", "WAL",
+		"VDP android", "VDP fsclip", "VDP audio", "VDP sysmon",
+		"VDP native", "VDP gfx", "VDP vm", "VDP net",
+		"SDK Go", "SDK Python", "SDK TypeScript", "SDK Rust", "SDK C++"}
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		required = append(required, "MSYS2 UCRT64", "OpenSSL 3", "DirectX WARP", "OpenGL", "Vulkan",
+			"JVM", "CPython 3.14", "CoreCLR", "Fixture native", "Fixture gfx", "Fixture net", "Fixture vm")
+	} else {
+		required = append(required, "Live fixtures")
+	}
 	required = append(required, map[string][]string{
 		"windows": {"UIA", "WASAPI", "DWM"},
 		"linux":   {"AT-SPI", "DWM / WASAPI"},
@@ -137,17 +147,59 @@ func TestDoctorCDP(t *testing.T) {
 
 func TestDoctorFindsDriversWithoutLaunching(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("PATH", t.TempDir())
-	name := "voodoo-driver-fsclip"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("inert fixture"), 0700); err != nil {
+	bundle := filepath.Join(t.TempDir(), "private-fixture-root")
+	sub := filepath.Join(bundle, "gfx")
+	if err := os.MkdirAll(sub, 0700); err != nil {
 		t.Fatal(err)
 	}
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	path := t.TempDir()
+	for output, src := range map[string]string{
+		filepath.Join(dir, "voodoo-driver-fsclip"+suffix):   "../voodoo-driver-fsclip",
+		filepath.Join(path, "voodoo-driver-android"+suffix): "../voodoo-driver-android",
+		filepath.Join(sub, "voodoo-driver-gfx"+suffix):      "../../drivers/gfx",
+		filepath.Join(bundle, "voodoo-driver-vm"+suffix):    "../../drivers/vm",
+	} {
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", output, src)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", src, err, b)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(path, "voodoo-driver-sysmon"+suffix), []byte("inert fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", path)
+	t.Setenv("VOODOO_DRIVER_DIR", bundle)
 	for _, c := range driverChecks(dir) {
-		if (c.Name == "VDP fsclip") != (c.Status == "ok") {
+		want := map[string]string{"VDP fsclip": "ok", "VDP android": "ok", "VDP gfx": "ok", "VDP vm": "ok",
+			"VDP audio": "idle", "VDP sysmon": "warn", "VDP native": "idle", "VDP net": "idle"}[c.Name]
+		if c.Status != want || strings.Contains(c.Detail+c.Fix, "private-fixture-root") {
 			t.Fatal(c)
+		}
+	}
+	if err := os.Rename(filepath.Join(dir, "voodoo-driver-fsclip"+suffix), filepath.Join(dir, "voodoo-driver-audio"+suffix)); err != nil {
+		t.Fatal(err)
+	}
+	if c := driverCheck(dir, "audio", false); c.Status != "warn" {
+		t.Fatalf("accepted a renamed driver: %+v", c)
+	}
+	if err := os.Rename(filepath.Join(sub, "voodoo-driver-gfx"+suffix), filepath.Join(dir, "voodoo-driver-gfx"+suffix)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VOODOO_DRIVER_DIR", t.TempDir())
+	if c := driverCheck(dir, "gfx", true); c.Status != "idle" {
+		t.Fatalf("silently fell back from empty bundle: %+v", c)
+	}
+	t.Setenv("VOODOO_DRIVER_DIR", "relative")
+	if c := driverCheck(dir, "gfx", true); c.Status != "warn" {
+		t.Fatalf("accepted relative bundle: %+v", c)
+	}
+	for _, c := range sdkChecks() {
+		if c.Status != "idle" || c.Fix == "" {
+			t.Fatalf("missing optional SDK tool: %+v", c)
 		}
 	}
 }

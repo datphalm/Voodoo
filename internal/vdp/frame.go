@@ -40,6 +40,25 @@ func (f Frame) validate() error {
 	return nil
 }
 
+// Decode the method directly from the strict decoder. Absence is allowed for
+// replies, but a present method must always be a nonempty string.
+type wireMethod string
+
+func (m *wireMethod) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	tok, err := d.ReadToken()
+	if err != nil {
+		return err
+	}
+	if tok.Kind() != '"' {
+		return errFrame
+	}
+	*m = wireMethod(tok.String())
+	if *m == "" {
+		return errFrame
+	}
+	return nil
+}
+
 // DecodeFrame accepts one complete UTF-8 JSON object without its size prefix.
 // Use the strict decoder for duplicate keys (including nested parameters),
 // exact field names, Unicode validity and the single-value requirement.
@@ -47,20 +66,18 @@ func DecodeFrame(data []byte) (Frame, error) {
 	if len(data) == 0 || len(data) > MaxFrameBytes {
 		return Frame{}, errFrame
 	}
-	// Preserve presence separately. A null or empty method must not turn a
-	// request into a response, nor can error:null stand in for an absent error.
+	// Preserve error presence separately so error:null cannot stand in
+	// for an absent error.
 	var wire struct {
 		Frame
-		Method json.RawMessage `json:"method"`
+		Method wireMethod      `json:"method"`
 		Error  json.RawMessage `json:"error"`
 	}
 	if decode(data, &wire) != nil {
 		return Frame{}, errFrame
 	}
 	f := wire.Frame
-	if wire.Method != nil && (json.Unmarshal(wire.Method, &f.Method) != nil || f.Method == "") {
-		return Frame{}, errFrame
-	}
+	f.Method = string(wire.Method)
 	if wire.Error != nil {
 		var rpc struct {
 			Code    *int            `json:"code"`
@@ -123,9 +140,14 @@ func WriteFrame(w io.Writer, f Frame) error {
 	}
 	// IDs are bounded raw JSON. HTML escaping could expand a valid ID
 	// beyond the wire limit and make the reply unreadable by its sender.
-	var buf bytes.Buffer
-	buf.Write([]byte{0, 0, 0, 0})
-	if err := jsonv2.MarshalWrite(&buf, &f, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false),
+	// Reserve the prefix, common envelope and payload together. jsontext
+	// keeps a quarter of the written length available in a bytes.Buffer.
+	size := 56 + len(f.ID) + len(f.Method) + len(f.Params) + len(f.Result)
+	if f.Error != nil {
+		size += len(f.Error.Message) + len(f.Error.Data) + 32
+	}
+	buf := bytes.NewBuffer(make([]byte, 4, size+size/4))
+	if err := jsonv2.MarshalWrite(buf, &f, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false),
 		jsontext.EscapeForJS(false), jsontext.PreserveRawStrings(true),
 		jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false)); err != nil {
 		return err

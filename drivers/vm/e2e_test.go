@@ -367,8 +367,12 @@ func (s *vmTest) checkABI(nodes map[graph.NodeID]graph.Node, e map[string]any) {
 	fields := map[string]string{
 		"root.level": "int32", "player.score": "int32", "player.active": "bool", "component.enabled": "bool",
 		"transform.x": "float32", "transform.y": "float32", "transform.z": "float32",
+		"player.displayName": "string", "player.loadout": "int32[4]", "player.inventory": "int32[]",
+		"transform.velocity": "FVector",
 	}
 	if s.backend == "unity" {
+		fields["transform.velocity"] = "Vector3"
+		fields["rootTransform.velocity"] = "Vector3"
 		for _, axis := range []string{"x", "y", "z"} {
 			fields["rootTransform."+axis] = "float32"
 		}
@@ -536,6 +540,10 @@ func TestVME2E(t *testing.T) {
 	for _, backend := range []string{"jvm", "python", "dotnet", "unreal", "unity"} {
 		t.Run(backend, func(t *testing.T) {
 			exe := buildVMTest(t, backend)
+			t.Run("transactions", func(t *testing.T) { testVMTransactions(t, exe, backend) })
+			if backend == "unreal" || backend == "unity" {
+				t.Run("typedABI", func(t *testing.T) { testTypedABI(t, exe, backend) })
+			}
 			s := startVMTest(t, exe, backend)
 			s.exercise()
 			file := filepath.Join(filepath.Dir(exe), "mod.toml")

@@ -18,6 +18,7 @@ func driverGraph(data json.RawMessage) ([]graph.Node, error) {
 	if err := json.Unmarshal(data, &nodes); err != nil {
 		return nil, err
 	}
+	nodes = graph.PublicDriverNodes(nodes)
 	for _, n := range nodes {
 		if n.Kind != graph.VDP {
 			continue

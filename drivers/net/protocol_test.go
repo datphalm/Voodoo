@@ -11,6 +11,61 @@ import (
 	"testing"
 )
 
+func payload(protocol string, wire []byte, response bool) ([]byte, error) {
+	m, err := parseMessage(protocol, wire, response)
+	return m.body, err
+}
+
+func BenchmarkTransformRequest(b *testing.B) {
+	body := []byte(`{"name":"item","details":{"qty":42},"note":"` + strings.Repeat("x", 2048) + `"}`)
+	rules := []Rule{{"name", "item", "replacement", "both"}}
+	for _, protocol := range []string{"http", "chunked", "ws", "ws-fragmented"} {
+		b.Run(protocol, func(b *testing.B) {
+			wire, err := makeRequest(protocol, 1234, body)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(wire)))
+			for b.Loop() {
+				if _, changed, err := transformRequest(protocol, wire, rules); err != nil || !changed {
+					b.Fatalf("changed=%t, %v", changed, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTransformBufferOwnership(t *testing.T) {
+	padding := strings.Repeat("a", 2048)
+	from := []byte(`{"name":"\\","note":"` + padding + `"}`)
+	to := []byte(`{"name":"<雪>","note":"` + padding + `"}`)
+	rules := []Rule{{"name", "\\", "<雪>", "both"}}
+	for _, protocol := range []string{"http", "chunked", "ws", "ws-fragmented"} {
+		wire, err := makeRequest(protocol, 1234, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := bytes.Clone(wire)
+		var out []byte
+		n := testing.AllocsPerRun(20, func() {
+			var changed bool
+			out, changed, err = transformRequest(protocol, wire, rules)
+			if err != nil || !changed {
+				t.Fatalf("%s changed=%v, %v", protocol, changed, err)
+			}
+		})
+		if n > 32 || !bytes.Equal(wire, saved) {
+			t.Fatalf("%s used %.0f allocations or modified input", protocol, n)
+		}
+		clear(wire)
+		got, err := payload(protocol, out, false)
+		if err != nil || !bytes.Equal(got, to) {
+			t.Fatalf("%s lost independently rewritable bytes: %v", protocol, err)
+		}
+	}
+}
+
 func TestRuleScopes(t *testing.T) {
 	a, b := Rule{"name", "a", "b", "http"}, Rule{"name", "a", "c", "ws"}
 	all := Rule{"name", "a", "d", "both"}

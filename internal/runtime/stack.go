@@ -109,13 +109,21 @@ func copyMeta(m ModMeta) ModMeta {
 	return m
 }
 
-func (s *Stack) Draining(id string) bool {
+func (s *Stack) find(id string) *installed {
 	for _, m := range s.snapshot() {
 		if m.meta.ID == id {
-			return m.draining.Load()
+			return m
 		}
 	}
-	return false
+	return nil
+}
+
+// HasMod includes a draining mod until all its inverses have succeeded.
+func (s *Stack) HasMod(id string) bool { return s.find(id) != nil }
+
+func (s *Stack) Draining(id string) bool {
+	m := s.find(id)
+	return m != nil && m.draining.Load()
 }
 
 // Preflight validates a replacement before the current package loses any
@@ -303,10 +311,8 @@ func (s *Stack) start(ctx context.Context, m *installed, drivers []DriverSpec) e
 func (s *Stack) UndoMod(id string) error {
 	s.ops.Lock()
 	defer s.ops.Unlock()
-	for _, m := range s.snapshot() {
-		if m.meta.ID == id {
-			return s.remove(m)
-		}
+	if m := s.find(id); m != nil {
+		return s.remove(m)
 	}
 	return fmt.Errorf("mod %q not installed", id)
 }

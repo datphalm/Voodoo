@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/hex"
 	"errors"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	kit "voodoo/drivers/internal/driverkit"
 )
@@ -36,16 +39,60 @@ func identifier(s string) bool {
 	return true
 }
 
-// Only fixture-declared writable primitives can reach the private line
-// protocol. Canonicalize binary32 before comparing a post-GC observation.
+// Only fixture-declared writable types can reach the private line protocol.
+// Binary32, including each vector component, must round-trip after a write.
 func (f field) literal(v any) (string, bool) {
 	if !f.writable {
 		return "", false
 	}
 	switch f.kind {
+	case "string":
+		s, ok := v.(string)
+		if !ok || len(s) > 256 || !utf8.ValidString(s) {
+			return "", false
+		}
+		// One token even for an empty string, a NUL or a line break.
+		return "s" + hex.EncodeToString([]byte(s)), true
+	case "FVector", "Vector3", "int32[4]", "int32[]":
+		items, ok := v.([]any)
+		if !ok || len(items) > 32 {
+			return "", false
+		}
+		elem := "int32"
+		switch f.kind {
+		case "FVector", "Vector3":
+			if len(items) != 3 {
+				return "", false
+			}
+			elem = "float32"
+		case "int32[4]":
+			if len(items) != 4 {
+				return "", false
+			}
+		}
+		var b strings.Builder
+		b.WriteByte('[')
+		for i, item := range items {
+			text, valid := numberLiteral(elem, item)
+			if !valid {
+				return "", false
+			}
+			if i != 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(text)
+		}
+		b.WriteByte(']')
+		return b.String(), true
 	case "bool":
 		b, ok := v.(bool)
 		return strconv.FormatBool(b), ok
+	}
+	return numberLiteral(f.kind, v)
+}
+
+func numberLiteral(kind string, v any) (string, bool) {
+	switch kind {
 	case "float32":
 		x, ok := v.(float64)
 		// A shortest round-tripping decimal for MaxFloat32 is fractionally
@@ -125,8 +172,8 @@ func buildTree(reply object, backend string, managed bool) (*tree, error) {
 				}
 				cells[k] = v
 			}
-			n.Actions = []string{"lookup", "recipe.export", "recipe.apply"}
-			n.Reversible = []string{"recipe.apply"}
+			n.Actions = []string{"lookup", "recipe.export", "recipe.apply", "batch"}
+			n.Reversible = []string{"recipe.apply", "batch"}
 			if managed {
 				n.Actions = append(n.Actions, "gc")
 			}
@@ -163,7 +210,11 @@ func buildTree(reply object, backend string, managed bool) (*tree, error) {
 			}
 			f := field{key: key{n.ID, k}, path: path + "/" + k, kind: cellType(v), value: v, writable: slices.Contains(n.Writable, k)}
 			if f.writable {
-				if !managed {
+				if managed {
+					if f.kind != "int32" {
+						return nil, invalid
+					}
+				} else {
 					// The engine harness verifies the reflected offset and type against
 					// the C++ storage before admitting a member into this table.
 					f.kind, _ = types[n.ID+"."+k].(string)

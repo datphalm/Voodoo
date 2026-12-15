@@ -72,3 +72,58 @@ func BenchmarkTraceHints(b *testing.B) {
 		r.Snapshot()
 	}
 }
+
+func TestCompactTraceExport(t *testing.T) {
+	raw := json.RawMessage(`{ "quantity":9007199254740993, "label":"text" }`)
+	clean := payload(raw)
+	raw[0] = 'x'
+	if string(clean) != `{"label":"text","quantity":9007199254740993}` {
+		t.Fatalf("unexpected compact payload %s", clean)
+	}
+	for _, bad := range []string{`{"password":"sensitive"}`, `{"x":"[redacted]"}`, `{"x":1} {}`} {
+		if payload(json.RawMessage(bad)) != nil {
+			t.Errorf("retained unsafe payload %s", bad)
+		}
+	}
+	s := TraceSession{
+		Events: []TraceEvent{{ID: ^uint64(0), Source: "input", Topic: "input.click", Count: 20}},
+		Spans:  []CausalSpan{{Edges: []CausalEdge{{1, ^uint64(0), "wire"}}}},
+	}
+	want := "flowchart LR\n  e18446744073709551615[\"input · input.click ×20\"]\n  e1 -->|wire| e18446744073709551615\n"
+	if got := s.Mermaid(); got != want {
+		t.Fatalf("unexpected diagram %q", got)
+	}
+	session := busRecorder(t).Snapshot()
+	if n := testing.AllocsPerRun(20, func() { session.Mermaid() }); n > 4 {
+		t.Fatalf("diagram used %.0f allocations", n)
+	}
+}
+
+func BenchmarkTracePayload(b *testing.B) {
+	raw := json.RawMessage(`{"count":2, "items":[{"label":"First","price":3.5},{"label":"Second","price":8}]}`)
+	b.ReportAllocs()
+	for b.Loop() {
+		if payload(raw) == nil {
+			b.Fatal("lost payload")
+		}
+	}
+}
+
+func BenchmarkTraceMermaid(b *testing.B) {
+	r, err := New("bench", TraceFilter{Capacity: 96})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Close()
+	for i := range 32 {
+		at := time.Unix(int64(i), 0)
+		r.Record(TraceEvent{At: at, Source: "input", Topic: "input.click"})
+		r.Record(TraceEvent{At: at, Source: "graph", Topic: "graph.write"})
+		r.Record(TraceEvent{At: at, Source: "wire", Topic: "wire.fetch"})
+	}
+	s := r.Snapshot()
+	b.ReportAllocs()
+	for b.Loop() {
+		s.Mermaid()
+	}
+}

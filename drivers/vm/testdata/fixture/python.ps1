@@ -10,7 +10,7 @@ foreach ($file in 'python.exe','include\Python.h','python314.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $py $file))) { throw "Missing $py\$file" }
 }
 $adapter = Join-Path $dir 'python-adapter.dll'
-& "$bin\gcc.exe" -std=c17 -O2 -Wall -Wextra -Werror -shared -static-libgcc -isystem "$py\include" "$PSScriptRoot\python_adapter.c" -o $adapter
+& "$bin\gcc.exe" -std=c17 -O2 -Wall -Wextra -Wshadow -Werror -shared -static-libgcc -isystem "$py\include" "$PSScriptRoot\python_adapter.c" -o $adapter
 if ($LASTEXITCODE) { throw "CPython adapter build failed with exit code $LASTEXITCODE" }
 $info = & "$bin\objdump.exe" -p $adapter
 if ($LASTEXITCODE) { throw 'CPython adapter objdump failed' }

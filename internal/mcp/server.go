@@ -233,6 +233,20 @@ func dispatch(ctx context.Context, req rpcRequest, drv target.Driver, resolve Ap
 	}
 }
 
+// validateArguments limits each tool to the attachment fields in its schema.
+type appArgs struct {
+	App      string `json:"app"`
+	Tab      string `json:"tab"`
+	URL      string `json:"url"`
+	Port     int    `json:"port"`
+	Isolated bool   `json:"isolated"`
+	Relaunch bool   `json:"relaunch"`
+}
+
+func (a appArgs) attach() target.AttachOptions {
+	return target.AttachOptions{Tab: a.Tab, URL: a.URL, Port: a.Port, Isolated: a.Isolated, Relaunch: a.Relaunch}
+}
+
 func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, drv target.Driver, resolve AppResolver) (any, *rpcError) {
 	rawArgs = bytes.TrimSpace(rawArgs)
 	if len(rawArgs) == 0 {
@@ -244,11 +258,12 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 	}
 	var out any
 	var err error
+	var invalid string
 	switch name {
 	case "scan_fields", "verify_score", "set_score", "undo_score", "export_score_recipe", "apply_score_recipe":
-		r, invalid := session.NativeToolRequest(name, rawArgs)
-		if invalid != nil {
-			return nil, &rpcError{-32602, invalid.Error()}
+		r, parseErr := session.NativeToolRequest(name, rawArgs)
+		if parseErr != nil {
+			return nil, &rpcError{-32602, parseErr.Error()}
 		}
 		out, err = session.Do(ctx, "native.tool", r)
 	case "scan_apps":
@@ -284,37 +299,23 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			out, err = cdp.ManageIntercepts(ctx, app, a.Isolated, a.Action, a.Name)
 		}
 	case "attach_app":
-		var a struct {
-			URL      string `json:"url"`
-			Tab      string `json:"tab"`
-			App      string `json:"app"`
-			Isolated bool   `json:"isolated"`
-			Relaunch bool   `json:"relaunch"`
-			Port     int    `json:"port"`
-		}
+		var a appArgs
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
 			return nil, &rpcError{Code: -32602, Message: "attach_app requires app"}
 		}
 		var app target.App
 		if app, err = resolve(ctx, a.App); err == nil {
-			out, err = drv.Attach(ctx, app, target.AttachOptions{Tab: a.Tab, URL: a.URL,
-				Port:     a.Port,
-				Relaunch: a.Relaunch,
-				Isolated: a.Isolated,
-			})
+			out, err = drv.Attach(ctx, app, a.attach())
 		}
 
 	case "inspect_runtime":
 		var a struct {
-			Port       int      `json:"port"`
-			Tab        string   `json:"tab"`
-			App        string   `json:"app"`
+			appArgs
 			Probes     []string `json:"probes"`
 			Selector   string   `json:"selector"`
 			Depth      int      `json:"depth"`
 			DurationMs int      `json:"duration_ms"`
 			Target     string   `json:"target"`
-			Isolated   bool     `json:"isolated"`
 		}
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" {
 			return nil, &rpcError{Code: -32602, Message: "inspect_runtime requires app"}
@@ -323,7 +324,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			Selector: a.Selector,
 			Depth:    a.Depth,
 			Target:   a.Target,
-			Attach:   target.AttachOptions{Tab: a.Tab, Port: a.Port, Isolated: a.Isolated},
+			Attach:   a.attach(),
 		}
 		for _, p := range a.Probes {
 			switch strings.ToLower(strings.TrimSpace(p)) {
@@ -341,13 +342,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 				return nil, &rpcError{Code: -32602, Message: fmt.Sprintf("unknown probe %q (expected dom, globals, modules, net, console)", p)}
 			}
 		}
-		if a.DurationMs > 0 {
-			durMs := a.DurationMs
-			if durMs > maxInspectDurMs {
-				durMs = maxInspectDurMs
-			}
-			opts.Duration = time.Duration(durMs) * time.Millisecond
-		}
+		opts.Duration = time.Duration(min(a.DurationMs, maxInspectDurMs)) * time.Millisecond
 		var app target.App
 		if app, err = resolve(ctx, a.App); err == nil {
 			out, err = drv.Inspect(ctx, app, opts)
@@ -355,12 +350,9 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 
 	case "eval_in_app":
 		var a struct {
-			Port       int    `json:"port"`
-			Tab        string `json:"tab"`
-			App        string `json:"app"`
+			appArgs
 			Expression string `json:"expression"`
 			Target     string `json:"target"`
-			Isolated   bool   `json:"isolated"`
 		}
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.App) == "" || strings.TrimSpace(a.Expression) == "" {
 			return nil, &rpcError{Code: -32602, Message: "eval_in_app requires app and expression"}
@@ -370,106 +362,29 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			out, err = drv.Eval(ctx, app, target.EvalOptions{
 				Expression: a.Expression,
 				Target:     a.Target,
-				Attach:     target.AttachOptions{Tab: a.Tab, Port: a.Port, Isolated: a.Isolated},
+				Attach:     a.attach(),
 			})
 		}
 
 	case "apply_mod":
-		var a struct {
-			Port       int    `json:"port"`
-			URL        string `json:"url"`
-			Tab        string `json:"tab"`
-			App        string `json:"app"`
-			ModPath    string `json:"mod_path"`
-			Code       string `json:"code"`
-			ScriptPath string `json:"script_path"`
-			Name       string `json:"name"`
-			Isolated   bool   `json:"isolated"`
-			Relaunch   bool   `json:"relaunch"`
-			Lock       bool
-			Sidecar    bool `json:"sidecar"`
-		}
-		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil {
-			return nil, &rpcError{Code: -32602, Message: "invalid apply_mod arguments"}
-		}
-		if (a.ModPath != "" && (a.Code != "" || a.ScriptPath != "")) || (a.Code != "" && a.ScriptPath != "") {
-			return nil, &rpcError{-32602, "apply_mod requires exactly one of mod_path, code, or script_path"}
-		}
-		if strings.TrimSpace(a.App) == "local" {
-			if a.ModPath == "" || a.Tab != "" || a.URL != "" || a.Port != 0 || a.Isolated || a.Relaunch || a.Sidecar || a.Name != "" {
-				return nil, &rpcError{-32602, "local apply_mod requires a driver mod_path and optional lock"}
-			}
-			var r session.Request
-			r, err = session.LocalDriverRequest(ctx, a.ModPath, a.Lock)
-			if err == nil {
-				out, err = session.Do(ctx, "driver.apply", r)
-			}
-			break
-		}
-		if modPath := strings.TrimSpace(a.ModPath); modPath != "" {
-			out, err = modpkg.Apply(ctx, drv, resolve, modpkg.ApplyOptions{
-				Source:       modPath,
-				Lock:         a.Lock,
-				AppQuery:     strings.TrimSpace(a.App),
-				ForceSidecar: a.Sidecar,
-				Attach: target.AttachOptions{Tab: a.Tab, URL: a.URL, Port: a.Port,
-					Isolated: a.Isolated,
-					Relaunch: a.Relaunch,
-				},
-			})
-			break
-		}
-		if a.Lock {
-			return nil, &rpcError{Code: -32602, Message: "lock requires a packaged mod_path"}
-		}
-		if strings.TrimSpace(a.App) == "" {
-			return nil, &rpcError{Code: -32602, Message: "apply_mod requires app (or mod_path with explicit targets)"}
-		}
-		if strings.TrimSpace(a.ScriptPath) == "" && strings.TrimSpace(a.Code) == "" {
-			return nil, &rpcError{Code: -32602, Message: "apply_mod requires mod_path, code, or script_path"}
-		}
-		var app target.App
-		if app, err = resolve(ctx, a.App); err == nil {
-			scriptPath := strings.TrimSpace(a.ScriptPath)
-			if scriptPath == "" {
-				scriptPath, err = stageModFile(app.ID, a.Isolated, a.Name, a.Code)
-			}
-			if err == nil {
-				out, err = drv.Inject(ctx, app, target.InjectOptions{
-					ScriptPath: scriptPath,
-					Mode:       target.ModeCDP,
-					Sidecar:    a.Sidecar,
-					Attach: target.AttachOptions{Tab: a.Tab, URL: a.URL, Port: a.Port,
-						Isolated: a.Isolated,
-						Relaunch: a.Relaunch,
-					},
-				})
-			}
-		}
+		out, err, invalid = applyMod(ctx, rawArgs, drv, resolve)
 
 	case "heal_mod":
 		var a struct {
-			Port          int    `json:"port"`
-			Tab           string `json:"tab"`
+			appArgs
 			Mod           string `json:"mod"`
-			App           string `json:"app"`
-			Isolated      bool   `json:"isolated"`
-			Deep          bool
-			IncludePrompt *bool `json:"include_prompt"`
+			Deep          bool   `json:"deep"`
+			IncludePrompt *bool  `json:"include_prompt"`
 		}
 		if uErr := json.Unmarshal(rawArgs, &a); uErr != nil || strings.TrimSpace(a.Mod) == "" {
 			return nil, &rpcError{Code: -32602, Message: "heal_mod requires mod"}
 		}
-		incPrompt := true
-		if a.IncludePrompt != nil {
-			incPrompt = *a.IncludePrompt
-		}
 		out, err = modpkg.Heal(ctx, drv, resolve, modpkg.HealOptions{
 			Source:        strings.TrimSpace(a.Mod),
 			AppQuery:      strings.TrimSpace(a.App),
-			IncludePrompt: incPrompt,
+			IncludePrompt: a.IncludePrompt == nil || *a.IncludePrompt,
 			Deep:          a.Deep,
-			Attach:        target.AttachOptions{Tab: a.Tab, Port: a.Port, Isolated: a.Isolated},
+			Attach:        a.attach(),
 		})
 
 	case "rollback_mod":
@@ -502,13 +417,15 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		}
 
 	default:
-		var invalid string
 		out, err, invalid = runtimeTool(ctx, name, rawArgs)
-		if invalid != "" {
-			return nil, &rpcError{Code: -32602, Message: invalid}
-		}
 	}
+	if invalid != "" {
+		return nil, &rpcError{Code: -32602, Message: invalid}
+	}
+	return toolResult(name, out, err), nil
+}
 
+func toolResult(name string, out any, err error) callToolResult {
 	// Do not return debugger endpoints or credentials embedded in page data.
 	if err == nil {
 		switch name {
@@ -527,7 +444,7 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 		if len(message) > 1024 || message == "[redacted]" {
 			message = "details omitted. Check the target and run doctor_report"
 		}
-		return callToolResult{Content: []textContent{{Type: "text", Text: name + ": " + message}}, IsError: true}, nil
+		return callToolResult{Content: []textContent{{Type: "text", Text: name + ": " + message}}, IsError: true}
 	}
 	if len(b) > maxToolTextBytes {
 		// Keep a short preview inside a valid document, including at a
@@ -537,7 +454,67 @@ func handleToolCall(ctx context.Context, name string, rawArgs json.RawMessage, d
 			"hint": "Narrow the request or export the full result with the CLI.",
 		})
 	}
-	return callToolResult{Content: []textContent{{Type: "text", Text: string(b)}}}, nil
+	return callToolResult{Content: []textContent{{Type: "text", Text: string(b)}}}
+}
+
+func applyMod(ctx context.Context, rawArgs json.RawMessage, drv target.Driver, resolve AppResolver) (any, error, string) {
+	var a struct {
+		appArgs
+		ModPath    string `json:"mod_path"`
+		Code       string `json:"code"`
+		ScriptPath string `json:"script_path"`
+		Name       string `json:"name"`
+		Lock       bool   `json:"lock"`
+		Sidecar    bool   `json:"sidecar"`
+	}
+	if err := json.Unmarshal(rawArgs, &a); err != nil {
+		return nil, nil, "invalid apply_mod arguments"
+	}
+	if (a.ModPath != "" && (a.Code != "" || a.ScriptPath != "")) || (a.Code != "" && a.ScriptPath != "") {
+		return nil, nil, "apply_mod requires exactly one of mod_path, code, or script_path"
+	}
+	appName := strings.TrimSpace(a.App)
+	if appName == "local" {
+		if a.ModPath == "" || a.Tab != "" || a.URL != "" || a.Port != 0 || a.Isolated || a.Relaunch || a.Sidecar || a.Name != "" {
+			return nil, nil, "local apply_mod requires a driver mod_path and optional lock"
+		}
+		r, err := session.LocalDriverRequest(ctx, a.ModPath, a.Lock)
+		if err != nil {
+			return nil, err, ""
+		}
+		out, err := session.Do(ctx, "driver.apply", r)
+		return out, err, ""
+	}
+	if modPath := strings.TrimSpace(a.ModPath); modPath != "" {
+		out, err := modpkg.Apply(ctx, drv, resolve, modpkg.ApplyOptions{
+			Source: modPath, Lock: a.Lock, AppQuery: appName, ForceSidecar: a.Sidecar, Attach: a.attach(),
+		})
+		return out, err, ""
+	}
+	if a.Lock {
+		return nil, nil, "lock requires a packaged mod_path"
+	}
+	if appName == "" {
+		return nil, nil, "apply_mod requires app (or mod_path with explicit targets)"
+	}
+	scriptPath := strings.TrimSpace(a.ScriptPath)
+	if scriptPath == "" && strings.TrimSpace(a.Code) == "" {
+		return nil, nil, "apply_mod requires mod_path, code, or script_path"
+	}
+	app, err := resolve(ctx, a.App)
+	if err != nil {
+		return nil, err, ""
+	}
+	if scriptPath == "" {
+		scriptPath, err = stageModFile(app.ID, a.Isolated, a.Name, a.Code)
+		if err != nil {
+			return nil, err, ""
+		}
+	}
+	out, err := drv.Inject(ctx, app, target.InjectOptions{
+		ScriptPath: scriptPath, Mode: target.ModeCDP, Sidecar: a.Sidecar, Attach: a.attach(),
+	})
+	return out, err, ""
 }
 
 func stageModFile(appID string, isolated bool, name, code string) (string, error) {

@@ -1,6 +1,42 @@
 "use strict";
 
 const release = "https://github.com/datphalm/Voodoo/releases/latest/download/";
+const fixtures = {
+  "gfx-dx12": "DirectX 12, WARP and d3dcompiler_47.dll. The renderer waits for the GPU fence and reads the offscreen texture.",
+  "gfx-dx11": "DirectX 11 and WARP. The renderer copies the frame to a staging texture before presenting it.",
+  "gfx-opengl": "OpenGL 3.3 with a WGL core context. The renderer swaps fragment programs and reads back the framebuffer.",
+  "gfx-vulkan": "Vulkan device and glslc. The offscreen renderer uses a process-local layer and reads the image back after each change.",
+  "vm-jvm": "JDK 17 with JAVA_HOME set. A startup agent locates the fixture’s Player instance and checks its identity through JNI.",
+  "vm-python": "64-bit CPython 3.14 with development headers. The fixture accesses a live Player attribute while holding the GIL.",
+  "vm-dotnet": "CoreCLR 8 or 10 and the .NET Framework 4 x64 C# compiler. The fixture reads and writes the field through reflection.",
+  "vm-unreal": "A self-built C++ fixture checks a reduced Unreal property layout. It works only with the declared test objects.",
+  "vm-unity": "A self-built C++ fixture mirrors writes across reduced Mono and IL2CPP layouts. It works only with the declared test objects.",
+  native: "The self-built native fixture changes one declared score field. The driver owns the child until replay finishes.",
+  net: "UCRT64 OpenSSL 3 development files. The recipe changes four pinned TLS echoes over HTTP/1.1 and WebSockets on 127.0.0.1. Undo applies to future messages."
+};
+
+function replay(key) {
+  if (!Object.hasOwn(fixtures, key)) throw new RangeError("Unknown fixture");
+  const [driver, backend] = key.split("-");
+  const build = "& ./drivers/" + driver + "/build.ps1" + (backend ? " -Backend " + backend : "");
+  const run = "go run -mod=readonly ./examples/drivers/demo -replay " + key.replace("-", " ");
+  const measurement = driver === "gfx" ? "Pixel · red → green → red"
+    : driver === "net" ? "Echo · hello → hello from VDP → hello"
+    : "Score · 100 → 325 → 100";
+  return {command: build + "\n" + run, measurement, requirement: fixtures[key]};
+}
+
+function recipes() {
+  const list = byId("fixture");
+  function update() {
+    const {command, measurement, requirement} = replay(list.value);
+    byId("recipe").textContent = command;
+    byId("measurement").textContent = measurement;
+    byId("requirement").textContent = requirement;
+  }
+  list.onchange = update;
+  update();
+}
 const flows = {
   wish: [
     ["Pick one event", "Download the sample Causal Trace into an empty directory. Event 1 has a matching hint for a local bus publication.", 'demo.ready    {"count":1}'],
@@ -180,9 +216,10 @@ function copies() {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = {setup, flows};
+  module.exports = {setup, flows, replay};
 } else {
   installer();
+  recipes();
   walkthrough();
   surface();
   chart();

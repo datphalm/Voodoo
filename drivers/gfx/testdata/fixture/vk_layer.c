@@ -63,6 +63,12 @@ __declspec(dllexport) int fixtureLayerStats(FixtureStats *out, size_t size) {
     return 1;
 }
 
+static void reset_chain(void) {
+    if (chain.request) CloseHandle(chain.request);
+    if (chain.response) CloseHandle(chain.response);
+    memset(&chain, 0, sizeof(chain));
+}
+
 static VkResult VKAPI_CALL create_instance(const VkInstanceCreateInfo *info,
         const VkAllocationCallbacks *allocator, VkInstance *out) {
     if (chain.instance || !info->pApplicationInfo ||
@@ -70,34 +76,37 @@ static VkResult VKAPI_CALL create_instance(const VkInstanceCreateInfo *info,
         (strcmp(info->pApplicationInfo->pApplicationName, FIXTURE_APP) &&
          (strcmp(info->pApplicationInfo->pApplicationName, "PalettePreview") || !preview_init())))
         return VK_ERROR_INITIALIZATION_FAILED;
+    // Once preview_init accepts the pipes, the layer owns them even if
+    // creation fails and the loader never calls destroy_instance.
+    VkResult result = VK_ERROR_INITIALIZATION_FAILED;
     VkLayerInstanceCreateInfo *link = (VkLayerInstanceCreateInfo *)info->pNext;
     while (link && (link->sType != VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO ||
                     link->function != VK_LAYER_LINK_INFO))
         link = (VkLayerInstanceCreateInfo *)link->pNext;
-    if (!link || !link->u.pLayerInfo)
-        return VK_ERROR_INITIALIZATION_FAILED;
+    if (!link || !link->u.pLayerInfo || !link->u.pLayerInfo->pfnNextGetInstanceProcAddr)
+        goto failed;
     VkLayerInstanceLink *next = link->u.pLayerInfo;
     chain.gipa = next->pfnNextGetInstanceProcAddr;
     chain.phys = next->pfnNextGetPhysicalDeviceProcAddr;
     link->u.pLayerInfo = next->pNext;
     PFN_vkCreateInstance create = (PFN_vkCreateInstance)
         chain.gipa(VK_NULL_HANDLE, "vkCreateInstance");
-    if (!create) return VK_ERROR_INITIALIZATION_FAILED;
-    VkResult result = create(info, allocator, out);
-    if (result == VK_SUCCESS) {
-        chain.instance = *out;
-        chain.destroy_instance = (PFN_vkDestroyInstance)
-            chain.gipa(*out, "vkDestroyInstance");
-    }
+    if (!create) goto failed;
+    result = create(info, allocator, out);
+    if (result != VK_SUCCESS) goto failed;
+    chain.instance = *out;
+    chain.destroy_instance = (PFN_vkDestroyInstance)
+        chain.gipa(*out, "vkDestroyInstance");
+    return result;
+failed:
+    reset_chain();
     return result;
 }
 
 static void VKAPI_CALL destroy_instance(VkInstance instance,
         const VkAllocationCallbacks *allocator) {
     chain.destroy_instance(instance, allocator);
-    if (chain.request) CloseHandle(chain.request);
-    if (chain.response) CloseHandle(chain.response);
-    memset(&chain, 0, sizeof(chain));
+    reset_chain();
 }
 
 static VkResult VKAPI_CALL create_device(VkPhysicalDevice gpu,

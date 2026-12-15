@@ -10,6 +10,17 @@ import (
 	"voodoo/internal/filepin"
 )
 
+// CheckLocalDriver tests the same bundle components as recipe startup, without
+// starting a process. It grants no authority to a later launch, which re-pins
+// everything independently.
+func CheckLocalDriver(id, backend string) error {
+	_, release, err := trustedDriver(id, backend)
+	if err == nil {
+		release()
+	}
+	return err
+}
+
 // trustedDriver resolves a fixed provider name in a host-selected bundle.
 // Hold non-delete-sharing handles on every component through startup. Open
 // reparse points themselves so junctions cannot redirect the trust root.
@@ -67,7 +78,7 @@ func pinDriverFixtures(root, backend string, pin func(string, bool) error) error
 	// backend builds and transient test trees sharing the installation.
 	var files []string
 	switch backend {
-	case "native", "dx11", "opengl", "unity", "unreal":
+	case "native", "dx11", "dx12", "opengl", "unity", "unreal":
 		files = []string{backend + "-fixture.exe"}
 	case "vulkan":
 		files = []string{"vulkan-fixture.exe", "VK_LAYER_VOODOO_live.dll", "VK_LAYER_VOODOO_live.json", "vk.vert.spv", "vk.frag.spv"}

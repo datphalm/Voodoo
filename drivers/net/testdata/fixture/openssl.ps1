@@ -16,7 +16,7 @@ foreach ($dep in 'libssl-3-x64.dll','libcrypto-3-x64.dll') {
 # Resolve SSL_read/write from the same dynamic OpenSSL instance as SSL_connect.
 # Keep the MinGW language and pthread runtimes statically linked.
 $flags = @('-static-libgcc','-static-libstdc++','-Wl,-Bstatic,--whole-archive','-lwinpthread','-Wl,--no-whole-archive,-Bdynamic')
-& "$bin\g++.exe" -std=c++20 -O2 -Wall -Wextra -Werror "$PSScriptRoot\openssl.cpp" "$PSScriptRoot\client.cpp" -o $exe @flags '-lssl' '-lcrypto' '-lws2_32'
+& "$bin\g++.exe" -std=c++20 -O2 -Wall -Wextra -Wshadow -Werror "$PSScriptRoot\openssl.cpp" "$PSScriptRoot\client.cpp" -o $exe @flags '-lssl' '-lcrypto' '-lws2_32'
 if ($LASTEXITCODE) { throw "OpenSSL client build failed ($LASTEXITCODE)" }
 $info = & "$bin\objdump.exe" -p $exe
 if ($LASTEXITCODE) { throw 'OpenSSL client objdump failed' }

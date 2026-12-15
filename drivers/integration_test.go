@@ -110,7 +110,7 @@ func subscribe(t *testing.T, sc *sidecar.Server) func(string, uint64) {
 	defer cancel()
 	header := make(http.Header)
 	header.Set("X-Voodoo-Token", info.Token)
-	topics := []string{"native.rollback", "net.trace", "gfx.swap", "vm.mutate"}
+	topics := []string{"native.rollback", "net.trace", "gfx.swap", "vm.mutate", "vm.watch"}
 	var peers []*websocket.Conn
 	for _, suffix := range []string{"", "?driverEvents=1"} {
 		bus, _, err := websocket.Dial(ctx, info.WSURL+"/ws/bus"+suffix, &websocket.DialOptions{HTTPHeader: header})
@@ -400,8 +400,9 @@ func TestIsolatedHost(t *testing.T) {
 		switch edit.node {
 		case "vm/player":
 			expectBus("vm.mutate", 1)
+			expectBus("vm.watch", 2)
 		case "gfx/pipeline":
-			expectBus("gfx.swap", 2)
+			expectBus("gfx.swap", 3)
 		}
 		req := session.Request{Node: edit.node, Name: edit.name, Expected: &old.Revision, Value: old.Value}
 		if _, err := sidecar.Call(t.Context(), &info, "graph.write", req); err == nil {
@@ -424,7 +425,7 @@ func TestIsolatedHost(t *testing.T) {
 	if !fault.Recovered || !fault.BytesRestored || string(read(nodes["native"], "value").Value) != "42" {
 		t.Fatal("failed live recovery")
 	}
-	expectBus("native.rollback", 3)
+	expectBus("native.rollback", 4)
 	// Leave a scaled clock and paused sampler on the undo stack alongside
 	// the live code edit. This is the same session that the CLI will close.
 	run("", "graph", "write", "native/fixture", "scale", "--expected", "0", "--value", "4", "--json")
@@ -456,7 +457,7 @@ func TestIsolatedHost(t *testing.T) {
 		if !r.Changed || r.Sent != "{\"message\":\"world\"}" || r.Sent != r.Received {
 			t.Fatal("transform mismatch")
 		}
-		expectBus("net.trace", uint64(4+i))
+		expectBus("net.trace", uint64(5+i))
 	}
 	// Save the actual CLI responses before releasing every session. No
 	// executable or argument is taken from the serialized manifest.
@@ -513,6 +514,7 @@ func TestIsolatedHost(t *testing.T) {
 			expectBus("gfx.swap", 1)
 		case "vm":
 			expectBus("vm.mutate", 2)
+			expectBus("vm.watch", 3)
 		}
 	}
 	if string(read(nodes["native"], "score").Value) != "301" || string(read("vm/player", "score").Value) != "302" ||
@@ -529,7 +531,7 @@ func TestIsolatedHost(t *testing.T) {
 	}
 	// 'undo local' destroys the old workspace. The bus socket survives, but
 	// the sequence belongs to the newly created workspace.
-	expectBus("net.trace", 3)
+	expectBus("net.trace", 4)
 	run("", "undo", "local", "--json")
 	checkProviders(t, call("vdp.list", session.Request{}), nil)
 	driverClaims(t, 0)

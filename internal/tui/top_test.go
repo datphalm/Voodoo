@@ -36,6 +36,12 @@ func TestOnceAndRedirect(t *testing.T) {
 		calls++
 		s := sample()
 		s.Targets[0].ID += "\x1b]52;c;\a\x9b\r\n"
+		s.Targets[1].Drivers = append(s.Targets[1].Drivers, "gfx", "native", "net", "vm")
+		s.Targets[1].DriverMods = []DriverMod{
+			{Driver: "gfx", Backend: "dx12", Mod: "gfx-dx12"},
+			{Driver: "native", Backend: "native", Mod: "native"},
+			{Driver: "vm", Backend: "unreal", Mod: "vm-unreal"},
+		}
 		s.Events[0].Data = []byte("private payload")
 		return s, nil
 	}}
@@ -58,6 +64,9 @@ func TestOnceAndRedirect(t *testing.T) {
 	}
 	if calls != 2 || !bytes.Equal(got, buf.Bytes()) {
 		t.Fatalf("once and redirect differ, calls=%d", calls)
+	}
+	if !bytes.Contains(got, []byte("gfx/dx12, native, net, vm/unreal")) {
+		t.Fatalf("missing driver backends in %q", got)
 	}
 	for _, want := range []string{"VOODOO", "1.5ms latency", "32 handles", "8 goroutines", "TARGETS / VDP", "chrome:isolated", "PID 103", "audio, sysmon", "WATCH", "waiting", "port closed", "MOD STACK", "shader", "BUS", "volume.changed", "audio/1.volume", "15 B"} {
 		if !strings.Contains(buf.String(), want) {

@@ -36,7 +36,7 @@ func (c hostCLI) checkWish(t *testing.T) {
 	jvm, python := compile("jvm"), compile("python")
 	c.reject(t, "wish", "verify", jvm)
 	driverClaims(t, 0)
-	path := filepath.Join(filepath.Dir(c.path), "vm", "voodoo-driver-vm.exe")
+	path := filepath.Join(os.Getenv("VOODOO_DRIVER_DIR"), "vm", "voodoo-driver-vm.exe")
 	c.command(t, "", true, "vdp", "connect", "--command", path, "--json", "--", "-backend", "jvm")
 	waitDriver := pin(t, uint32(driverClaims(t, 1)[0].PID))
 	waitVM := pin(t, parse[uint32](t, c.read(t, "vm/root", "pid")))

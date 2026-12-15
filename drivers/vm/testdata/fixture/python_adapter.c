@@ -50,40 +50,55 @@ typedef struct {
     int gil_before, gil_during, gil_after;
 } Observation;
 
-// op=0 reads both properties, 1 changes module.level, 2 changes player.score.
+// Bit 0 writes module.level, bit 1 writes player.score. Keep the GIL for the
+// entire change, readback and any necessary reverse-order compensation.
 // No path, module name, object address or target process comes from the driver.
-__declspec(dllexport) int fixture_state(int op, int32_t requested, Observation *out) {
+__declspec(dllexport) int fixture_state(int mask, int32_t level, int32_t score, Observation *out) {
     PythonAPI api;
-    if (op < 0 || op > 2 || !out || !resolve(&api)) return -1;
+    if (mask < 0 || mask > 3 || !out || !resolve(&api)) return -1;
     out->gil_before = api.call_PyGILState_Check();
     PyGILState_STATE state = api.call_PyGILState_Ensure();
     out->gil_during = api.call_PyGILState_Check();
     int status = -2;
-    PyObject *player = NULL, *prior = NULL, *value = NULL;
+    PyObject *player = NULL, *prior[2] = {NULL, NULL}, *value[2] = {NULL, NULL};
     if (!out->gil_during) goto done;
     PyObject *module = api.call_PyImport_AddModule("__main__"); // borrowed
     if (!module) goto done;
     player = api.call_PyObject_GetAttrString(module, "player");
     if (!player) goto done;
-    PyObject *owner = op == 1 ? module : player;
-    const char *name = op == 1 ? "level" : "score";
-    if (op) {
-        prior = api.call_PyObject_GetAttrString(owner, name);
-        if (!prior) goto done;
-        value = api.call_PyLong_FromLong(requested);
-        if (!value || api.call_PyObject_SetAttrString(owner, name, value)) goto done;
+    PyObject *owners[] = {module, player};
+    const char *names[] = {"level", "score"};
+    const int32_t requested[] = {level, score};
+    for (int i = 0; i < 2; ++i) {
+        if (!(mask & (1 << i))) continue;
+        prior[i] = api.call_PyObject_GetAttrString(owners[i], names[i]);
+        if (!prior[i]) goto done;
+        value[i] = api.call_PyLong_FromLong(requested[i]);
+        if (!value[i]) goto done;
+    }
+    int attempted = 0;
+    for (int i = 0; i < 2; ++i) {
+        if (!value[i]) continue;
+        attempted = i + 1;
+        if (api.call_PyObject_SetAttrString(owners[i], names[i], value[i])) goto undo;
     }
     if (read_number(&api, module, "level", &out->level) &&
         read_number(&api, player, "score", &out->score) &&
-        (!op || (op == 1 ? out->level : out->score) == requested)) {
+        (!(mask & 1) || out->level == level) && (!(mask & 2) || out->score == score)) {
         status = 0;
-    } else if (op) {
+        goto done;
+    }
+undo:
+    for (int i = attempted - 1; i >= 0; --i) {
+        if (!prior[i]) continue;
         api.call_PyErr_Clear();
-        if (api.call_PyObject_SetAttrString(owner, name, prior)) status = -3;
+        if (api.call_PyObject_SetAttrString(owners[i], names[i], prior[i])) status = -3;
     }
 done:
-    if (value) api.call_Py_DecRef(value);
-    if (prior) api.call_Py_DecRef(prior);
+    for (int i = 0; i < 2; ++i) {
+        if (value[i]) api.call_Py_DecRef(value[i]);
+        if (prior[i]) api.call_Py_DecRef(prior[i]);
+    }
     if (player) api.call_Py_DecRef(player);
     if (api.call_PyErr_Occurred()) api.call_PyErr_Clear();
     api.call_PyGILState_Release(state);

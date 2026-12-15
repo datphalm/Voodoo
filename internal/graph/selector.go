@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -32,13 +33,22 @@ func filter(nodes []Node, s Selector, groups [][]step) []Node {
 	if len(groups) == 0 && s.Provider == "" && s.Kind == "" && len(s.Attributes) == 0 {
 		return nodes
 	}
-	if len(groups) == 1 && len(groups[0]) == 1 {
-		term := groups[0][0]
-		out := make([]Node, 0, min(len(nodes), 32))
+	if len(groups) == 0 || len(groups) == 1 && len(groups[0]) == 1 {
+		var term step
+		if len(groups) != 0 {
+			term = groups[0][0]
+		}
+		// Collect small indices instead of growing an array of large Nodes.
+		// Only the returned matches need storage beyond this call.
+		hits := make([]int, 0, 64)
 		for i := range nodes {
 			if term.matches(&nodes[i]) && matchesSelector(&nodes[i], s) {
-				out = append(out, nodes[i])
+				hits = append(hits, i)
 			}
+		}
+		out := make([]Node, len(hits))
+		for j, i := range hits {
+			out[j] = nodes[i]
 		}
 		return out
 	}
@@ -76,13 +86,14 @@ func filter(nodes []Node, s Selector, groups [][]step) []Node {
 			maps.Copy(selected, prev)
 		}
 	}
-	if len(groups) > 0 && len(selected) == 0 {
+	if len(selected) == 0 {
 		return []Node{}
 	}
-	out := make([]Node, 0, min(len(nodes), 16))
-	for _, n := range nodes {
-		if (selected == nil || selected[n.ID]) && matchesSelector(&n, s) {
-			out = append(out, n)
+	// Provider and attribute filters can still discard every selected ID.
+	out := make([]Node, 0, min(len(selected), 16))
+	for i := range nodes {
+		if selected[nodes[i].ID] && matchesSelector(&nodes[i], s) {
+			out = append(out, nodes[i])
 		}
 	}
 	return out
@@ -130,35 +141,31 @@ func matchesSelector(n *Node, s Selector) bool {
 	return true
 }
 
-func attr(n *Node, key string) (string, bool) {
-	switch key {
+// Test raw attributes at the point of conversion so temporary strings never
+// escape the comparison. Escaped JSON still takes the full decoder path.
+func (p predicate) matches(n *Node) bool {
+	switch p.key {
 	case "name":
-		return n.Name, true
+		return p.test(n.Name)
 	case "role":
-		return n.Role, true
+		return p.test(n.Role)
 	case "provider":
-		return n.Provider, true
+		return p.test(n.Provider)
 	case "kind":
-		return string(n.Kind), true
+		return p.test(string(n.Kind))
 	}
-	b, ok := n.Attributes[key]
+	b, ok := n.Attributes[p.key]
 	if !ok {
-		if key == "id" {
-			return string(n.ID), true
-		}
-		return "", false
+		return p.key == "id" && p.test(string(n.ID))
 	}
 	if len(b) > 0 && b[0] == '"' {
 		if len(b) >= 2 && b[len(b)-1] == '"' && plainJSONString(b[1:len(b)-1]) {
-			return string(b[1 : len(b)-1]), true
+			return p.test(string(b[1 : len(b)-1]))
 		}
 		var val string
-		if json.Unmarshal(b, &val) != nil {
-			return "", false
-		}
-		return val, true
+		return json.Unmarshal(b, &val) == nil && p.test(val)
 	}
-	return string(b), true
+	return p.test(string(b))
 }
 
 func plainJSONString(b []byte) bool {
@@ -175,39 +182,49 @@ func (t step) matches(n *Node) bool {
 		if len(n.Attributes) == 0 {
 			return false
 		}
-		tag, _ := attr(n, "tag")
-		if !strings.EqualFold(t.role, tag) {
+		tag := predicate{"tag", "fold", t.role}
+		if !tag.matches(n) {
 			return false
 		}
 	}
 	for _, p := range t.attrs {
-		value, ok := attr(n, p.key)
-		if !ok {
-			return false
-		}
-		switch p.op {
-		case "=":
-			ok = value == p.value
-		case "^=":
-			ok = strings.HasPrefix(value, p.value)
-		case "$=":
-			ok = strings.HasSuffix(value, p.value)
-		case "*=":
-			ok = strings.Contains(value, p.value)
-		case "~=":
-			ok = false
-			for word := range strings.FieldsSeq(value) {
-				if word == p.value {
-					ok = true
-					break
-				}
-			}
-		}
-		if !ok {
+		if !p.matches(n) {
 			return false
 		}
 	}
 	return true
+}
+
+func (p predicate) test(value string) bool {
+	switch p.op {
+	case "":
+		return true
+	case "fold":
+		return strings.EqualFold(value, p.value)
+	case "=":
+		return value == p.value
+	case "^=":
+		return strings.HasPrefix(value, p.value)
+	case "$=":
+		return strings.HasSuffix(value, p.value)
+	case "*=":
+		return strings.Contains(value, p.value)
+	case "~=":
+		// Keep the input local. Passing a temporary string through an
+		// iterator makes it escape for every node tested.
+		start := 0
+		for i, r := range value {
+			if !unicode.IsSpace(r) {
+				continue
+			}
+			if start < i && value[start:i] == p.value {
+				return true
+			}
+			start = i + utf8.RuneLen(r)
+		}
+		return start < len(value) && value[start:] == p.value
+	}
+	return false
 }
 
 func identifier(s string) (string, string) {

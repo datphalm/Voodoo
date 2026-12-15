@@ -50,6 +50,11 @@ func (d *vmDriver) launch() error {
 	if err != nil {
 		return err
 	}
+	return d.launchFixture(dir)
+}
+
+func (d *vmDriver) launchFixture(dir string) error {
+	var err error
 	var cmd *exec.Cmd
 	switch d.backend {
 	case "jvm":
@@ -125,15 +130,21 @@ func (d *vmDriver) inspect(line string) (*tree, error) {
 		return nil, err
 	}
 	if reply["pid"] != float64(d.child.PID()) {
-		return nil, errors.New("fixture identity changed")
+		return nil, errors.Join(errors.New("fixture identity changed"), d.child.Close())
 	}
 	if d.target.Enabled() {
 		evidence, _ := reply["evidence"].(object)
 		if evidence["launch"] != true {
-			return nil, errors.New("missing external VM launch evidence")
+			return nil, errors.Join(errors.New("missing external VM launch evidence"), d.child.Close())
 		}
 	}
-	return buildTree(reply, d.backend, d.managed())
+	t, err := buildTree(reply, d.backend, d.managed())
+	if err != nil {
+		// A malformed postimage leaves the effect of a setter unknown.
+		// Closing the private pipe triggers the fixture's cleanup.
+		return nil, errors.Join(err, d.child.Close())
+	}
+	return t, nil
 }
 
 func (d *vmDriver) Snapshot() ([]kit.Node, error) {
@@ -163,51 +174,13 @@ func (d *vmDriver) Write(s *kit.Session, node, name string, v any) (object, erro
 	return d.change(s, f, v)
 }
 
-// Resolve again at every operation, including rollback after a collection.
-// No receipt contains a native pointer, JNI reference, or GC address.
-func (d *vmDriver) change(s *kit.Session, f field, v any) (object, error) {
-	desired, ok := f.literal(v)
-	if !ok {
-		return nil, sdk.Invalid
-	}
-	prior, ok := f.literal(f.value)
-	if !ok {
-		return nil, errors.New("invalid fixture preimage")
-	}
-	set := func(text string) (any, error) {
-		t, err := d.inspect("set " + f.node + " " + f.name + " " + text)
-		if err != nil {
-			return nil, err
-		}
-		actual := t.fields[f.key]
-		observed, ok := actual.literal(actual.value)
-		if !ok || actual.path != f.path || observed != text {
-			return nil, errors.New("VM field readback mismatch")
-		}
-		return actual.value, nil
-	}
-	return s.ChangeEvent(f.node, f.name, "vm.mutate", func() (any, error) {
-		return set(desired)
-	}, func() error {
-		t, err := d.inspect("status")
-		if err != nil {
-			return err
-		}
-		current := t.fields[f.key]
-		actual, ok := current.literal(current.value)
-		if !ok || current.path != f.path || actual != desired {
-			return errors.New("VM field changed outside receipt")
-		}
-		_, err = set(prior)
-		return err
-	})
-}
-
 func (d *vmDriver) Invoke(s *kit.Session, node, name string, args object) (object, error) {
 	if node != "root" {
 		return nil, sdk.Invalid
 	}
 	switch name {
+	case "batch":
+		return d.batch(s, args)
 	case "gc":
 		if !d.managed() || len(args) != 0 {
 			return nil, sdk.Invalid

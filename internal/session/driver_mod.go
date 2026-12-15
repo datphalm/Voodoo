@@ -81,6 +81,13 @@ func (w *workspace) startLocalDriver(ctx context.Context, mod *driverMod, handle
 	if err := w.registerDriver(ctx, c, false); err != nil {
 		return nil, err
 	}
+	receipt, err := w.invokeLocalDriver(ctx, mod, a)
+	if receipt == "" {
+		// Without a receipt there is no inverse to retry. Disconnect waits
+		// for the owned process and its WAL release even if EOF arrived
+		// before c.Done. A close error must not install a draining hook.
+		return nil, errors.Join(err, w.disconnect(mod.provider))
+	}
 	mod.client = c
 	if w.driverMods == nil {
 		w.driverMods = make(map[string]*driverMod)
@@ -89,7 +96,6 @@ func (w *workspace) startLocalDriver(ctx context.Context, mod *driverMod, handle
 	if mod.provider == "native" {
 		w.scanner = nativeScanner{client: c, readOnly: true}
 	}
-	var receipt string
 	undo := func(shutdown context.Context) error {
 		if w.vdp[mod.provider] != c {
 			// A previous close completed but reported a process error.
@@ -106,20 +112,21 @@ func (w *workspace) startLocalDriver(ctx context.Context, mod *driverMod, handle
 			return nil
 		default:
 		}
-		if receipt != "" {
-			if err := w.graph.Rollback(shutdown, receipt); err != nil {
-				return err
-			}
+		if err := w.graph.Rollback(shutdown, receipt); err != nil {
+			return err
 		}
 		delete(w.driverMods, handle)
 		return w.disconnect(mod.provider)
 	}
+	return undo, err
+}
 
+func (w *workspace) invokeLocalDriver(ctx context.Context, mod *driverMod, a graph.Action) (string, error) {
 	// Snapshot the exact provider before mutation. A stale or incompatible
 	// installation may speak VDP v1 yet lack this backend or a reversible rule.
 	nodes, err := w.graph.Query(ctx, graph.Selector{Provider: mod.provider, Kind: graph.VDP})
 	if err != nil {
-		return undo, err
+		return "", err
 	}
 	if !slices.ContainsFunc(nodes, func(n graph.Node) bool {
 		if n.ID != a.Node || !slices.ContainsFunc(n.Actions, func(action graph.ActionSpec) bool {
@@ -131,12 +138,11 @@ func (w *workspace) startLocalDriver(ctx context.Context, mod *driverMod, handle
 			return cell.Name == "backend" && string(cell.Value) == string(raw(mod.backend))
 		})
 	}) {
-		return undo, errors.New("driver does not provide the approved reversible action and backend")
+		return "", errors.New("driver does not provide the approved reversible action and backend")
 	}
 	effect, err := w.graph.Invoke(graph.WithOwner(ctx, "mod "+mod.id), a)
-	receipt = effect.UndoID
-	if err == nil && receipt == "" {
+	if err == nil && effect.UndoID == "" {
 		err = errors.New("driver did not acknowledge reversible application")
 	}
-	return undo, err
+	return effect.UndoID, err
 }

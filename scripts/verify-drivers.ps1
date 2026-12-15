@@ -61,16 +61,29 @@ try {
         $env:GORACE = 'atexit_sleep_ms=0 halt_on_error=1'
     }
     $contracts = @(
-        'TestNativeContract','TestNetE2E','TestGfxE2E/dx11','TestGfxE2E/vulkan','TestGfxE2E/opengl',
+        'TestNativeContract','TestNetE2E','TestGfxE2E/dx11','TestGfxE2E/dx12','TestGfxE2E/vulkan','TestGfxE2E/opengl',
         'TestVME2E/jvm','TestVME2E/python','TestVME2E/dotnet','TestVME2E/unreal','TestVME2E/unity'
     )
-    $cases = @('native','gfx-dx11','gfx-vulkan','gfx-opengl','vm-jvm','vm-python','vm-dotnet','vm-unreal','vm-unity','net')
+    $cases = @('native','gfx-dx11','gfx-dx12','gfx-vulkan','gfx-opengl','vm-jvm','vm-python','vm-dotnet','vm-unreal','vm-unity','net')
     $required = @(
         'TestNativeE2E/scannerMCP','TestNativeE2E/fixtureEOF','TestNativeE2E/extensionEOF','TestNativeE2E/recovery',
         'TestNativeE2E/clock','TestNativeE2E/window','TestNativeE2E/recipe',
-        'TestGfxE2E/vulkan/layerModes','TestIsolatedHost','TestFixtureEnvironment','TestLaunchPin',
+        'TestGfxE2E/vulkan/layerModes','TestGfxE2E/vulkan/failedInstance',
+        'TestIsolatedHost','TestFixtureEnvironment','TestLaunchPin',
         'TestApprovedCounter/jvm','TestApprovedCounter/python'
+        'TestNetE2E/mixedRuleUndo','TestHTTP2Transport','TestHTTP2Loopback','TestHTTP2StreamReset',
+        'TestVME2E/python/transactions/setterFailure',
+        'TestLocalDriverRecipes/studio',
+        'TestVME2E/unreal/typedABI','TestVME2E/unity/typedABI'
     )
+    foreach ($backend in 'jvm','python','dotnet','unreal','unity') {
+        $required += "TestVME2E/$backend/transactions"
+    }
+    foreach ($backend in 'openssl','schannel') {
+        foreach ($format in 'chunked','ws-fragmented','ws-binary','ws-binary-fragmented') {
+            $required += "TestLoopbackFormats/$backend/$format"
+        }
+    }
     foreach ($mode in @('jvm','python','native','dx11','net','vulkan')) {
         $required += "TestExternalLaunch/$mode"
     }

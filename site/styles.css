@@ -93,7 +93,10 @@ figcaption { justify-content: center; gap: .9rem; color: var(--dim); font-size: 
 .path input { width: 100%; color: var(--ink); font-family: var(--mono) }
 .terminal pre { min-height: 8.6rem; padding: 1.4rem; padding-bottom: 1rem }
 .terminal code, .walk code, article code { color: #f1e8db; line-height: 1.8 }
-#hint { border-top: 1px solid var(--line); padding: .95rem 1.4rem; max-width: none; font-size: .9rem }
+#hint, .observation { border-top: 1px solid var(--line); padding: .95rem 1.4rem; max-width: none; font-size: .9rem }
+.observation small { color: var(--ember); font-size: .92rem; font-variant-numeric: tabular-nums }
+.observation p { margin-top: .4rem }
+#fixture { max-width: 100% }
 #guide .options { margin: 1.5rem 0 0; flex-wrap: wrap }
 .walk { padding: clamp(1.25rem, 3vw, 2rem); background: #15181a }
 .walk small { color: var(--ember); text-transform: uppercase; letter-spacing: .12em }
@@ -162,7 +165,7 @@ tbody tr:hover { background: #1a1d20 }
   article { padding: 1.4rem 0 }
   .options { margin: 1rem .6rem 0; gap: .1rem; flex-wrap: wrap }
   .options button { padding: .5rem .7rem }
-  .terminal .bar, #hint { padding: .9rem }
+  .terminal .bar, #hint, .observation { padding: .9rem }
   .bar { flex-wrap: wrap; gap: .5rem }
   .terminal pre { padding: 1rem }
   .path { margin-inline: 1rem }

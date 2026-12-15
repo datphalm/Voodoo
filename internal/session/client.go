@@ -101,51 +101,36 @@ func Doctor(ctx context.Context) (json.RawMessage, error) {
 func UndoAll(ctx context.Context, drv target.Driver, resolve func(context.Context, string) (target.App, error), relaunch bool) (any, error) {
 	var out []any
 	var failures []error
-	if info, _ := sidecar.Active(ctx); info != nil {
-		if info.ControlToken != "" {
-			result, err := sidecar.Call(ctx, info, "undo.all", Request{})
-			if err != nil {
-				failures = append(failures, err)
-			} else {
-				out = append(out, result)
-			}
-		}
-	}
-	for _, s := range target.LoadSessions() {
-		if s.KeeperToken == "" || s.Managed {
-			continue
-		}
-		a, err := resolve(ctx, s.AppID)
-		if err == nil {
-			var res *target.UndoResult
-			res, err = drv.Undo(ctx, a, target.UndoOptions{Isolated: s.Isolated})
-			if err == nil {
-				out = append(out, res)
-			}
-		}
+	record := func(result any, err error) {
 		if err != nil {
 			failures = append(failures, err)
+		} else {
+			out = append(out, result)
+		}
+	}
+	if info, _ := sidecar.Active(ctx); info != nil && info.ControlToken != "" {
+		record(sidecar.Call(ctx, info, "undo.all", Request{}))
+	}
+	undo := func(id string, opts target.UndoOptions) {
+		app, err := resolve(ctx, id)
+		if err != nil {
+			failures = append(failures, err)
+			return
+		}
+		record(drv.Undo(ctx, app, opts))
+	}
+	for _, s := range target.LoadSessions() {
+		if s.KeeperToken != "" && !s.Managed {
+			undo(s.AppID, target.UndoOptions{Isolated: s.Isolated})
 		}
 	}
 	for _, rec := range target.LoadPatches() {
-		a, err := resolve(ctx, rec.AppID)
-		if err == nil {
-			var res *target.UndoResult
-			res, err = drv.Undo(ctx, a, target.UndoOptions{Relaunch: relaunch})
-			if err == nil {
-				out = append(out, res)
-			}
-		}
-		if err != nil {
-			failures = append(failures, err)
-		}
+		undo(rec.AppID, target.UndoOptions{Relaunch: relaunch})
 	}
 	if len(failures) == 0 {
 		if _, err := sidecar.Stop(ctx); err != nil {
 			return nil, err
 		}
-	}
-	if len(failures) == 0 {
 		if err := undoPackages(ctx); err != nil {
 			failures = append(failures, err)
 		}

@@ -1,7 +1,10 @@
 package main
 
+const greenHLSL = "float4 main() : SV_Target { return float4(0,1,0,1); }"
+
 var green = map[string]string{
-	"dx11":   "float4 main() : SV_Target { return float4(0,1,0,1); }",
+	"dx11":   greenHLSL,
+	"dx12":   greenHLSL,
 	"vulkan": "#version 450\nlayout(location=0) out vec4 color; void main(){color=vec4(0,1,0,1);}",
 	"opengl": "#version 330 core\nout vec4 color; void main(){color=vec4(0,1,0,1);}",
 }

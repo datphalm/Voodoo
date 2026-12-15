@@ -1,4 +1,5 @@
 import {createLabs} from "./labs.js";
+import {createDrivers} from "./drivers.js";
 
 const get = id => document.getElementById(id);
 const make = (tag, cls, text) => {
@@ -129,7 +130,7 @@ function setTargets(list) {
     const row = button("", () => selectTarget(t.id));
     row.className = t.id === target ? "item selected" : "item";
     row.setAttribute("aria-pressed", t.id === target);
-    row.append(icon("target"), make("strong", "grow cut", t.name || t.id));
+    row.append(icon("target"), t.drivers?.length ? titleLine(t.name || t.id, t.drivers.join(" · ")) : make("strong", "grow cut", t.name || t.id));
     if (t.isolated) row.append(make("span", "tag", "isolated"));
     if (t.pid) row.append(make("span", "mono", "PID " + t.pid));
     row.append(make("span", "tag", t.kind), icon("right"));
@@ -206,7 +207,9 @@ for (const item of navigation) {
 }
 async function loadPanel() {
   const version = ++loading;
+  const driverView = drivers.activate(panel);
   if (labs.activate(panel)) return;
+  if (driverView) return;
   if (panel === "activity" || panel === "mcp") {
     drawLog(panel === "activity" ? "bus" : "mcp");
     drawTraffic();
@@ -293,6 +296,7 @@ async function connect() {
       }
       log.rows.unshift(event);
       if (log.rows.length > 200) log.rows.pop();
+      drivers.changed(event);
       if (!log.paused && !log.timer && !document.hidden && panel === log.panel) {
         log.timer = setTimeout(() => {
           log.timer = 0;
@@ -419,12 +423,17 @@ function drawLog(kind) {
 initLog("bus", "voodoo.bus", ["Time", "Target", "Topic", "Payload"]);
 initLog("mcp", "Tool calls", ["Time", "Target", "Tool", "Status", "Duration"]);
 
-let nodes = [], selectedNode = "", visibleLimit = 300;
+let nodes = [], selectedNode = "", visibleLimit = 300, lastSnapshot = "";
 const collapsed = new Set();
-function showNodes(list) {
-  nodes = list;
+function showNodes(list, selected = "", sameTree = false) {
+  if (list) nodes = list;
+  if (selected) {
+    selectedNode = selected;
+    get("node-filter").value = "";
+    collapsed.clear();
+  }
   if (!nodes.some(n => n.id === selectedNode)) selectedNode = nodes[0]?.id || "";
-  drawTree();
+  if (!sameTree || selected) drawTree();
   drawNode();
 }
 get("node-filter").oninput = () => { visibleLimit = 300; drawTree(); };
@@ -482,7 +491,7 @@ function drawTree() {
     });
     pick.className = "grow";
     pick.title = node.id;
-    pick.append(make("span", "tag", node.role || node.kind), make("span", "cut", node.name || node.id), make("span", "mono", node.kind));
+    pick.append(make("span", "tag", node.role || node.kind), make("span", "cut", node.name || node.id), make("span", "mono", node.kind === "vdp" ? node.provider : node.kind));
     line.append(toggle, pick);
     rows.push(line);
   }
@@ -494,9 +503,15 @@ function drawNode() {
   const info = get("node-info");
   get("copy-node").disabled = !node;
   if (!node) {
+    lastSnapshot = "";
     info.replaceChildren(empty("No selection", "Select a node to inspect its properties."));
     return;
   }
+  // Do not reset expanded details or keyboard focus on an unchanged poll.
+  const snapshot = panel === "drivers" ? asText(node) : "";
+  if (snapshot && lastSnapshot === snapshot) return;
+  lastSnapshot = snapshot;
+  const expanded = Array.from(info.querySelectorAll("details[open]"), row => row.firstChild.textContent);
   info.replaceChildren(make("h2", "", node.name || node.role), make("code", "", node.id));
   for (const [key, value] of [["Provider", node.provider], ["Kind", node.kind], ["Role", node.role], ["Revision", node.revision], ["Parent", node.parent]]) {
     if (value == null || value === "") continue;
@@ -504,9 +519,22 @@ function drawNode() {
     row.append(make("span", "", key), make("code", "", value));
     info.append(row);
   }
-  for (const [key, value] of [["Attributes", node.attributes], ["State cells", node.cells], ["Actions", node.actions]]) {
+  if (panel === "drivers" && node.cells?.length) {
+    info.append(make("h3", "", "State cells · revision"));
+    for (const cell of node.cells) {
+      const row = make("div", "key-value");
+      const hidden = cell.value === "[redacted]";
+      row.append(make("span", "", cell.name + " · " + cell.revision),
+        make("code", hidden ? "redacted" : "", hidden ? "Redacted" : asText(cell.value)));
+      info.append(row);
+    }
+  }
+  for (const [key, value] of [["Attributes", node.attributes], ["State cells", panel === "drivers" ? null : node.cells], ["Actions", node.actions]]) {
     if (!value || !Object.keys(value).length) continue;
     info.append(make("h3", "", key), jsonTree(value));
+  }
+  if (panel === "drivers") {
+    for (const row of info.querySelectorAll("details")) row.open = expanded.includes(row.firstChild.textContent);
   }
 }
 get("copy-node").onclick = async () => {
@@ -705,6 +733,34 @@ function showBranches(list) {
   }
   host.append(view);
 }
+function undoButton(mod) {
+  const active = target;
+  const undo = button("Undo", async () => {
+    if (changing || target !== active) return;
+    if (!mod.instance) return confirmChange("undo", mod.id);
+    changing = true;
+    undo.disabled = true;
+    try {
+      await api("undo", {target: active, name: mod.id, instance: mod.instance});
+      if (target === active) {
+        notice("Removed " + mod.id);
+        await loadPanel();
+        refresh(false);
+      }
+    } catch (err) {
+      if (target === active) {
+        report(err);
+        await loadPanel();
+      }
+    } finally {
+      changing = false;
+      undo.disabled = false;
+    }
+  }, "undo");
+  undo.className = "danger";
+  undo.setAttribute("aria-label", "Undo " + mod.id);
+  return undo;
+}
 function showMods(list) {
   get("mod-count").textContent = list.length;
   const table = get("mod-list");
@@ -718,8 +774,7 @@ function showMods(list) {
       for (const name of mod.capabilities) caps.append(make("span", "tag", name));
       description.append(caps);
     }
-    const undo = button("Undo", () => confirmChange("undo", mod.id), "undo");
-    undo.className = "danger";
+    const undo = undoButton(mod);
     const priority = make("span", "count", mod.priority);
     priority.title = "Priority";
     row.append(priority, description, undo);
@@ -762,3 +817,6 @@ function confirmDialog(title, description, label, run) {
 }
 
 const labs = createLabs({get, make, svg, button, empty, api, notice, report, jsonTree, confirmDialog, showNodes, scope});
+const drivers = createDrivers({get, make, button, svg, empty, titleLine, showNodes, api, report, undo: undoButton,
+  current: () => ({target, drivers: targets.find(t => t.id === target)?.drivers || [], events: logs.bus.rows})
+});

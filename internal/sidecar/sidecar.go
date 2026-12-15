@@ -30,6 +30,10 @@ const (
 	wsMaxDrops    = 256
 	wsReadLimit   = 1 << 20
 	wsWritePeriod = 2 * time.Second
+
+	// net/http keeps a rejected upload active for 500 ms after writing
+	// the response. Allow for that grace period and Shutdown's poll backoff.
+	httpShutdownTimeout = 2 * time.Second
 )
 
 var probeHTTP = &http.Client{Timeout: 250 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -179,8 +183,39 @@ func StartServer(cfg Config) (*Server, error) {
 		WriteTimeout: 50 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 16 << 10, Handler: s.localRequests(routes),
 	}
+	closePreconnectsOnShutdown(s.httpSrv)
 	go func() { _ = s.httpSrv.Serve(s.ln) }()
 	return s, nil
+}
+
+// net/http waits over five seconds for a new connection's first request
+// during Shutdown. Drop speculative dials once the listener stops. The
+// StateActive hook runs before dispatch, so handlers retain their full grace.
+func closePreconnectsOnShutdown(srv *http.Server) {
+	var mu sync.Mutex
+	pending := make(map[net.Conn]struct{})
+	srv.ConnState = func(c net.Conn, state http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case state != http.StateNew:
+			delete(pending, c)
+		case pending == nil:
+			// Accept raced listener shutdown.
+			_ = c.Close()
+		default:
+			pending[c] = struct{}{}
+		}
+	}
+	srv.RegisterOnShutdown(func() {
+		mu.Lock()
+		conns := pending
+		pending = nil
+		mu.Unlock()
+		for c := range conns {
+			_ = c.Close()
+		}
+	})
 }
 
 func (s *Server) Info() Info { return s.info }
@@ -209,7 +244,7 @@ func (s *Server) Status() Status {
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		s.baseCancel()
-		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
 		s.closeErr = s.httpSrv.Shutdown(ctx)
 		cancel()
 		_ = s.httpSrv.Close()

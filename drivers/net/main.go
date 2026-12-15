@@ -15,6 +15,7 @@ import (
 
 type network struct {
 	loop    loopback
+	h2      h2Client
 	rules   []Rule
 	tracing bool
 	trace   []object
@@ -35,7 +36,7 @@ func main() {
 func (d *network) Close() error {
 	clear(d.trace)
 	clear(d.rules)
-	return d.loop.close()
+	return errors.Join(d.h2.close(), d.loop.close())
 }
 
 func (d *network) Snapshot() ([]kit.Node, error) {
@@ -117,6 +118,32 @@ func (d *network) Write(s *kit.Session, node, name string, value any) (object, e
 	return nil, sdk.Invalid
 }
 
+// Only the fixture chooses a socket address, certificate and wire bytes.
+// An empty endpoint is reserved for the original four-connection batch.
+func parseEndpoint(args object) (endpoint, bool) {
+	backend, _ := args["backend"].(string)
+	protocol, _ := args["protocol"].(string)
+	if len(args) != 3 {
+		return endpoint{}, false
+	}
+	e := endpoint{backend, protocol}
+	if protocol == "h2" {
+		return e, backend == "go"
+	}
+	return e, (backend == "schannel" || backend == "openssl") && streamProtocol(protocol) != ""
+}
+
+func (d *network) traffic(target endpoint, body string) ([]object, error) {
+	if target.protocol != "h2" {
+		return d.loop.traffic(target, body, d.rules)
+	}
+	result, err := d.h2.exchange(d.loop.port, d.loop.pin, body, d.rules)
+	if err != nil {
+		return nil, err
+	}
+	return []object{result}, nil
+}
+
 func (d *network) Invoke(s *kit.Session, node, name string, args object) (object, error) {
 	if node != "loopback" {
 		return nil, sdk.Invalid
@@ -178,9 +205,8 @@ func (d *network) Invoke(s *kit.Session, node, name string, args object) (object
 		}
 		var target endpoint
 		if name == "exchange" {
-			target.backend, _ = args["backend"].(string)
-			target.protocol, _ = args["protocol"].(string)
-			if len(args) != 3 || target.backend != "schannel" && target.backend != "openssl" || target.protocol != "http" && target.protocol != "ws" {
+			target, ok = parseEndpoint(args)
+			if !ok {
 				return nil, sdk.Invalid
 			}
 		} else if len(args) != 1 {
@@ -189,11 +215,14 @@ func (d *network) Invoke(s *kit.Session, node, name string, args object) (object
 		if err := d.loop.start(); err != nil {
 			return nil, err
 		}
-		results, err := d.loop.traffic(target, body, d.rules)
+		results, err := d.traffic(target, body)
 		if err != nil {
 			return nil, err
 		}
-		s.Touch(node, "server", "clients")
+		s.Touch(node, "server")
+		if target.protocol != "h2" {
+			s.Touch(node, "clients")
+		}
 		if d.tracing {
 			// Limit the retained trace to four exchanges so even maximal
 			// escaped JSON bodies fit the VDP one-megabyte frame ceiling.

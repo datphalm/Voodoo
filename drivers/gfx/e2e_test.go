@@ -82,6 +82,7 @@ type graphicsSession struct {
 	process   syscall.Handle
 	base      frameState
 	lastFrame uint64
+	lastFence uint64
 	closed    bool
 }
 
@@ -203,13 +204,26 @@ func (s *graphicsSession) checkStats(f frameState) {
 		t.Fatalf("inconsistent rasterizer coverage: %+v", f)
 	}
 	switch s.backend {
-	case "dx11":
-		if f.stats["renderer"] != "WARP" || f.stats["deviceRemoved"] != false {
-			t.Fatalf("WARP device unavailable: %+v", f.stats)
+	case "dx11", "dx12":
+		if total != 32*32 || f.stats["renderer"] != "WARP" || f.stats["deviceRemoved"] != false || f.count(t, "draw") != f.frames {
+			t.Fatalf("invalid WARP draw: %+v", f.stats)
 		}
-		for _, op := range []string{"draw", "drawIndexed", "present"} {
-			if f.stats[op] != float64(f.frames) {
-				t.Fatalf("unexpected %s count at frame %d: %+v", op, f.frames, f.stats)
+		if s.backend == "dx12" {
+			pso, _ := f.stats["pipelineId"].(string)
+			fence := f.count(t, "completedFence")
+			live := f.count(t, "livePipelines")
+			if pso == "" || live != uint64(f.depth+1) || f.count(t, "pipelineCreates") != live+f.count(t, "pipelineDestroys") {
+				t.Fatalf("inconsistent retained PSOs: %+v", f.stats)
+			}
+			if fence <= s.lastFence || fence < f.frames {
+				t.Fatalf("readback without a new completed fence after %d: %+v", s.lastFence, f.stats)
+			}
+			s.lastFence = fence
+		} else {
+			for _, op := range []string{"drawIndexed", "present"} {
+				if f.stats[op] != float64(f.frames) {
+					t.Fatalf("unexpected %s count at frame %d: %+v", op, f.frames, f.stats)
+				}
 			}
 		}
 		if !f.wire {
@@ -247,6 +261,19 @@ func (s *graphicsSession) expect(depth int, wire bool, shader string, pixel []in
 		s.t.Fatalf("expected depth %d wireframe %v shader %q pixel %v, got %+v", depth, wire, shader, pixel, f)
 	}
 	return f
+}
+
+// A second shader with the same color must not mask a failed rollback.
+// Compare the retained object and all pixels, ignoring per-draw counters.
+func (s *graphicsSession) expectRestored(want frameState) frameState {
+	s.t.Helper()
+	got := s.expect(want.depth, want.wire, want.shader, want.pixel)
+	for _, key := range []string{"pipelineId", "rasterizerId", "frameHash"} {
+		if got.stats[key] != want.stats[key] {
+			s.t.Fatalf("%s changed: %v -> %v", key, want.stats[key], got.stats[key])
+		}
+	}
+	return got
 }
 
 func (s *graphicsSession) call(name string, params map[string]string) (graph.Effect, error) {
@@ -320,27 +347,59 @@ func testRendering(t *testing.T, exe, backend, source string) string {
 			t.Fatalf("disallowed shader input accepted: %v", err)
 		}
 	}
-	s.expect(1, false, green.shader, green.pixel)
+	s.expectRestored(green)
 	wire := s.wireframe()
 	if wire == replace {
 		t.Fatal("reused receipt")
 	}
 	outlined := s.expect(2, true, "", nil)
+	if backend == "dx12" {
+		if !slices.Equal(outlined.pixel, []int{0, 0, 0, 255}) || outlined.shader != green.shader ||
+			outlined.stats["frameHash"] == green.stats["frameHash"] {
+			t.Fatalf("wireframe did not expose the clear color using the same shader: %+v", outlined)
+		}
+		bad := map[string]string{"source": "float4 main() : SV_Target { return undefinedFunction(); }"}
+		if _, err := s.call("shader.push", bad); !errors.As(err, &rpc) || rpc.Code != -32000 || !strings.Contains(rpc.Message, "D3DCompile") {
+			t.Fatalf("expected D3DCompile failure while wireframe active: %v", err)
+		}
+		after := s.expectRestored(outlined)
+		if after.count(t, "pipelineCreates") != outlined.count(t, "pipelineCreates") {
+			t.Fatal("failed HLSL compilation created a PSO")
+		}
+		// This compiles successfully. D3DReflect must still reject a shader
+		// requiring a resource that the empty root signature cannot supply.
+		unbound := map[string]string{"source": `Texture2D<float4> image : register(t0);
+float4 main() : SV_Target { return image.Load(int3(0, 0, 0)); }`}
+		if _, err := s.call("shader.push", unbound); !errors.As(err, &rpc) || rpc.Code != -32000 ||
+			!strings.Contains(rpc.Message, "no shader resource bindings") {
+			t.Fatalf("expected DX12 resource reflection rejection: %v", err)
+		}
+		unchanged := s.expectRestored(outlined)
+		for _, metric := range []string{"pipelineCreates", "pipelineDestroys", "livePipelines"} {
+			if unchanged.count(t, metric) != outlined.count(t, metric) {
+				t.Fatalf("unbound resource affected %s", metric)
+			}
+		}
+	}
 	if err := s.client.Rollback(t.Context(), replace); err == nil {
 		t.Fatal("out of order shader rollback succeeded")
 	}
-	s.expect(2, true, outlined.shader, outlined.pixel)
+	s.expectRestored(outlined)
 	s.undo(wire)
-	s.expect(1, false, green.shader, green.pixel)
+	s.expectRestored(green)
 	s.undo(replace)
 	if err := s.client.Rollback(t.Context(), replace); err == nil {
 		t.Fatal("receipt replay succeeded")
 	}
-	restored := s.expect(0, false, s.base.shader, s.base.pixel)
-	if backend == "vulkan" && (s.base.stats["pipelineId"] == green.stats["pipelineId"] || green.stats["pipelineId"] == outlined.stats["pipelineId"] || restored.stats["pipelineId"] != s.base.stats["pipelineId"]) {
-		t.Fatalf("unexpected restored Vulkan pipeline: %v -> %v -> %v -> %v", s.base.stats, green.stats, outlined.stats, restored.stats)
+	restored := s.expectRestored(s.base)
+	if backend == "vulkan" || backend == "dx12" {
+		a, b, c := s.base.stats["pipelineId"], green.stats["pipelineId"], outlined.stats["pipelineId"]
+		if a == b || b == c || a == c {
+			t.Fatalf("expected three distinct retained pipelines: %v -> %v -> %v", a, b, c)
+		}
+		t.Logf("retained pipelines %v -> %v -> %v, restored %v", a, b, c, restored.stats["pipelineId"])
 	}
-	if backend == "dx11" && (s.base.stats["rasterizerId"] == outlined.stats["rasterizerId"] || s.base.stats["rasterizerId"] != restored.stats["rasterizerId"]) {
+	if backend == "dx11" && s.base.stats["rasterizerId"] == outlined.stats["rasterizerId"] {
 		t.Fatalf("rasterizer did not change and restore: %v -> %v -> %v", s.base.stats, outlined.stats, restored.stats)
 	}
 	t.Logf("PID %d readback %v -> %v -> %v, shader %q -> %q -> %q, wire pixel %v", s.base.pid, s.base.pixel, green.pixel, restored.pixel, s.base.shader, green.shader, restored.shader, outlined.pixel)
@@ -356,7 +415,7 @@ func testRendering(t *testing.T, exe, backend, source string) string {
 		s.expect(2, true, "", nil)
 		s.undo(wire)
 		s.undo(shader)
-		restored = s.expect(0, false, s.base.shader, s.base.pixel)
+		restored = s.expectRestored(s.base)
 		peak = max(peak, restored.handles)
 	}
 	// The Intel OpenGL and Vulkan ICDs use pools of four and six async
@@ -372,8 +431,12 @@ func testRendering(t *testing.T, exe, backend, source string) string {
 				t.Fatalf("%s mismatch: %v -> %v", name, warm.stats, restored.stats)
 			}
 		}
-	case "vulkan":
-		for name, delta := range map[string]uint64{"shaderCreates": cycles, "shaderDestroys": cycles, "pipelineCreates": 2 * cycles, "pipelineDestroys": 2 * cycles} {
+	case "vulkan", "dx12":
+		deltas := map[string]uint64{"pipelineCreates": 2 * cycles, "pipelineDestroys": 2 * cycles}
+		if backend == "vulkan" {
+			deltas["shaderCreates"], deltas["shaderDestroys"] = cycles, cycles
+		}
+		for name, delta := range deltas {
 			if restored.count(t, name) != warm.count(t, name)+delta {
 				t.Fatalf("%s mismatch: %v -> %v", name, warm.stats, restored.stats)
 			}
@@ -419,7 +482,7 @@ func testShaderRecipe(t *testing.T, exe, backend, doc string) {
 	receipt := s.change("recipe.apply", map[string]string{"toml": string(data)})
 	s.green()
 	s.undo(receipt)
-	s.expect(0, false, s.base.shader, s.base.pixel)
+	s.expectRestored(s.base)
 	// Also use the actual schema-3 rule engine with an allowlisted resolver.
 	// The resolver may only return the live fixture session we just verified.
 	stack := rt.New(context.Background(), rt.Host{Driver: func(_ context.Context, spec rt.DriverSpec) (graph.GraphProvider, error) {
@@ -484,9 +547,27 @@ func testLayerModes(t *testing.T, exe, source string) {
 	s.close()
 }
 
+func testFailedInstance(t *testing.T, exe string) {
+	probe := filepath.Join(t.TempDir(), "vk-failed-instance.exe")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	build := exec.CommandContext(ctx, "C:/msys64/ucrt64/bin/gcc.exe", "-std=c17", "-O2", "-Wall", "-Wextra",
+		"-Wshadow", "-Werror", "-static-libgcc", "-municode", "testdata/fixture/vk_failed_instance.c", "-o", probe)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build failed-instance probe: %v\n%s", err, out)
+	}
+	layer := filepath.Join(filepath.Dir(exe), "testdata", "fixture", "VK_LAYER_VOODOO_live.dll")
+	out, err := exec.CommandContext(ctx, probe, layer).CombinedOutput()
+	if err != nil {
+		t.Fatalf("failed instance cleanup: %v\n%s", err, out)
+	}
+	t.Logf("layer handle ownership\n%s", out)
+}
+
 func TestGfxE2E(t *testing.T) {
 	for _, spec := range []struct{ backend, source string }{
 		{"dx11", "float4 main() : SV_Target { return float4(0,1,0,1); }"},
+		{"dx12", "float4 main() : SV_Target { return float4(0,1,0,1); }"},
 		{"vulkan", "#version 450\nlayout(location=0) out vec4 color; void main(){color=vec4(0,1,0,1);}"},
 		{"opengl", "#version 330 core\nout vec4 color; void main(){color=vec4(0,1,0,1);}"},
 	} {
@@ -495,6 +576,7 @@ func TestGfxE2E(t *testing.T) {
 			doc := testRendering(t, exe, spec.backend, spec.source)
 			testShaderRecipe(t, exe, spec.backend, doc)
 			if spec.backend == "vulkan" {
+				t.Run("failedInstance", func(t *testing.T) { testFailedInstance(t, exe) })
 				t.Run("layerModes", func(t *testing.T) { testLayerModes(t, exe, spec.source) })
 			}
 			verify.Contract(t, exe, []string{"-backend", spec.backend}, "gfx", "pipeline", "wireframe", true)

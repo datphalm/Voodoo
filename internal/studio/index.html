@@ -13,6 +13,7 @@
     <symbol id="mark" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M1 5h7l8 14 8-14h7L18 28h-4L1 5Zm10 0h10l-5 9Z"/></symbol>
     <symbol id="activity" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
     <symbol id="graph" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></symbol>
+    <symbol id="drivers" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></symbol>
     <symbol id="wire" viewBox="0 0 24 24"><path d="M8 5H4v14h4M16 5h4v14h-4M9 10v4m3-6v8m3-6v4"/></symbol>
     <symbol id="branches" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 7.5v9c0-7 12-2 12-9"/></symbol>
     <symbol id="mods" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
@@ -47,6 +48,7 @@
       <div class="brand"><svg><use href="#mark"/></svg>voodoo <span>Studio</span></div>
       <nav aria-label="Workspace">
         <button data-panel="activity" aria-current="page"><svg><use href="#activity"/></svg>Activity</button>
+        <button data-panel="drivers"><svg><use href="#drivers"/></svg>Drivers</button>
         <button data-panel="graph"><svg><use href="#graph"/></svg>Semantic graph</button>
         <button data-panel="wire"><svg><use href="#wire"/></svg>Wire inspector</button>
         <button data-panel="branches"><svg><use href="#branches"/></svg>Branches</button>
@@ -163,9 +165,36 @@
           <article><div class="bar"><h2>Auto-reattach</h2><span class="mono" id="watch-state">Select a target</span><button id="watch-status">Check watch</button></div></article>
           <article id="bus-log"></article>
         </section>
+        <section id="panel-drivers" aria-label="Live driver objects" hidden>
+          <article>
+            <div class="bar"><h2>Connected drivers</h2><span class="count" id="driver-count">0</span><span id="driver-state" class="mono"></span></div>
+            <div id="driver-list"></div>
+          </article>
+          <div id="driver-previews" hidden>
+            <article id="driver-shader">
+              <div class="bar"><h2>Shader output</h2><span class="muted">Sampled pixel</span></div>
+              <div class="item" id="driver-pixel"></div>
+            </article>
+            <article id="driver-rules">
+              <div class="bar"><h2>Network rules</h2><span class="muted">Values hidden</span></div>
+              <div id="driver-transforms" class="scroll"></div>
+            </article>
+          </div>
+          <div class="split driver-activity">
+            <article>
+              <div class="bar"><h2>Driver mods</h2><span class="count" id="driver-mod-count">0</span></div>
+              <div class="scroll" id="driver-mods"></div>
+            </article>
+            <article>
+              <div class="bar"><h2>voodoo.bus</h2><span class="muted">Driver events · redacted</span></div>
+              <div class="scroll" id="driver-events"></div>
+            </article>
+          </div>
+          <div id="driver-tree"></div>
+        </section>
         <section id="panel-graph" aria-label="Semantic graph" hidden>
           <article><div class="bar"><h2>Native controls</h2><input id="uia-pid" type="number" min="1" max="4294967295" placeholder="Process ID" aria-label="Process ID"><input id="uia-selector" placeholder="Optional selector" aria-label="UIA selector" maxlength="2048"><button id="uia-query">Inspect UIA</button></div></article>
-          <div class="split graph-grid">
+          <div id="graph-home"><div class="split graph-grid" id="graph-tree">
             <article>
               <div class="bar">
                 <label class="filter"><svg><use href="#search"/></svg><input type="search" id="node-filter" placeholder="Find a node" aria-label="Find a node"></label>
@@ -174,7 +203,7 @@
               <div id="nodes" class="scroll"></div>
             </article>
             <article><div class="bar"><h2>Node inspector</h2><button id="copy-node" disabled>Copy ID</button></div><div id="node-info" class="scroll"></div></article>
-          </div>
+          </div></div>
         </section>
         <section id="panel-wire" aria-label="Wire inspector" hidden>
           <article>

@@ -76,8 +76,17 @@ func commandHelp(w io.Writer, fs *flag.FlagSet, sub string) {
 	switch cmd {
 	case "doctor":
 		fmt.Fprintln(w, "Check local capabilities without starting a session. Redirected output is JSON.")
+		fmt.Fprintln(w, "Check the driver binaries and optional local runtimes with voodoo doctor --json.")
 	case "top":
+		fmt.Fprintln(w, "See connected VDP drivers, active backends, per-target mods and recent bus topics.")
 		fmt.Fprintln(w, "Tab cycles panels. Use j/k to select, u to undo, r to refresh and q to quit.")
+	case "studio":
+		fmt.Fprintln(w, "Use voodoo studio start and enter the printed token in the local Studio page.")
+		fmt.Fprintln(w, "Open Drivers to inspect native, gfx, vm and net objects, preview pixels and rules, or undo one driver mod.")
+	case "vdp":
+		fmt.Fprintln(w, "Use voodoo vdp list to see connected drivers. Only connect a trusted driver executable or pipe.")
+	case "graph":
+		fmt.Fprintln(w, "Use voodoo graph query --kind vdp to find provider-scoped node IDs.")
 	case "wish":
 		fmt.Fprintln(w, "Verification replays the locked action. Published bus events cannot be recalled.")
 	case "undo":

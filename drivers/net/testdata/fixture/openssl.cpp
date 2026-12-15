@@ -160,8 +160,8 @@ public:
         read_tls = std::bit_cast<decltype(read_tls)>(GetProcAddress(module, "SSL_read"));
         if (!write_tls || !read_tls) throw Error("OpenSSL I/O symbols unavailable");
         context.reset(SSL_CTX_new(TLS_client_method()));
-        if (!context || !SSL_CTX_set_min_proto_version(context.get(), TLS1_2_VERSION)
-            || !SSL_CTX_set_max_proto_version(context.get(), TLS1_2_VERSION)) tls_error("TLS 1.2");
+        if (!context || !SSL_CTX_set_min_proto_version(context.get(), TLS1_3_VERSION)
+            || !SSL_CTX_set_max_proto_version(context.get(), TLS1_3_VERSION)) tls_error("TLS 1.3");
         SSL_CTX_set_verify(context.get(), SSL_VERIFY_PEER, Pin::verify);
         SSL_CTX_set_options(context.get(), SSL_OP_NO_RENEGOTIATION | SSL_OP_NO_TICKET);
         session.reset(SSL_new(context.get()));
@@ -176,6 +176,8 @@ public:
         if (result != 1) io_error("SSL_connect", result);
         if (!pin.matched || SSL_get_verify_result(session.get()) != X509_V_OK)
             throw Error("unverified loopback peer");
+        if (SSL_version(session.get()) != TLS1_3_VERSION) throw Error("unexpected OpenSSL TLS version");
+        tlsVersion = "TLS1.3";
         thumbprint = pin.thumbprint();
     }
 

@@ -91,6 +91,31 @@ func BenchmarkFrame(b *testing.B) {
 	}
 }
 
+func TestWireMethodPresenceAndOwnership(t *testing.T) {
+	data := []byte(`{"method":"graph.\u0071uery","jsonrpc":"2.0","id":42,"params":{"role":"input"}}`)
+	f, err := DecodeFrame(data)
+	clear(data)
+	if err != nil || f.Method != MethodQuery || string(f.ID) != "42" || string(f.Params) != `{"role":"input"}` {
+		t.Fatalf("decoded frame changed: %+v, %v", f, err)
+	}
+	for _, invalid := range []string{`null`, `""`, `{}`, `[]`, `42`, `false`} {
+		wire := []byte(`{"jsonrpc":"2.0","id":1,"result":true,"method":` + invalid + `}`)
+		if _, err := DecodeFrame(wire); !errors.Is(err, errFrame) {
+			t.Fatalf("accepted method %s in a reply: %v", invalid, err)
+		}
+	}
+}
+
+func BenchmarkWriteFrame(b *testing.B) {
+	f := Frame{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: MethodQuery, Params: json.RawMessage(`{"css":"button"}`)}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := WriteFrame(io.Discard, f); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 type shortWriter struct{}
 
 func (shortWriter) Write(b []byte) (int, error) { return len(b) - 1, nil }

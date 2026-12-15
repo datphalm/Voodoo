@@ -143,7 +143,7 @@ func Run(ctx context.Context, drv target.Driver, app target.App, opts Options) (
 		Version:    app.Version,
 		CapturedAt: time.Now().UTC(),
 		PageTitle:  insp.Page.Title,
-		PageURL:    redactURL(insp.Page.URL),
+		PageURL:    sandbox.RedactURL(insp.Page.URL),
 		Viewport:   probe.Viewport,
 		Palette:    probe.Palette,
 		Regions:    probe.Regions,
@@ -232,7 +232,7 @@ func mergeEndpoints(netSum *target.NetSummary, resURLs []string) []Endpoint {
 
 	if netSum != nil {
 		for _, r := range netSum.Requests {
-			clean := redactURL(r.URL)
+			clean := sandbox.RedactURL(r.URL)
 			if clean == "" || isLocalNoiseURL(clean) {
 				continue
 			}
@@ -259,7 +259,7 @@ func mergeEndpoints(netSum *target.NetSummary, resURLs []string) []Endpoint {
 	}
 
 	for _, raw := range resURLs {
-		clean := redactURL(raw)
+		clean := sandbox.RedactURL(raw)
 		if clean == "" || isLocalNoiseURL(clean) {
 			continue
 		}
@@ -290,7 +290,7 @@ func sanitizeWSList(netSum *target.NetSummary) []string {
 		if raw == "" || raw == "<pre-existing-ws>" {
 			continue
 		}
-		clean := redactURL(raw)
+		clean := sandbox.RedactURL(raw)
 		if clean == "" || seen[clean] || isLocalNoiseURL(clean) {
 			continue
 		}
@@ -338,7 +338,7 @@ func stripDOMNode(n *target.DOMNode) *target.DOMNode {
 		out.Attrs = make(map[string]string, len(n.Attrs))
 		for k, v := range n.Attrs {
 			if k == "href" {
-				out.Attrs[k] = redactURL(v)
+				out.Attrs[k] = sandbox.RedactURL(v)
 			} else if k == "role" || k == "data-testid" || k == "type" || k == "name" {
 				out.Attrs[k] = v
 			}
@@ -354,10 +354,6 @@ func stripDOMNode(n *target.DOMNode) *target.DOMNode {
 	}
 	return out
 }
-
-func redactURL(raw string) string { return sandbox.RedactURL(raw) }
-
-func redactPairs(query string) string { return sandbox.RedactQuery(query) }
 
 func renderHTML(bp Blueprint, compactJSON string) string {
 	safeJSON := strings.ReplaceAll(compactJSON, "</", "<\\/")

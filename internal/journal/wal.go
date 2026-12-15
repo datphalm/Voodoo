@@ -371,11 +371,24 @@ func (l *ledger) read(ctx context.Context, src io.Reader) ([]WALEntry, int, erro
 			delete(ids, id)
 		}
 		if e.Kind == Claim {
+			// Reclaim holes before growing a mostly empty slice. Moving
+			// only when the holes outnumber live claims keeps the work
+			// amortized linear, including releases in FIFO order.
+			if len(pending) == cap(pending) && len(pending) > 2*len(ids) {
+				pending = liveClaims(pending)
+				for i := range pending {
+					ids[pending[i].Resource.ID] = i
+				}
+			}
 			ids[id] = len(pending)
 			pending = append(pending, e)
 		}
 	}
-	return slices.DeleteFunc(pending, func(e WALEntry) bool { return e.Kind != Claim }), corrupt, nil
+	return liveClaims(pending), corrupt, nil
+}
+
+func liveClaims(entries []WALEntry) []WALEntry {
+	return slices.DeleteFunc(entries, func(e WALEntry) bool { return e.Kind != Claim })
 }
 
 func (l *ledger) pending(ctx context.Context) ([]WALEntry, int, error) {

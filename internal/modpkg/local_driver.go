@@ -100,7 +100,7 @@ func LocalDriverBackend(d runtime.DriverSpec) (string, error) {
 		}
 		if len(d.Args) == 2 && d.Args[0] == "-backend" {
 			backend := d.Args[1]
-			if d.Name == "gfx" && slices.Contains([]string{"dx11", "vulkan", "opengl"}, backend) ||
+			if d.Name == "gfx" && slices.Contains([]string{"dx11", "dx12", "vulkan", "opengl"}, backend) ||
 				d.Name == "vm" && slices.Contains([]string{"jvm", "python", "dotnet", "unreal", "unity"}, backend) {
 				return backend, nil
 			}

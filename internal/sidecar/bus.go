@@ -44,7 +44,7 @@ func (b *busHub) stats() (peers, topics int) {
 	return len(b.peers), len(uniq)
 }
 
-// Only the registry can produce these four notifications. Never forward raw
+// Only the registry can produce these notifications. Never forward raw
 // event data, names of user fields, node IDs, diffs or provider credentials.
 func driverTopic(topic string) string {
 	switch topic {
@@ -52,7 +52,7 @@ func driverTopic(topic string) string {
 		return "native"
 	case "gfx.swap":
 		return "gfx"
-	case "vm.mutate":
+	case "vm.mutate", "vm.watch":
 		return "vm"
 	case "net.trace":
 		return "net"

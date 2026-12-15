@@ -6,14 +6,12 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const redacted = "[redacted]"
 
-var (
-	fieldSecret = regexp.MustCompile("(?i)(token|cookie|secret|authorization|password|passwd|credential|privatekey|apikey|accesskey|signature|bearer|sessionid|clientkey|passphrase|authkey|connectionstring|debuggerurl|browserwsurl|secwebsocketprotocol|ticket|^x?auth$|^sid$|^sig$|^key$)")
-	textSecret  = regexp.MustCompile("(?i)v1\\.[a-z0-9_-]{43}|(?:voodoo\\.v1,|sec-websocket-protocol:)|(?:bearer|basic|digest)\\s+[^\\s]+|(?:token|cookie|secret|auth(?:orization)?|pass(?:word|wd|phrase)|credential|private[-_ ]?key|api[-_ ]?key|access[-_ ]?key|signature|ticket|session[-_ ]?id|[?&](?:key|sid|sig|code)|/devtools/(?:browser|page))\\W{1,8}\\S|://[^/\\s]*@|[a-f0-9]{32,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.|-----BEGIN [A-Z ]*PRIVATE KEY-----")
-)
+var textSecret = regexp.MustCompile("(?i)v1\\.[a-z0-9_-]{43}|(?:voodoo\\.v1,|sec-websocket-protocol:)|(?:bearer|basic|digest)\\s+[^\\s]+|(?:token|cookie|secret|auth(?:orization)?|pass(?:word|wd|phrase)|credential|private[-_ ]?key|api[-_ ]?key|access[-_ ]?key|signature|ticket|session[-_ ]?id|[?&](?:key|sid|sig|code)|/devtools/(?:browser|page))\\W{1,8}\\S|://[^/\\s]*@|[a-f0-9]{32,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.|-----BEGIN [A-Z ]*PRIVATE KEY-----")
 
 func plainSafe(s string) bool {
 	for i := range len(s) {
@@ -25,8 +23,13 @@ func plainSafe(s string) bool {
 	return true
 }
 
+// Every alternative in textSecret except a run of 32 hexadecimal digits
+// needs a non-word byte. Keep non-ASCII text on the Unicode regexp path.
 func Redact(s string) string {
-	if len(s) < 32 && plainSafe(s) {
+	if plainSafe(s) {
+		if len(s) >= 32 && hasHexToken(s) {
+			return redacted
+		}
 		return s
 	}
 	if textSecret.MatchString(s) {
@@ -35,13 +38,50 @@ func Redact(s string) string {
 	return s
 }
 
+func hasHexToken(s string) bool {
+	run := 0
+	for i := range len(s) {
+		c := s[i]
+		if c >= '0' && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F' {
+			run++
+			if run == 32 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
+
 func Doctor(value any) ([]byte, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
 	}
+	doc, err := scrubJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+// RedactJSON applies the same limits and field policy as Doctor to one
+// already-encoded event. Return compact, independent bytes for live streams.
+func RedactJSON(raw json.RawMessage) (json.RawMessage, error) {
+	doc, err := scrubJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(doc)
+}
+
+func scrubJSON(raw []byte) (any, error) {
 	if len(raw) > 8<<20 {
 		return nil, errors.New("diagnostics exceed 8 MiB")
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("invalid UTF-8 in diagnostics")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -49,16 +89,39 @@ func Doctor(value any) ([]byte, error) {
 	if err := dec.Decode(&doc); err != nil {
 		return nil, err
 	}
-	return json.MarshalIndent(scrub(doc, 0), "", "  ")
+	if len(bytes.Trim(raw[dec.InputOffset():], " \t\r\n")) != 0 {
+		return nil, errors.New("trailing data in diagnostics")
+	}
+	return scrub(doc, 0), nil
 }
 
+// Normalize field names once. A short key such as "sig" must match the
+// entire name, while "signature" can also be part of a compound key.
 func sensitiveName(s string) bool {
-	return fieldSecret.MatchString(strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' {
+	name := strings.Map(func(r rune) rune {
+		switch {
+		case 'a' <= r && r <= 'z':
 			return r
+		case 'A' <= r && r <= 'Z':
+			return r + ('a' - 'A')
 		}
 		return -1
-	}, s))
+	}, s)
+	switch name {
+	case "auth", "xauth", "sid", "sig", "key":
+		return true
+	}
+	for _, part := range [...]string{
+		"token", "cookie", "secret", "authorization", "password", "passwd",
+		"credential", "privatekey", "apikey", "accesskey", "signature", "bearer",
+		"sessionid", "clientkey", "passphrase", "authkey", "connectionstring",
+		"debuggerurl", "browserwsurl", "secwebsocketprotocol", "ticket",
+	} {
+		if strings.Contains(name, part) {
+			return true
+		}
+	}
+	return false
 }
 
 func scrub(value any, depth int) any {
