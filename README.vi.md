@@ -13,7 +13,7 @@ Voodoo chạy trên máy của bạn, kết nối các ứng dụng và biến t
 </p>
 
 <p align="center">
-  <strong>Xem bản lồng tiếng · 52 giây</strong> · <a href="docs/media/voodoo-vi.mp4">Tiếng Việt</a> · <a href="docs/media/voodoo.mp4">English</a> · <a href="docs/media/README.md">Lời thoại và nguồn</a>
+  <strong>Xem bản lồng tiếng · 52 giây</strong> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/voodoo-vi.mp4">Tiếng Việt</a> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/voodoo.mp4">English</a> · <a href="docs/media/README.md">Tệp gốc và lời thoại</a>
 </p>
 
 ## Demo
@@ -22,42 +22,44 @@ Voodoo chạy trên máy của bạn, kết nối các ứng dụng và biến t
 <tr>
 <td width="50%" valign="top">
 <strong>Nhìn xuyên mô hình Three.js</strong><br/>
-<a href="docs/media/clips/01-webgl.mp4"><img width="100%" src="docs/media/webgl.webp" alt="Thành phố đang xoay chuyển qua các chế độ X-ray, CRT và khung lưới." /></a><br/>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4"><img width="100%" src="docs/media/webgl.webp" alt="Thành phố đang xoay chuyển qua các chế độ X-ray, CRT và khung lưới." /></a><br/>
 Đổi cách vẽ mà không tải lại trang.<br/>
-<a href="docs/media/clips/01-webgl.mp4">Xem</a> · <a href="mods/canvas-xray-shader/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#3-switch-webgl-passes">Thử</a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4">Xem</a> · <a href="mods/canvas-xray-shader/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#3-switch-webgl-passes">Thử</a>
 </td>
 <td width="50%" valign="top">
 <strong>Ghim cửa sổ vào Terminal</strong><br/>
-<a href="docs/media/clips/02-window-portal.mp4"><img width="100%" src="docs/media/window-portal.webp" alt="Khung radar đi theo Terminal khi di chuyển và biến mất khi gỡ mod." /></a><br/>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4"><img width="100%" src="docs/media/window-portal.webp" alt="Khung radar đi theo Terminal khi di chuyển và biến mất khi gỡ mod." /></a><br/>
 Kéo Terminal, khung xem trước đi theo.<br/>
-<a href="docs/media/clips/02-window-portal.mp4">Xem</a> · <a href="mods/window-portal/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#2-dock-a-live-window">Thử</a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4">Xem</a> · <a href="mods/window-portal/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#2-dock-a-live-window">Thử</a>
 </td>
 </tr>
 <tr>
 <td valign="top">
 <strong>Nối hai cửa sổ VS Code</strong><br/>
-<a href="docs/media/clips/03-vscode.mp4"><img width="100%" src="docs/media/vscode.webp" alt="Hai cửa sổ VS Code cùng hiển thị thao tác gõ và con trỏ của nhau." /></a><br/>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4"><img width="100%" src="docs/media/vscode.webp" alt="Hai cửa sổ VS Code cùng hiển thị thao tác gõ và con trỏ của nhau." /></a><br/>
 Cùng gõ, cùng sửa, không cần tiện ích.<br/>
-<a href="docs/media/clips/03-vscode.mp4">Xem</a> · <a href="mods/vscode-live-coop/mod.js">Mã</a> · <a href="docs/LOCAL_DEMOS.md#4-pair-in-vs-code-without-extensions">Thử</a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4">Xem</a> · <a href="mods/vscode-live-coop/mod.js">Mã</a> · <a href="docs/LOCAL_DEMOS.md#4-pair-in-vs-code-without-extensions">Thử</a>
 </td>
 <td valign="top">
 <strong>Dùng Notepad điều khiển Chrome</strong><br/>
-<a href="docs/media/clips/04-notepad-chrome.mp4"><img width="100%" src="docs/media/notepad-chrome.webp" alt="Gõ night vào tài liệu Notepad đã chọn để chuyển ngày và đêm trong Chrome." /></a><br/>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4"><img width="100%" src="docs/media/notepad-chrome.webp" alt="Gõ night vào tài liệu Notepad đã chọn để chuyển ngày và đêm trong Chrome." /></a><br/>
 Gõ <code>night</code> ở đây, đổi màu trời bên kia.<br/>
-<a href="docs/media/clips/04-notepad-chrome.mp4">Xem</a> · <a href="mods/dino-multiverse/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#1-control-chrome-from-notepad">Thử</a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4">Xem</a> · <a href="mods/dino-multiverse/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#1-control-chrome-from-notepad">Thử</a>
 </td>
 </tr>
 </table>
 
-Các bản quay gốc trên Windows không có âm thanh. Mô hình [Littlest Tokyo](docs/media/README.md#credits) của Glen Fox được phát hành theo CC BY 4.0. Khi bạn chạy thử, trình khởi chạy dùng cảnh WebGL cục bộ và hai vùng soạn thảo tạm trong VS Code để tách demo khỏi dự án đang mở.
+Bấm vào ảnh để xem qua jsDelivr. [Bốn video gốc trên GitHub](docs/media/README.md#what-you-see) được quay trên Windows và không có âm thanh.
+
+Mô hình [Littlest Tokyo](docs/media/README.md#credits) của Glen Fox được phát hành theo CC BY 4.0. Khi bạn chạy thử, trình khởi chạy dùng cảnh WebGL cục bộ và hai vùng soạn thảo tạm trong VS Code để tách demo khỏi dự án đang mở.
 
 ## Thử mod chính thư mục chứa bốn video
 
 Trong [thư mục này](docs/media/clips/) chỉ có bốn tệp MP4. Chạy máy chủ có sẵn của Python, trình duyệt sẽ hiện danh sách liên kết. Bật [Video Shelf](mods/video-shelf/mod.js) và bốn trình phát xuất hiện ngay trong tab đó. Khi bạn mở video tiếp theo, video đang phát tự dừng.
 
-<a href="docs/media/shelf-vi.mp4"><img width="100%" src="docs/media/shelf.webp" alt="Bốn đường dẫn trở thành bốn trình phát rồi trở lại như cũ. Máy chủ chỉ nhận một yêu cầu tải trang." /></a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf-vi.mp4"><img width="100%" src="docs/media/shelf.webp" alt="Bốn đường dẫn trở thành bốn trình phát rồi trở lại như cũ. Máy chủ chỉ nhận một yêu cầu tải trang." /></a>
 
-**Xem trong 21 giây** · <a href="docs/media/shelf-vi.mp4">Tiếng Việt</a> · <a href="docs/media/shelf.mp4">English</a> · [Lời thoại](docs/media/README.md#video-shelf)
+**Xem trong 21 giây** · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf-vi.mp4">Tiếng Việt</a> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf.mp4">English</a> · [Tệp gốc và lời thoại](docs/media/README.md#video-shelf)
 
 <details>
 <summary>Chạy thử bằng Python, Chrome và Go</summary>

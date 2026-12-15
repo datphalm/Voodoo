@@ -12,6 +12,10 @@ Open [docs/index.html](../docs/index.html) from disk. The same files work at a p
 
 For the rule builder, open `index.html?sample=12&budget=16#studio` on a web server. Only single integers from 1 to 64 are accepted. **Copy link** creates a URL with those two settings. The offline version provides the equivalent CLI command without copying the local path.
 
+## Updating the README videos
+
+GitHub shows a file page for MP4s. The play links in both root READMEs use jsDelivr to open these same project assets in a native player. The links pin a commit containing the media. After replacing a clip, push the new MP4s first, then update the commit hash after `Voodoo@` in both READMEs. Check playback and seeking before merging. Keep the relative file links in [the media guide](../docs/media/README.md) as a fallback. The static site and offline ZIP never request the CDN.
+
 ## Refresh after changing source data
 
 Use Node 24 or later from the repository root.

@@ -73,6 +73,9 @@ function setupNarration(figure) {
         (film.id === "film" ? "Voodoo" : "Video Shelf") + " với lời đọc và phụ đề tiếng Việt" :
         englishLabel);
       film.src = link.href;
+      // After a paused seek, show the new captioned frame without requiring
+      // another press of Play. An unwatched film still loads on demand.
+      film.preload = time > 0 ? "auto" : "none";
       // Both cuts have the same timeline. Seeking before metadata sets the
       // default playback position, including when opened directly from disk.
       film.currentTime = time;

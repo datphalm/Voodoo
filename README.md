@@ -13,7 +13,7 @@ Voodoo is a local runtime for connecting apps, changing what they do and replayi
 </p>
 
 <p align="center">
-  <strong>Watch with sound · 52s</strong> · <a href="docs/media/voodoo.mp4">English</a> · <a href="docs/media/voodoo-vi.mp4">Tiếng Việt</a> · <a href="docs/media/README.md">Transcript &amp; credits</a>
+  <strong>Watch with sound · 52s</strong> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/voodoo.mp4">English</a> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/voodoo-vi.mp4">Tiếng Việt</a> · <a href="docs/media/README.md">Files &amp; transcript</a>
 </p>
 
 ## Showcases
@@ -22,42 +22,44 @@ Voodoo is a local runtime for connecting apps, changing what they do and replayi
 <tr>
 <td width="50%" valign="top">
 <strong>See through a Three.js scene</strong><br/>
-<a href="docs/media/clips/01-webgl.mp4"><img width="100%" src="docs/media/webgl.webp" alt="The spinning city changes from solid to X-ray, CRT and wireframe in the same tab." /></a><br/>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4"><img width="100%" src="docs/media/webgl.webp" alt="The spinning city changes from solid to X-ray, CRT and wireframe in the same tab." /></a><br/>
 Swap render passes without a reload.<br/>
-<a href="docs/media/clips/01-webgl.mp4">Watch</a> · <a href="mods/canvas-xray-shader/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#3-switch-webgl-passes">Run</a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4">Watch</a> · <a href="mods/canvas-xray-shader/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#3-switch-webgl-passes">Run</a>
 </td>
 <td width="50%" valign="top">
 <strong>Pin a window to Terminal</strong><br/>
-<a href="docs/media/clips/02-window-portal.mp4"><img width="100%" src="docs/media/window-portal.webp" alt="A live radar preview follows Terminal as the window moves. Undo removes the preview." /></a><br/>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4"><img width="100%" src="docs/media/window-portal.webp" alt="A live radar preview follows Terminal as the window moves. Undo removes the preview." /></a><br/>
 Move Terminal. The preview follows.<br/>
-<a href="docs/media/clips/02-window-portal.mp4">Watch</a> · <a href="mods/window-portal/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#2-dock-a-live-window">Run</a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4">Watch</a> · <a href="mods/window-portal/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#2-dock-a-live-window">Run</a>
 </td>
 </tr>
 <tr>
 <td valign="top">
 <strong>Pair two VS Code windows</strong><br/>
-<a href="docs/media/clips/03-vscode.mp4"><img width="100%" src="docs/media/vscode.webp" alt="Two VS Code workbenches mirror edits and peer cursors through a local relay." /></a><br/>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4"><img width="100%" src="docs/media/vscode.webp" alt="Two VS Code workbenches mirror edits and peer cursors through a local relay." /></a><br/>
 Share cursors and edits without extensions.<br/>
-<a href="docs/media/clips/03-vscode.mp4">Watch</a> · <a href="mods/vscode-live-coop/mod.js">Mod</a> · <a href="docs/LOCAL_DEMOS.md#4-pair-in-vs-code-without-extensions">Run</a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4">Watch</a> · <a href="mods/vscode-live-coop/mod.js">Mod</a> · <a href="docs/LOCAL_DEMOS.md#4-pair-in-vs-code-without-extensions">Run</a>
 </td>
 <td valign="top">
 <strong>Control Chrome from Notepad</strong><br/>
-<a href="docs/media/clips/04-notepad-chrome.mp4"><img width="100%" src="docs/media/notepad-chrome.webp" alt="Typing night in the chosen Notepad document toggles the sky in Chrome." /></a><br/>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4"><img width="100%" src="docs/media/notepad-chrome.webp" alt="Typing night in the chosen Notepad document toggles the sky in Chrome." /></a><br/>
 Type <code>night</code> here. Change the sky there.<br/>
-<a href="docs/media/clips/04-notepad-chrome.mp4">Watch</a> · <a href="mods/dino-multiverse/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#1-control-chrome-from-notepad">Run</a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4">Watch</a> · <a href="mods/dino-multiverse/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#1-control-chrome-from-notepad">Run</a>
 </td>
 </tr>
 </table>
 
-[Littlest Tokyo](docs/media/README.md#credits) by Glen Fox, CC BY 4.0. The clips show the original Windows sessions. The current launchers use a local WebGL scene and temporary VS Code scratchpads to keep the demos separate from your work.
+Click any preview to play via jsDelivr. [Original files on GitHub](docs/media/README.md#what-you-see) · Recorded on Windows without sound.
+
+[Littlest Tokyo](docs/media/README.md#credits) by Glen Fox, CC BY 4.0. The current launchers use a local WebGL scene and temporary VS Code scratchpads to keep the demos separate from your work.
 
 ## Mod the folder you just watched
 
 Try this on the four clips above. [Their directory](docs/media/clips/) contains four MP4s and no `index.html`. Python serves its ordinary list of links. [Video Shelf](mods/video-shelf/mod.js) turns those links into players in the same tab. Start another clip and the first pauses.
 
-<a href="docs/media/shelf.mp4"><img width="100%" src="docs/media/shelf.webp" alt="Python directory links turn into four inline players and return after undo. The server receives one request for the page." /></a>
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf.mp4"><img width="100%" src="docs/media/shelf.webp" alt="Python directory links turn into four inline players and return after undo. The server receives one request for the page." /></a>
 
-**Watch 21 seconds** · <a href="docs/media/shelf.mp4">English</a> · <a href="docs/media/shelf-vi.mp4">Tiếng Việt</a> · [Transcript](docs/media/README.md#video-shelf)
+**Watch 21 seconds** · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf.mp4">English</a> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf-vi.mp4">Tiếng Việt</a> · [Files & transcript](docs/media/README.md#video-shelf)
 
 <details>
 <summary>Run it with Python, Chrome and Go</summary>

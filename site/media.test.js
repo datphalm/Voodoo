@@ -10,6 +10,10 @@ const media = name => readFileSync(join(root, "docs/media", name));
 const landing = read("docs/index.html");
 const readme = read("README.md");
 const credits = read("docs/media/README.md");
+// GitHub's file pages do not play MP4s. Only explicit clicks in the two
+// READMEs use a mirror. The browser playground always uses local media.
+const revision = readme.match(/https:\/\/cdn\.jsdelivr\.net\/gh\/datphalm\/Voodoo@([a-f0-9]{40})\/docs\/media\//)?.[1];
+const stream = "https://cdn.jsdelivr.net/gh/datphalm/Voodoo@" + revision + "/docs/media/";
 
 test("each original has an animated README excerpt, a local video and matching launcher", () => {
   const clips = [
@@ -32,7 +36,7 @@ test("each original has an animated README excerpt, a local video and matching l
     assert.ok(article.includes('id="demo-' + launcher + '"'));
     assert.ok(article.includes("/mods/" + mod + '"'));
     assert.ok(cell.includes('src="docs/media/' + name + '.webp"'));
-    assert.ok(cell.includes('href="docs/media/' + clip + '"'));
+    assert.ok(cell.includes('href="' + stream + clip + '"'));
     assert.ok(cell.includes('href="mods/' + mod + '/'));
     const anchor = cell.match(/LOCAL_DEMOS\.md#([^"]+)"/)[1];
     assert.ok(guide.split("\n").some(line =>
@@ -67,7 +71,7 @@ test("both language versions of each film have audio, matching text and ordered 
     assert.ok(data.includes("vide") && data.includes("soun") && data.includes("mp4a"));
     assert.ok(data.indexOf("moov") < data.indexOf("mdat"));
     assert.ok(landing.includes('href="media/' + name + '" lang="' + language + '"'));
-    assert.ok(readme.includes('href="docs/media/' + name + '"'));
+    assert.ok(readme.includes('href="' + stream + name + '"'));
     const file = film + "." + language + ".vtt";
     assert.ok(credits.includes("](" + file + ")"));
     const [header, ...cues] = media(file).toString("utf8").trim().replaceAll("\r", "").split("\n\n");
@@ -118,7 +122,11 @@ test("both READMEs keep the same five previews, eight recordings and runnable Sh
   const previews = ["notepad-chrome", "vscode", "webgl", "window-portal", "shelf"];
   for (const name of previews) assert.ok(media(name + ".webp").includes("ANMF"));
   for (const page of [readme, vi]) {
-    for (const path of videos) assert.ok(page.includes('href="docs/media/' + path + '"'), path);
+    assert.ok(revision);
+    const links = [...page.matchAll(/href="([^"]+\.mp4)"/g)].map(m => m[1]);
+    assert.deepEqual([...new Set(links)].sort(), videos.map(path => stream + path).sort());
+    assert.ok(page.includes("docs/media/README.md#what-you-see"));
+    assert.ok(page.includes("docs/media/README.md#video-shelf"));
     for (const name of previews) assert.ok(page.includes('src="docs/media/' + name + '.webp"'), name);
     for (const [, command] of landing.matchAll(/<code id="shelf-[a-z]+">([^<]+)<\/code>/g)) {
       assert.ok(page.includes(command), command);
