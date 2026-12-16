@@ -94,7 +94,7 @@ func TestSiteIntegrity(t *testing.T) {
 			}
 		}
 	}
-	if count["html"] != 1 || count["h1"] != 1 || count["script"] != 1 || count["video"] != 6 || count["article"] != 4 || count["table"] != 1 {
+	if count["html"] != 1 || count["h1"] != 1 || count["script"] != 1 || count["video"] != 5 || count["article"] != 4 || count["table"] != 1 {
 		t.Fatal(count)
 	}
 	for _, match := range regexp.MustCompile("byID\\(\"([^\"]+)\"\\)").FindAllStringSubmatch(js, -1) {

@@ -148,7 +148,12 @@ test("catalog matches the manifests and safely encodes metadata", () => {
   for (const id of ids) {
     const block = listing.split('<dialog id="code-' + id + '"')[1].split("</dialog>")[0];
     assert.ok(block.includes(encode(read(join(__dirname, "../mods", id, "mod.toml")))), id);
-    if (id === "video-shelf") assert.ok(block.includes(encode(read(join(__dirname, "../mods", id, "mod.js")))));
+    if (id === "scene-director") {
+      assert.ok(block.includes(encode(read(join(__dirname, "../mods", id, "particles.js")))));
+    }
+    if (["video-shelf", "scene-director"].includes(id)) {
+      assert.ok(block.includes(encode(read(join(__dirname, "../mods", id, "mod.js")))));
+    }
   }
   const manifest = read(join(__dirname, "../mods/window-portal/mod.toml"));
   const item = catalogItem("window-portal", manifest.replace("Window Portal", "<A & B>"));

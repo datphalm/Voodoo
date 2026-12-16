@@ -80,7 +80,7 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 	var r session.Request
 	var app, config, scope, value, attrs, kind, pipe, command, out, format, encoding, path, addr, cert, key, code, room, url, method, text string
 	var pid, hwnd, source, event uint64
-	var fromTrace, modID, commands string
+	var fromTrace, modID, commands, commandSet string
 	var values, reload, human bool
 	var index int
 	var x, y, depth int
@@ -134,7 +134,8 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 			fs.Func("expected", "expected cell revision", func(s string) error { n, err := strconv.ParseUint(s, 10, 64); r.Expected = &n; return err })
 		} else {
 			fs.IntVar(&depth, "depth", 0, "UIA tree depth")
-			fs.StringVar(&commands, "commands", "", "forward recognized runner commands from one authorized UIA node")
+			fs.StringVar(&commands, "commands", "", "forward recognized commands from one authorized UIA node")
+			fs.StringVar(&commandSet, "command-set", "", "with --commands, use runner (default) or scene")
 			fs.StringVar(&modID, "allow-mod", "", "authorize one named mod to use reversible actions on this UIA scope")
 			fs.BoolVar(&values, "values", false, "include unprotected values for the authorized HWND or PID")
 			fs.StringVar(&text, "value", "", "literal text for set-value")
@@ -200,6 +201,14 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		return fmt.Errorf("usage: voodoo %s <%s> [options]", cmd, strings.ReplaceAll(operations[cmd], " ", "|"))
 	}
 	op := cmd + "." + sub
+	if commandSet != "" {
+		if commands == "" || (op != "uia.query" && op != "uia.tree") || (commandSet != "runner" && commandSet != "scene") {
+			return errors.New("--command-set needs uia query or tree with --commands and a known set (runner or scene)")
+		}
+		if commandSet == "scene" && (hwnd == 0 || app != "chrome" || !isolated) {
+			return errors.New("scene commands need --hwnd, --app chrome and --isolated")
+		}
+	}
 	if len(extra) != 0 && op != "vdp.connect" {
 		return errors.New("only vdp connect accepts driver arguments")
 	}
@@ -286,14 +295,15 @@ func runV3(ctx context.Context, cmd string, args []string) error {
 		}
 		r.DurationMS = int(duration.Milliseconds())
 	case "uia.query", "uia.tree":
+		r.Name = modID
 		if commands != "" {
 			if !values || r.PID == 0 || r.Selector != "" || modID != "" || app == "" || r.Tab == "" {
 				return errors.New("--commands needs --values, explicit --pid, --app and --tab")
 			}
 			op = "uia.commands"
 			r.Node = graph.NodeID(commands)
+			r.Name = commandSet
 		}
-		r.Name = modID
 		if values {
 			r.Action = "values"
 		}

@@ -1,92 +1,144 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/voodoo-logo-dark.svg" />
-    <img src="docs/assets/voodoo-logo-light.svg" width="300" alt="Voodoo" />
-  </picture>
-</p>
+<div align="center">
 
-<h2 align="center">Mod anything.</h2>
-<p align="center">Give running apps features they never shipped, without changing their source.<br/>
-Voodoo is a local runtime for connecting apps, changing what they do and replaying those changes as mods.</p>
-<p align="center">
-  <a href="#showcases">Four demos</a> · <a href="#quickstart">Quickstart</a> · <a href="mods/">15 mods</a> · <a href="docs/WRITING_A_DRIVER.md">Drivers</a> · <a href="#connect-a-coding-agent">MCP</a> · <a href="README.vi.md">Tiếng Việt</a>
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/voodoo-logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/voodoo-logo-light.svg" />
+  <img src="docs/assets/voodoo-logo-light.svg" alt="voodoo" width="340" />
+</picture>
 
-<p align="center">
-  <strong>Watch with sound · 52s</strong> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/voodoo.mp4">English</a> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/voodoo-vi.mp4">Tiếng Việt</a> · <a href="docs/media/README.md">Files &amp; transcript</a>
-</p>
+<br />
+
+**Closed-source software is no longer read-only.**
+
+**Mod anything.** Give two VS Code windows multiplayer editing. Dock a live window inside Terminal. Turn Notepad into a controller for a 3D city. All while the apps are running, without editing their source.
+
+[![CI](https://img.shields.io/badge/CI-win_%C2%B7_linux_%C2%B7_macos-22C55E?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+[![CLI and MCP 2.0.0](https://img.shields.io/badge/CLI_%26_MCP-2.0.0-0EA5E9?style=flat-square)](CHANGELOG.md)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![VDP v1](https://img.shields.io/badge/VDP-v1-475569?style=flat-square)](docs/VDP_V1_SPEC.md)
+[![30 MCP tools](https://img.shields.io/badge/MCP-30_tools-334155?style=flat-square)](mcp.json)
+
+[Showcases](#showcases) · [Quickstart](#60-second-quickstart) · [16 mods](mods/) · [Driver guide](docs/WRITING_A_DRIVER.md) · [Benchmarks](docs/BENCHMARKS.md) · <a href="README.vi.md">Tiếng Việt</a>
+
+<br />
+
+<a href="docs/LOCAL_DEMOS.md#scene-director"><img src="docs/media/scene-director.webp" alt="In the same Chrome tab, 60,000 points from a city follow a Notepad drawing. Changing the hash marks makes the face smile and wink." width="880" /></a>
+
+<sub><b>Notepad → Chrome.</b> Draw with <code>#</code> and <code>.</code> Voodoo rearranges 60,000 points sampled from the buildings into your drawing. <a href="docs/media/README.md#credits">Littlest Tokyo by Glen Fox · CC BY 4.0</a></sub>
+
+</div>
+
+Voodoo is a local runtime for modding software. Each adapter exposes the parts of an app you can read, change or watch. A mod can turn an event in one app into an action in another. The CLI, Studio and your coding agent all see the same live state through a local Sidecar.
+
+Try [Scene Director](mods/scene-director/mod.js) on Windows with Chrome, WebGL 2, Go 1.27 and Python 3.10+. The first run downloads about 7 MB from Three.js r187, checks the hashes and opens the unmodified example in a fresh Chrome profile.
+
+```powershell
+python -B scripts/demos/scene_director.py --notepad
+```
+
+In the new Notepad document, type `wire`, `dust` and `heart` on separate lines. Then replace the whole document with [a 7 × 7 drawing](docs/LOCAL_DEMOS.md#scene-director). Swap rows 5 and 7 of the drawing to make the city smile. Press Enter in the terminal to remove the mod.
 
 ## Showcases
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<strong>See through a Three.js scene</strong><br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4"><img width="100%" src="docs/media/webgl.webp" alt="The spinning city changes from solid to X-ray, CRT and wireframe in the same tab." /></a><br/>
-Swap render passes without a reload.<br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4">Watch</a> · <a href="mods/canvas-xray-shader/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#3-switch-webgl-passes">Run</a>
-</td>
-<td width="50%" valign="top">
-<strong>Pin a window to Terminal</strong><br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4"><img width="100%" src="docs/media/window-portal.webp" alt="A live radar preview follows Terminal as the window moves. Undo removes the preview." /></a><br/>
-Move Terminal. The preview follows.<br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4">Watch</a> · <a href="mods/window-portal/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#2-dock-a-live-window">Run</a>
-</td>
-</tr>
-<tr>
-<td valign="top">
-<strong>Pair two VS Code windows</strong><br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4"><img width="100%" src="docs/media/vscode.webp" alt="Two VS Code workbenches mirror edits and peer cursors through a local relay." /></a><br/>
-Share cursors and edits without extensions.<br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4">Watch</a> · <a href="mods/vscode-live-coop/mod.js">Mod</a> · <a href="docs/LOCAL_DEMOS.md#4-pair-in-vs-code-without-extensions">Run</a>
-</td>
-<td valign="top">
-<strong>Control Chrome from Notepad</strong><br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4"><img width="100%" src="docs/media/notepad-chrome.webp" alt="Typing night in the chosen Notepad document toggles the sky in Chrome." /></a><br/>
-Type <code>night</code> here. Change the sky there.<br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4">Watch</a> · <a href="mods/dino-multiverse/mod.toml">Rule</a> · <a href="docs/LOCAL_DEMOS.md#1-control-chrome-from-notepad">Run</a>
-</td>
-</tr>
-</table>
+Click a preview to play the original silent recording via jsDelivr or [open the four files on GitHub](docs/media/README.md#what-you-see). Run the [Windows demos](docs/LOCAL_DEMOS.md#four-demos) from the checkout root with PowerShell 5.1+ and Go 1.27 or a local `voodoo.exe`. Use disposable windows you have permission to modify.
 
-Click any preview to play via jsDelivr. [Original files on GitHub](docs/media/README.md#what-you-see) · Recorded on Windows without sound.
+### Dock a live window inside Windows Terminal
 
-[Littlest Tokyo](docs/media/README.md#credits) by Glen Fox, CC BY 4.0. The current launchers use a local WebGL scene and temporary VS Code scratchpads to keep the demos separate from your work.
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4"><img src="docs/media/window-portal.webp" alt="The same radar sweeps in its window and in the corner of Terminal as the host moves." width="820" /></a>
+</p>
 
-## Mod the folder you just watched
+The radar is a separate window. Drag Terminal and the live preview follows it. Undo releases the Windows DWM thumbnail and leaves the radar running.
 
-Try this on the four clips above. [Their directory](docs/media/clips/) contains four MP4s and no `index.html`. Python serves its ordinary list of links. [Video Shelf](mods/video-shelf/mod.js) turns those links into players in the same tab. Start another clip and the first pauses.
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4">Play recording</a> · <a href="mods/window-portal/">Mod source</a> · <a href="docs/LOCAL_DEMOS.md#2-dock-a-live-window">Setup and cleanup</a>
 
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf.mp4"><img width="100%" src="docs/media/shelf.webp" alt="Python directory links turn into four inline players and return after undo. The server receives one request for the page." /></a>
-
-**Watch 21 seconds** · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf.mp4">English</a> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf-vi.mp4">Tiếng Việt</a> · [Files & transcript](docs/media/README.md#video-shelf)
-
-<details>
-<summary>Run it with Python, Chrome and Go</summary>
-
-Use a checkout with Python 3.10+, Chrome and Go 1.27. Start in the repository root with a free isolated Chrome session. On Windows, use `python` for `python3`.
-
-In the first terminal, serve only the recording folder on loopback.
-
-```sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory docs/media/clips
+```powershell
+powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1
 ```
 
-In another terminal at the repository root, run one line at a time. Look at the tab after each command.
+The demo creates two windows and detaches after 15 seconds. To pick your own source and host, run the following command.
 
-```sh
-go run ./cmd/voodoo attach chrome --isolated --url http://127.0.0.1:8000/
-go run ./cmd/voodoo apply mods/video-shelf chrome --isolated --tab http://127.0.0.1:8000/ --lock
-go run ./cmd/voodoo undo --mod video-shelf --app chrome --isolated
+```powershell
+powershell -STA -NoProfile -File .\scripts\demos\demo-window-portal.ps1 -Pick -Seconds 120
 ```
 
-The original list returns. Check the server log for a single `GET / HTTP/1.1` plus separate requests for the clips. Close the isolated window and stop the server with Ctrl+C. [Supported filenames and cleanup](docs/LOCAL_DEMOS.md#video-shelf)
+### Switch WebGL2 effects live in Three.js
 
-</details>
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4"><img src="docs/media/webgl.webp" alt="One rotating city changes from solid to X-ray, CRT and wireframe." width="820" /></a>
+</p>
 
-## How does a mod work?
+Look through the buildings, switch to a CRT display, then strip the scene down to its wireframe. The recording uses Littlest Tokyo. The launcher uses a small local scene so you can try all four views offline.
 
-Take [Window Portal](mods/window-portal/mod.toml). Pick a source and a host window. This rule attaches a live thumbnail when the mod starts.
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4">Play recording</a> · <a href="mods/canvas-xray-shader/">Mod source</a> · <a href="docs/LOCAL_DEMOS.md#3-switch-webgl-passes">Setup and cleanup</a>
+
+```powershell
+powershell -NoProfile -File .\scripts\demos\demo-shader-xray.ps1
+```
+
+### Pair in VS Code without extensions
+
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4"><img src="docs/media/vscode.webp" alt="Two live cursors move and both VS Code windows receive the same edits." width="820" /></a>
+</p>
+
+Two workbenches, extensions disabled. A local relay carries edits and cursor positions in both directions. The launcher uses temporary scratchpads. Copy anything you want to keep before the two-minute timer expires.
+
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4">Play recording</a> · <a href="mods/vscode-live-coop/">Mod source</a> · <a href="docs/LOCAL_DEMOS.md#4-pair-in-vs-code-without-extensions">Setup and cleanup</a>
+
+```powershell
+powershell -NoProfile -File .\scripts\demos\demo-vscode-coop.ps1
+```
+
+### Control Chrome from Notepad
+
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4"><img src="docs/media/notepad-chrome.webp" alt="The Chrome runner changes speed and switches to night when the selected document changes." width="820" /></a>
+</p>
+
+Press **Space** in the isolated Chrome window. Type `night` on a new line in the designated Notepad document. The sky changes while your cursor stays in Notepad. Try `gravity 0.25` or `speed 3x`.
+
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4">Play recording</a> · <a href="mods/dino-multiverse/">Mod source</a> · <a href="docs/LOCAL_DEMOS.md#1-control-chrome-from-notepad">Setup and cleanup</a>
+
+```powershell
+powershell -NoProfile -File .\scripts\demos\demo-dino.ps1 -ChromeDino
+```
+
+Detach with `.\voodoo.exe undo --mod dino-multiverse --app chrome --isolated`.
+
+## 60-second quickstart
+
+From a checkout with Go 1.27, try the same event before, during and after a mod. No desktop app is required. The first build may download [one Go module](go.mod).
+
+```sh
+go run ./cmd/voodoo demo
+```
+
+A 24 ms frame triggers an alert only while the 16 ms rule is active. [Change the threshold or export the mod](docs/LOCAL_DEMOS.md#frame-alert).
+
+With Python 3.10+, try [recording a write on a Python driver and replaying it on a Go driver](examples/quickstart/portable.py). Use `python` on Windows.
+
+```sh
+python3 -B examples/quickstart/portable.py
+```
+
+Look for `power = false (revision 2)`. The first write turned the test lamp on. Rollback turned it off. Both drivers expose the same writable node, so the compiled rule can run locally without a model call.
+
+No toolchain? Extract **Code → Download ZIP** and open `docs/index.html`. The recordings, mod catalog and rule builder work offline.
+
+## How it works
+
+```mermaid
+flowchart LR
+  CLI <--> S["Sidecar · graph and event bus"]
+  TUI["TUI · voodoo top"] <--> S
+  Studio <--> S
+  Agent["Coding agent"] <--> MCP["voodoo mcp"] <--> S
+  S <--> VDP["VDP v1"] <--> Drivers["Driver processes"]
+  S <--> Apps["Browser and desktop adapters"]
+```
+
+Here is the actual [Window Portal rule](mods/window-portal/mod.toml) that places the thumbnail. The launcher selects the two windows. Windows draws the live image.
 
 ```toml
 [rules.preview]
@@ -95,50 +147,59 @@ action = "graft.attach"
 args = '{"destination":{"left":8,"top":40,"right":344,"bottom":229},"fit":"cover","clientOnly":true,"opacity":255}'
 ```
 
-Windows draws the thumbnail. The mod declares its position and capabilities. The [launcher](scripts/demos/demo-window-portal.ps1) checks that the preview follows the host and releases the thumbnail on undo. Neither app needs a plugin.
+The same event bus carries a [drawing from the selected editor](internal/session/commands.go) to a [Three.js mod](mods/scene-director/mod.js). The mod samples the scene’s triangles and moves the points on the GPU. The target page ships with neither the command parser nor the effect.
 
-- **Find state.** Each adapter defines what a mod can change. Browser nodes, Windows UI Automation controls and driver state share a [queryable graph](internal/graph/).
-- **Connect behavior.** Turn events into actions across connected apps. [Deliver a command between apps](mods/dino-multiverse/mod.toml), [expose a scoped local API](mods/live-api-bridge/) or [compare two branches of a tab](mods/multiverse-sandbox/).
-- **Keep or undo a change.** Compile a supported trace event into a locked mod and replay it locally without calling a model. Undo covers tracked operations. Published messages and external writes can persist. [Rollback limits](DISCLAIMER.md) · [Security](SECURITY.md)
+| Try it locally | What to look for |
+| --- | --- |
+| [Wish](examples/quickstart/wish.py) | A locked rule and a verified rollback |
+| [MCP](examples/quickstart/mcp.py) | A client negotiates stdio and finds the lamp via `inspect_vdp` |
+| [Trace, diff and replay](examples/quickstart/debug.py) | A recorded HTTP response drives one write. The trace names the action and the diff shows the value change. |
+| [Three VDP drivers](examples/quickstart/vdp.py) | The same revision-checked write in Go, Python and TypeScript |
 
-## Quickstart
+## Write a driver
 
-**Record in Python. Replay in Go.** The [example](examples/quickstart/portable.py) records a switch turning on, disconnects the Python driver, compiles the write and checks it against a Go driver that implements the same node. It runs in a disposable profile.
+Follow the [ten-minute walkthrough](docs/WRITING_A_DRIVER.md) or read the [VDP v1 specification](docs/VDP_V1_SPEC.md). Each reference supports query, read, write, rollback and optional event subscriptions. The [shared conformance tests](sdk/vdp/conformance/reference_test.go) run 116 cases per driver.
 
-Run this from a checkout with Go 1.27 and Python 3.10+. On Windows use `python` for `python3`.
+| SDK | Runnable driver | Requirements |
+| --- | --- | --- |
+| [Go](sdk/vdp/go/) | [demo --stdio](examples/drivers/demo/) | Go 1.27 |
+| [Python](sdk/vdp/python/) | [example_driver.py](sdk/vdp/python/example_driver.py) | Python 3.10+, standard library |
+| [TypeScript](sdk/vdp/ts/) | [example_driver.ts](sdk/vdp/ts/example_driver.ts) · [ready-to-run JS](sdk/vdp/ts/example_driver.js) | Node 24+, no runtime packages |
 
-```sh
-python3 -B examples/quickstart/portable.py
+Also see the [Rust](sdk/vdp/rust/example.rs) and [C++20](sdk/vdp/cpp/example.cpp) SDK examples.
+
+## Connect a coding agent
+
+Add this [MCP server](examples/quickstart/mcp.json) to a client that can find `voodoo` on PATH.
+
+```json
+{
+  "mcpServers": {
+    "voodoo": { "command": "voodoo", "args": ["mcp"] }
+  }
+}
 ```
 
-Look for `power = false (revision 2)`. The Go driver started at revision 0. The runtime verified the new value after the write and the original value after rollback.
+Start with *“Call `inspect_vdp` and list the connected drivers. Make no changes.”* An empty list is normal in a fresh profile. [30 tools](mcp.json) · [MCP recipes](docs/MCP_RECIPES.md) · [Codex configuration](examples/quickstart/config.toml)
 
-**Go only** · `go run ./cmd/voodoo demo` runs an in-memory rule without opening an app. [Export it or try a different threshold](docs/LOCAL_DEMOS.md#frame-alert).
+## Measured performance
 
-**No toolchain** · choose **Code → Download ZIP**, extract it and open `docs/index.html` in a browser. You can watch the demos, browse the mod catalog and try the rule builder offline.
+[Three-run medians on Windows 11, Intel Core i3-1215U](docs/BENCHMARKS.md) were **186 µs** per VDP stdio read, **365 µs** per authenticated Sidecar HTTP echo and **3.50 ms** per synced journal append. Reusing frame buffers cut write allocations from **288 to 112 B** and read allocations from **320 to 224 B** per frame. Isolated frame timings rose slightly.
 
-### Windows launchers
+## Local drivers
 
-Use PowerShell in the checkout with Go 1.27 or a local `voodoo.exe`. Review the [requirements and cleanup steps](docs/LOCAL_DEMOS.md) first. Use disposable windows you have permission to modify.
+The CLI and eight drivers build for Windows x64, Linux x64 and macOS on Intel or Apple silicon. Live features depend on the host. The [11 fixture recipes](examples/drivers/recipes/) use separate Windows x64 companions. See [build steps, requirements and cleanup](docs/LOCAL_DEMOS.md).
+
+### Replay a shader
+
+In PowerShell 7 on Windows x64 with Go 1.27, MSYS2 UCRT64 at `C:\msys64\ucrt64`, WARP and `d3dcompiler_47.dll`, run this [DirectX 12 fixture](drivers/gfx/). Read back **red → green → red** as Voodoo replaces the pixel shader and restores the original pipeline.
 
 ```powershell
-# Start with two demo windows. The preview detaches after 15 seconds.
-powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1
+& ./drivers/gfx/build.ps1 -Backend dx12
+go run -mod=readonly ./examples/drivers/demo -replay gfx dx12
 ```
 
-<details>
-<summary>Choose your own windows or run the other three demos</summary>
-
-Run one command at a time. In the picker, Esc cancels before setup.
-
-```powershell
-powershell -STA -NoProfile -File .\scripts\demos\demo-window-portal.ps1 -Pick -Seconds 120
-powershell -NoProfile -File .\scripts\demos\demo-shader-xray.ps1
-powershell -NoProfile -File .\scripts\demos\demo-vscode-coop.ps1
-powershell -NoProfile -File .\scripts\demos\demo-dino.ps1 -ChromeDino
-```
-
-</details>
+[All driver recipes](docs/LOCAL_DEMOS.md) · [Measured performance](benchmarks/RESULTS.md) · [Recovery tests](scripts/verify-reliability.ps1) · [Local examples](examples/quickstart/)
 
 ## Install
 
@@ -162,35 +223,6 @@ sh install.sh
 [Checksums, manual install and uninstall](packaging/README.md)
 
 </details>
-
-## Connect a coding agent
-
-Add this [MCP server](examples/quickstart/mcp.json) to a client that can find `voodoo` on PATH.
-
-```json
-{
-  "mcpServers": {
-    "voodoo": { "command": "voodoo", "args": ["mcp"] }
-  }
-}
-```
-
-Start with *“Call `inspect_vdp` and list the connected drivers. Make no changes.”* An empty list is normal in a fresh profile. [30 tools](mcp.json) · [MCP recipes](docs/MCP_RECIPES.md) · [Codex configuration](examples/quickstart/config.toml)
-
-## Local drivers
-
-Write a [VDP driver](docs/WRITING_A_DRIVER.md) to expose a new target. [Go](sdk/vdp/go/example/) · [Python](sdk/vdp/python/example.py) · [TypeScript](sdk/vdp/ts/example.mts) · [Rust](sdk/vdp/rust/example.rs) · [C++20](sdk/vdp/cpp/example.cpp) · [Protocol](docs/VDP_V1_SPEC.md)
-
-### Replay a shader
-
-In PowerShell 7 on Windows x64 with Go 1.27, MSYS2 UCRT64 at `C:\msys64\ucrt64`, WARP and `d3dcompiler_47.dll`, run this [DirectX 12 fixture](drivers/gfx/). Read back **red → green → red** as Voodoo replaces the pixel shader and restores the original pipeline.
-
-```powershell
-& ./drivers/gfx/build.ps1 -Backend dx12
-go run -mod=readonly ./examples/drivers/demo -replay gfx dx12
-```
-
-[All driver recipes](docs/LOCAL_DEMOS.md) · [Measured performance](benchmarks/RESULTS.md) · [Recovery tests](scripts/verify-reliability.ps1) · [Local examples](examples/quickstart/)
 
 ## Undo and recovery
 

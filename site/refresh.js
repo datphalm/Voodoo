@@ -72,13 +72,16 @@ function catalogItem(id, text) {
       throw Error("Invalid mod metadata for " + id);
     }
   }
-  // Include Video Shelf's complete entry point as text in the offline walkthrough.
-  const source = id === "video-shelf" ?
-    `<h3>mod.js</h3><pre tabindex="0"><code>${escapeText(read(path.join(mods, id, "mod.js")))}</code></pre>` : "";
+  // Include the entry points for the two local walkthroughs as inert text.
+  const files = id === "scene-director" ? ["mod.js", "particles.js"] : id === "video-shelf" ? ["mod.js"] : [];
+  const source = files.map(file =>
+    `<h3>${file}</h3><pre tabindex="0"><code>${escapeText(read(path.join(mods, id, file)))}</code></pre>`
+  ).join("");
   const link = source ? "" :
     `<a href="https://github.com/datphalm/Voodoo/tree/main/mods/${id}" aria-label="View source for ${id}">Source ↗</a>`;
   const demos = {"dino-multiverse":"dino", "canvas-xray-shader":"shader-xray",
-    "window-portal":"window-portal", "vscode-live-coop":"vscode-coop", "video-shelf":"video-shelf"};
+    "window-portal":"window-portal", "vscode-live-coop":"vscode-coop", "video-shelf":"video-shelf",
+    "scene-director":"scene-director"};
   const targetNames = targets.map(t => ({"*":"Wildcard", "code":"VS Code", "local":"Local"})[t] ||
     t.charAt(0).toUpperCase() + t.slice(1));
   const tags = caps.map(c => '<code>' + c + '</code>').join(" ");

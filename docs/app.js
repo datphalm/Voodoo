@@ -70,7 +70,7 @@ function setupNarration(figure) {
       link.setAttribute("aria-current", "true");
       film.lang = link.lang;
       film.setAttribute("aria-label", link.lang === "vi" ?
-        (film.id === "film" ? "Voodoo" : "Video Shelf") + " với lời đọc và phụ đề tiếng Việt" :
+        "Video Shelf với lời đọc và phụ đề tiếng Việt" :
         englishLabel);
       film.src = link.href;
       // After a paused seek, show the new captioned frame without requiring
@@ -97,7 +97,67 @@ function setupFilms() {
   }
 }
 
+function drawingCommand(pixels) {
+  if (!/^[.#]{49}$/.test(pixels) || pixels.length !== 49 || !pixels.includes("#")) return "";
+  return "draw\n" + pixels.match(/.{7}/g).join("\n");
+}
+
+function setupScene() {
+  const board = byID("pixel-board");
+  const views = [...document.querySelectorAll("#views button")];
+  const frames = [...document.querySelectorAll(".stage img")];
+  const caption = byID("scene-description");
+  const actions = byID("pixel-actions");
+  const messages = [
+    caption.textContent,
+    "Wireframe capture. Follow the rails through the buildings.",
+    "Point cloud capture. The mod samples 60,000 points from the city’s triangles.",
+    "Heart capture. The mod moves those same points into a beating heart."
+  ];
+  const initial = [".......", ".#...#.", ".#...#.", ".......", "#.....#", ".#...#.", "..###.."].join("");
+  let pixels = initial;
+  function update() {
+    const command = drawingCommand(pixels);
+    byID("copy-drawing").disabled = !command;
+    byID("drawing").textContent = command;
+    byID("drawing").hidden = true;
+    caption.textContent = command ?
+      "Drawing editor · Click a cell, then copy the pattern to Notepad. This preview runs offline." :
+      "Turn on at least one cell to copy a drawing.";
+    [...board.children].forEach((cell, i) => cell.setAttribute("aria-pressed", String(pixels[i] === "#")));
+  }
+  for (let i = 0; i < 49; i++) {
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.setAttribute("aria-label", "Row " + (1 + Math.floor(i / 7)) + ", column " + (1 + i % 7));
+    cell.tabIndex = i === 0 ? 0 : -1;
+    cell.addEventListener("keydown", event => {
+      const step = {ArrowUp: -7, ArrowDown: 7, ArrowLeft: -1, ArrowRight: 1}[event.key];
+      if (typeof step !== "number") return;
+      event.preventDefault();
+      board.children[(i + step + 49) % 49].focus();
+    });
+    cell.addEventListener("focus", () => {
+      for (const item of board.children) item.tabIndex = item === cell ? 0 : -1;
+    });
+    cell.addEventListener("click", () => {
+      pixels = pixels.slice(0, i) + (pixels[i] === "#" ? "." : "#") + pixels.slice(i + 1);
+      update();
+    });
+    board.appendChild(cell);
+  }
+  byID("reset-drawing").addEventListener("click", () => { pixels = initial; update(); });
+  views.forEach((button, index) => button.addEventListener("click", () => {
+    views.forEach((view, i) => view.setAttribute("aria-pressed", String(i === index)));
+    frames.forEach((frame, i) => { frame.hidden = i !== index; });
+    actions.hidden = board.hidden = index !== frames.length;
+    if (board.hidden) caption.textContent = messages[index];
+    else update();
+  }));
+}
+
 function startPage() {
+  setupScene();
   setupFilms();
   const layers = [
     byID("layer-info").textContent,
@@ -198,5 +258,5 @@ function startPage() {
   }
 }
 
-if (typeof module !== "undefined") module.exports = {ruleSettings, shareBase, ruleExample};
+if (typeof module !== "undefined") module.exports = {ruleSettings, shareBase, ruleExample, drawingCommand};
 else startPage();

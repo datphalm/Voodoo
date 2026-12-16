@@ -4,9 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#101214" />
-  <meta name="description" content="Give running apps features they never shipped. Watch four Windows mods and record a Python action that a Go driver can replay." />
+  <meta name="description" content="Mod running apps on your machine. Connect Notepad to a 3D city, dock a live window in Terminal and pair two VS Code editors." />
   <meta property="og:title" content="Voodoo — Mod anything." />
-  <meta property="og:description" content="Give running apps features they never shipped. Watch four Windows mods and record a Python action that a Go driver can replay." />
+  <meta property="og:description" content="Mod running apps on your machine. Connect Notepad to a 3D city, dock a live window in Terminal and pair two VS Code editors." />
   <meta property="og:image" content="https://raw.githubusercontent.com/datphalm/Voodoo/main/docs/assets/social-preview.png" />
   <meta property="og:image:alt" content="Voodoo. Mod anything." />
   <meta name="twitter:card" content="summary_large_image" />
@@ -34,26 +34,51 @@
       <div class="intro">
         <p class="eyebrow"><span class="status-dot"></span> Local modding runtime</p>
         <h1 id="title">Mod <em>anything.</em></h1>
-        <p class="lead">Give running apps features they never shipped. Connect windows, change a render pass or turn an action into a reusable mod. Keep the app’s source untouched.</p>
+        <p class="lead">Connect Notepad to a 3D city. Dock a live window in Terminal. Pair two editors. Voodoo changes what apps can do while they’re running, without editing their source.</p>
         <div class="actions">
           <a class="button primary" href="#showcase">See four mods <span aria-hidden="true">↓</span></a>
-          <a class="button secondary" href="#try-video-shelf">Try a mod <span aria-hidden="true">↘</span></a>
+          <a class="button secondary" href="#try-scene-director">Try a mod <span aria-hidden="true">↘</span></a>
         </div>
         <p class="platform">Go CLI <span>·</span> MCP <span>·</span> MIT</p>
       </div>
-      <figure class="film">
-        <video id="film" controls="controls" playsinline="playsinline" preload="none" width="1280" height="720" poster="media/voodoo.jpg" src="media/voodoo.mp4" aria-label="Voodoo walkthrough in English with open captions">
-          <a href="media/voodoo.mp4">Open the video</a>
-        </video>
-        <figcaption>
-          <span class="mono">52s <span class="slash">/</span> Voiceover</span>
-          <div class="languages" role="group" aria-label="Narration and captions">
-            <a href="media/voodoo.mp4" lang="en" aria-current="true">English</a>
-            <a href="media/voodoo-vi.mp4" lang="vi">Tiếng Việt</a>
+      <div class="director" id="try-scene-director">
+        <div class="switcher">
+          <div class="mode">
+            <h2>Scene Director</h2>
+            <p>Notepad <span aria-hidden="true">→</span> Chrome</p>
+            <div id="views" role="group" aria-label="Preview a command">
+              <button type="button" aria-pressed="true">home</button>
+              <button type="button" aria-pressed="false">wire</button>
+              <button type="button" aria-pressed="false">dust</button>
+              <button type="button" aria-pressed="false">heart</button>
+              <button type="button" aria-pressed="false">draw</button>
+            </div>
           </div>
-          <a class="transcript" href="media/README.md">Transcript</a>
-        </figcaption>
-      </figure>
+          <div class="stage">
+            <img width="768" height="576" src="media/scene-home.jpg" alt="The original Littlest Tokyo scene" />
+            <img width="768" height="576" src="media/scene-wire.jpg" alt="The same scene rendered as a wireframe" hidden="hidden" />
+            <img width="768" height="576" src="media/scene-dust.jpg" alt="60,000 points on the surfaces of the city" hidden="hidden" />
+            <img width="768" height="576" src="media/scene-heart.jpg" alt="The same points form a pink heart" hidden="hidden" />
+            <div id="pixel-board" hidden="hidden" role="group" aria-label="Edit a seven by seven drawing"></div>
+          </div>
+        </div>
+        <div class="scene-foot">
+          <p id="scene-description" aria-live="polite">Capture from the original Three.js example. Select a word to see the mod.</p>
+          <div id="pixel-actions" hidden="hidden">
+            <button type="button" id="reset-drawing">Reset</button>
+            <button type="button" class="copy" id="copy-drawing" data-copy="drawing">Copy drawing</button>
+            <pre hidden="hidden" id="drawing"></pre>
+          </div>
+          <details>
+            <summary>Run on Windows</summary>
+            <p>From a checkout with Python 3.10+, Go 1.27 and Chrome with WebGL 2. The first run downloads 7 MB of verified Three.js r187 files.</p>
+            <pre><code id="launch-scene">python -B scripts/demos/scene_director.py --notepad</code></pre>
+            <button class="copy" data-copy="launch-scene">Copy launcher</button>
+            <p>Type a command in the new Notepad document or replace all its text with your copied drawing. Press Enter in the terminal to undo.</p>
+          </details>
+          <div class="attribution"><a href="gallery.html#scene-director">Mod source ↗</a><a href="media/README.md">Littlest Tokyo · Glen Fox · CC BY 4.0</a></div>
+        </div>
+      </div>
     </section>
 
     <section class="band" id="showcase" aria-labelledby="showcase-heading">
@@ -125,7 +150,7 @@
             </div>
           </article>
         </div>
-        <p class="note">The original clips are silent. The tour includes narration and captions. <a href="media/README.md">Littlest Tokyo by Glen Fox, CC BY 4.0 · Credits</a></p>
+        <p class="note">The four original recordings are silent. <a href="media/README.md">Littlest Tokyo by Glen Fox, CC BY 4.0 · Credits</a></p>
         <p class="more"><a href="#try-video-shelf">Mod these four files ↓</a><a class="button secondary" href="gallery.html">Browse all mods <span aria-hidden="true">→</span></a> <a href="https://github.com/datphalm/Voodoo/blob/main/docs/LOCAL_DEMOS.md#four-demos">Setup and cleanup ↗</a></p>
       </div>
     </section>

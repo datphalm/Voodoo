@@ -1,94 +1,144 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/voodoo-logo-dark.svg" />
-    <img src="docs/assets/voodoo-logo-light.svg" width="300" alt="Voodoo" />
-  </picture>
-</p>
+<div align="center">
 
-<h2 align="center">Mod anything.</h2>
-<p align="center">Thêm tính năng cho ứng dụng đang chạy mà không sửa mã nguồn của ứng dụng đó.<br/>
-Voodoo chạy trên máy của bạn, kết nối các ứng dụng và biến thao tác thành bản mod có thể dùng lại.</p>
-<p align="center">
-  <a href="#demo">Bốn demo</a> · <a href="#python-go">Chạy thử</a> · <a href="mods/">15 mod</a> · <a href="docs/WRITING_A_DRIVER.md">Driver</a> · <a href="#mcp">MCP</a> · <a href="README.md">English</a>
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/voodoo-logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/voodoo-logo-light.svg" />
+  <img src="docs/assets/voodoo-logo-light.svg" alt="voodoo" width="340" />
+</picture>
 
-<p align="center">
-  <strong>Xem bản lồng tiếng · 52 giây</strong> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/voodoo-vi.mp4">Tiếng Việt</a> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/voodoo.mp4">English</a> · <a href="docs/media/README.md">Tệp gốc và lời thoại</a>
-</p>
+<br />
 
-## Demo
+**Phần mềm mã nguồn đóng cũng có thể thay đổi ngay khi đang chạy.**
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<strong>Nhìn xuyên mô hình Three.js</strong><br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4"><img width="100%" src="docs/media/webgl.webp" alt="Thành phố đang xoay chuyển qua các chế độ X-ray, CRT và khung lưới." /></a><br/>
-Đổi cách vẽ mà không tải lại trang.<br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4">Xem</a> · <a href="mods/canvas-xray-shader/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#3-switch-webgl-passes">Thử</a>
-</td>
-<td width="50%" valign="top">
-<strong>Ghim cửa sổ vào Terminal</strong><br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4"><img width="100%" src="docs/media/window-portal.webp" alt="Khung radar đi theo Terminal khi di chuyển và biến mất khi gỡ mod." /></a><br/>
-Kéo Terminal, khung xem trước đi theo.<br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4">Xem</a> · <a href="mods/window-portal/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#2-dock-a-live-window">Thử</a>
-</td>
-</tr>
-<tr>
-<td valign="top">
-<strong>Nối hai cửa sổ VS Code</strong><br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4"><img width="100%" src="docs/media/vscode.webp" alt="Hai cửa sổ VS Code cùng hiển thị thao tác gõ và con trỏ của nhau." /></a><br/>
-Cùng gõ, cùng sửa, không cần tiện ích.<br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4">Xem</a> · <a href="mods/vscode-live-coop/mod.js">Mã</a> · <a href="docs/LOCAL_DEMOS.md#4-pair-in-vs-code-without-extensions">Thử</a>
-</td>
-<td valign="top">
-<strong>Dùng Notepad điều khiển Chrome</strong><br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4"><img width="100%" src="docs/media/notepad-chrome.webp" alt="Gõ night vào tài liệu Notepad đã chọn để chuyển ngày và đêm trong Chrome." /></a><br/>
-Gõ <code>night</code> ở đây, đổi màu trời bên kia.<br/>
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4">Xem</a> · <a href="mods/dino-multiverse/mod.toml">Mã</a> · <a href="docs/LOCAL_DEMOS.md#1-control-chrome-from-notepad">Thử</a>
-</td>
-</tr>
-</table>
+**Mod anything.** Sửa chung một đoạn mã từ hai cửa sổ VS Code. Ghim hình ảnh trực tiếp của một ứng dụng vào Terminal. Biến vài dòng trong Notepad thành bảng điều khiển cả thành phố 3D.
 
-Bấm vào ảnh để xem qua jsDelivr. [Bốn video gốc trên GitHub](docs/media/README.md#what-you-see) được quay trên Windows và không có âm thanh.
+[![CI](https://img.shields.io/badge/CI-win_%C2%B7_linux_%C2%B7_macos-22C55E?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+[![CLI and MCP 2.0.0](https://img.shields.io/badge/CLI_%26_MCP-2.0.0-0EA5E9?style=flat-square)](CHANGELOG.md)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![VDP v1](https://img.shields.io/badge/VDP-v1-475569?style=flat-square)](docs/VDP_V1_SPEC.md)
+[![30 MCP tools](https://img.shields.io/badge/MCP-30_tools-334155?style=flat-square)](mcp.json)
 
-Mô hình [Littlest Tokyo](docs/media/README.md#credits) của Glen Fox được phát hành theo CC BY 4.0. Khi bạn chạy thử, trình khởi chạy dùng cảnh WebGL cục bộ và hai vùng soạn thảo tạm trong VS Code để tách demo khỏi dự án đang mở.
+[Trình diễn](#trình-diễn) · [Chạy thử](#chạy-thử-trong-60-giây) · [16 mod](mods/) · [Viết driver](docs/WRITING_A_DRIVER.md) · [Hiệu năng](docs/BENCHMARKS.md) · <a href="README.md">English</a>
 
-## Thử mod chính thư mục chứa bốn video
+<br />
 
-Trong [thư mục này](docs/media/clips/) chỉ có bốn tệp MP4. Chạy máy chủ có sẵn của Python, trình duyệt sẽ hiện danh sách liên kết. Bật [Video Shelf](mods/video-shelf/mod.js) và bốn trình phát xuất hiện ngay trong tab đó. Khi bạn mở video tiếp theo, video đang phát tự dừng.
+<a href="docs/LOCAL_DEMOS.md#scene-director"><img src="docs/media/scene-director.webp" alt="Trong cùng một tab, 60.000 điểm lấy từ mô hình thành phố chuyển thành hình vẽ trong Notepad. Sửa vài dấu thăng để khuôn mặt cười và nháy mắt." width="880" /></a>
 
-<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf-vi.mp4"><img width="100%" src="docs/media/shelf.webp" alt="Bốn đường dẫn trở thành bốn trình phát rồi trở lại như cũ. Máy chủ chỉ nhận một yêu cầu tải trang." /></a>
+<sub><b>Notepad → Chrome.</b> Vẽ bằng <code>#</code> và <code>.</code> Voodoo xếp 60.000 điểm lấy từ bề mặt thành phố theo hình bạn vẽ. <a href="docs/media/README.md#credits">Littlest Tokyo của Glen Fox · CC BY 4.0</a></sub>
 
-**Xem trong 21 giây** · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf-vi.mp4">Tiếng Việt</a> · <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/shelf.mp4">English</a> · [Tệp gốc và lời thoại](docs/media/README.md#video-shelf)
+</div>
 
-<details>
-<summary>Chạy thử bằng Python, Chrome và Go</summary>
+Voodoo là môi trường chạy mod ngay trên máy. Mỗi bộ kết nối cho biết bạn có thể đọc, sửa hay theo dõi phần nào của ứng dụng. Một mod ghép sự kiện ở nơi này với hành động ở nơi khác. CLI, Studio và trợ lý lập trình cùng nhìn thấy trạng thái đó qua một tiến trình Sidecar cục bộ.
 
-Mở hai cửa sổ dòng lệnh tại thư mục gốc của repo. Cần Python 3.10+, Chrome và Go 1.27. Dùng phiên Chrome biệt lập chưa chạy mod nào khác. Trên Windows, thay `python3` bằng `python`.
+Thử [Scene Director](mods/scene-director/mod.js) trên Windows với Chrome, WebGL 2, Go 1.27 và Python 3.10+. Lần đầu, lệnh này tải khoảng 7 MB từ Three.js r187, kiểm tra mã băm rồi mở ví dụ gốc trong hồ sơ Chrome riêng.
 
-Ở cửa sổ đầu, chỉ phục vụ thư mục chứa video qua địa chỉ cục bộ.
-
-```sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory docs/media/clips
+```powershell
+python -B scripts/demos/scene_director.py --notepad
 ```
 
-Ở cửa sổ còn lại, chạy từng lệnh và quan sát tab Chrome sau mỗi bước.
+Trong tài liệu Notepad mới, gõ lần lượt `wire`, `dust` và `heart` trên các dòng riêng. Sau đó thay toàn bộ nội dung bằng [một hình 7 × 7](docs/LOCAL_DEMOS.md#scene-director). Đổi chỗ dòng thứ 5 và thứ 7 của hình để biến mặt buồn thành mặt cười. Nhấn Enter trong terminal để gỡ mod.
 
-```sh
-go run ./cmd/voodoo attach chrome --isolated --url http://127.0.0.1:8000/
-go run ./cmd/voodoo apply mods/video-shelf chrome --isolated --tab http://127.0.0.1:8000/ --lock
-go run ./cmd/voodoo undo --mod video-shelf --app chrome --isolated
+## Trình diễn
+
+Bốn bản quay gốc đều không có âm thanh. Bấm vào từng hình để phát qua jsDelivr hoặc [mở tệp trên GitHub](docs/media/README.md#what-you-see). Chạy các lệnh sau từ thư mục gốc của dự án bằng PowerShell 5.1+ với Go 1.27 hoặc `voodoo.exe`. Chỉ dùng cửa sổ thử nghiệm bạn được phép thay đổi.
+
+### Ghim một cửa sổ đang chạy vào Windows Terminal
+
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4"><img src="docs/media/window-portal.webp" alt="Cùng một vệt quét xuất hiện trên cửa sổ radar và trong góc Terminal khi di chuyển." width="820" /></a>
+</p>
+
+Bảng radar nằm ở một cửa sổ riêng. Kéo Terminal, hình thu nhỏ trực tiếp đi theo. Khi gỡ mod, hình thu nhỏ DWM biến mất và cửa sổ radar vẫn chạy.
+
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/02-window-portal.mp4">Xem bản gốc</a> · <a href="mods/window-portal/">Mã nguồn mod</a> · <a href="docs/LOCAL_DEMOS.md#2-dock-a-live-window">Cách chạy và gỡ</a>
+
+```powershell
+powershell -NoProfile -File .\scripts\demos\demo-window-portal.ps1
 ```
 
-Sau lệnh cuối, bốn liên kết ban đầu hiện lại. Kiểm tra nhật ký ở cửa sổ thứ nhất. Chỉ có một dòng `GET / HTTP/1.1` cho trang, các tệp video có yêu cầu riêng. Đóng cửa sổ Chrome biệt lập và nhấn Ctrl+C để dừng máy chủ. [Giới hạn và cách dọn dẹp](docs/LOCAL_DEMOS.md#video-shelf).
+Bản thử tự tạo hai cửa sổ và gỡ hình sau 15 giây. Để tự chọn hai cửa sổ, dùng lệnh sau.
 
-</details>
+```powershell
+powershell -STA -NoProfile -File .\scripts\demos\demo-window-portal.ps1 -Pick -Seconds 120
+```
 
-## Tại sao một mod dùng được ở nhiều nơi?
+### Thay hiệu ứng WebGL2 trong lúc Three.js đang chạy
 
-Mỗi bộ kết nối xác định phần trạng thái mà Voodoo có thể đọc hoặc thay đổi. [Đồ thị chung](internal/graph/) cho phép truy vấn phần tử trình duyệt, điều khiển Windows và trạng thái do driver cung cấp. Một quy tắc có thể nhận sự kiện ở một ứng dụng rồi thực hiện hành động ở ứng dụng khác.
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4"><img src="docs/media/webgl.webp" alt="Thành phố đang xoay lần lượt hiện hiệu ứng X-ray, CRT và khung lưới." width="820" /></a>
+</p>
 
-Ví dụ, sau khi bạn chọn cửa sổ nguồn và đích, [Window Portal](mods/window-portal/mod.toml) dùng quy tắc sau để ghim khung xem trực tiếp.
+Nhìn xuyên qua các tòa nhà, chuyển sang màn hình CRT rồi hiện khung lưới. Bản quay dùng Littlest Tokyo. Lệnh bên dưới mở một cảnh nhỏ trên máy để bạn thử cả bốn chế độ ngoại tuyến.
+
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/01-webgl.mp4">Xem bản gốc</a> · <a href="mods/canvas-xray-shader/">Mã nguồn mod</a> · <a href="docs/LOCAL_DEMOS.md#3-switch-webgl-passes">Cách chạy và gỡ</a>
+
+```powershell
+powershell -NoProfile -File .\scripts\demos\demo-shader-xray.ps1
+```
+
+### Kết nối hai cửa sổ VS Code để cùng sửa mã
+
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4"><img src="docs/media/vscode.webp" alt="Hai con trỏ di chuyển và cả hai cửa sổ VS Code cùng nhận nội dung mới." width="820" /></a>
+</p>
+
+Hai cửa sổ VS Code đều tắt tiện ích mở rộng. Một relay cục bộ chuyển nội dung vừa sửa và vị trí con trỏ theo cả hai chiều. Hãy chép lại phần bạn muốn giữ trước khi hai vùng soạn thảo tạm đóng sau hai phút.
+
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/03-vscode.mp4">Xem bản gốc</a> · <a href="mods/vscode-live-coop/">Mã nguồn mod</a> · <a href="docs/LOCAL_DEMOS.md#4-pair-in-vs-code-without-extensions">Cách chạy và gỡ</a>
+
+```powershell
+powershell -NoProfile -File .\scripts\demos\demo-vscode-coop.ps1
+```
+
+### Điều khiển Chrome từ Notepad
+
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4"><img src="docs/media/notepad-chrome.webp" alt="Khi tài liệu được chọn thay đổi, trò chạy trong Chrome đổi tốc độ và chuyển sang ban đêm." width="820" /></a>
+</p>
+
+Nhấn **Space** trong cửa sổ Chrome riêng. Gõ `night` ở dòng mới trong tài liệu Notepad được chọn. Bầu trời đổi màu khi con trỏ vẫn ở Notepad. Bạn cũng có thể thử `gravity 0.25` hoặc `speed 3x`.
+
+<a href="https://cdn.jsdelivr.net/gh/datphalm/Voodoo@c94a22fa7540f21b53e8417fee16391b67ebe8b5/docs/media/clips/04-notepad-chrome.mp4">Xem bản gốc</a> · <a href="mods/dino-multiverse/">Mã nguồn mod</a> · <a href="docs/LOCAL_DEMOS.md#1-control-chrome-from-notepad">Cách chạy và gỡ</a>
+
+```powershell
+powershell -NoProfile -File .\scripts\demos\demo-dino.ps1 -ChromeDino
+```
+
+Gỡ riêng mod bằng `.\voodoo.exe undo --mod dino-multiverse --app chrome --isolated`.
+
+## Chạy thử trong 60 giây
+
+Từ thư mục gốc với Go 1.27, thử gửi cùng một sự kiện trước, trong và sau khi bật mod. Lần biên dịch đầu có thể cần tải [một mô-đun Go](go.mod).
+
+```sh
+go run ./cmd/voodoo demo
+```
+
+Một khung hình mất 24 ms chỉ kích hoạt cảnh báo khi quy tắc 16 ms đang bật. Bạn có thể [đổi ngưỡng hoặc xuất mod](docs/LOCAL_DEMOS.md#frame-alert).
+
+Nếu có Python 3.10+, hãy [ghi một lần thay đổi trên driver Python rồi phát lại với driver Go](examples/quickstart/portable.py). Trên Windows, dùng `python` thay cho `python3`.
+
+```sh
+python3 -B examples/quickstart/portable.py
+```
+
+Dòng `power = false (revision 2)` cho biết đèn thử đã bật ở lần ghi thứ nhất rồi tắt khi hoàn tác. Hai driver cùng hỗ trợ một thuộc tính, nên quy tắc đã biên dịch có thể chạy trên máy mà không cần gọi mô hình AI.
+
+Chưa có công cụ lập trình? Chọn **Code → Download ZIP**, giải nén và mở `docs/index.html` để xem các bản quay, duyệt mod hoặc thử viết quy tắc ngoại tuyến.
+
+## Cách hoạt động
+
+```mermaid
+flowchart LR
+  CLI <--> S["Sidecar · graph and event bus"]
+  TUI["TUI · voodoo top"] <--> S
+  Studio <--> S
+  Agent["Coding agent"] <--> MCP["voodoo mcp"] <--> S
+  S <--> VDP["VDP v1"] <--> Drivers["Driver processes"]
+  S <--> Apps["Browser and desktop adapters"]
+```
+
+Đây là [quy tắc thật của Window Portal](mods/window-portal/mod.toml). Trình khởi chạy chọn hai cửa sổ. Quy tắc chỉ định vị trí và Windows vẽ hình thu nhỏ trực tiếp.
 
 ```toml
 [rules.preview]
@@ -97,31 +147,30 @@ action = "graft.attach"
 args = '{"destination":{"left":8,"top":40,"right":344,"bottom":229},"fit":"cover","clientOnly":true,"opacity":255}'
 ```
 
-Windows vẽ khung xem. Mod khai báo vị trí, kích thước và quyền cần thiết. [Trình khởi chạy](scripts/demos/demo-window-portal.ps1) kiểm tra khung đi theo cửa sổ đích và được gỡ khi kết thúc.
+Cùng cơ chế chuyển sự kiện đó đưa [hình vẽ từ ô soạn thảo đã chọn](internal/session/commands.go) sang [mod Three.js](mods/scene-director/mod.js). Mod lấy mẫu từ các tam giác của cảnh rồi di chuyển điểm bằng GPU. Toàn bộ phần đọc lệnh và hiệu ứng nằm ngoài mã nguồn của trang gốc.
 
-## Python, Go
+| Ví dụ | Điều cần quan sát |
+| --- | --- |
+| [Wish](examples/quickstart/wish.py) | Kiểm tra khóa và kết quả hoàn tác |
+| [MCP](examples/quickstart/mcp.py) | Tìm driver đang kết nối qua `inspect_vdp` |
+| [Trace, diff và replay](examples/quickstart/debug.py) | So sánh trạng thái trước và sau một lần ghi |
+| [Ba driver VDP](examples/quickstart/vdp.py) | Kiểm tra phiên bản trước khi ghi với Go, Python và TypeScript |
 
-**Ghi thao tác bằng Python. Phát lại trên Go.** [Ví dụ này](examples/quickstart/portable.py) bật một bóng đèn mô phỏng, ngắt kết nối driver Python và biên dịch thao tác đã ghi thành bản mod có `voodoo.lock`. Driver Go cung cấp cùng thuộc tính để chạy lại và kiểm tra hoàn tác. Cả hai chạy trên máy của bạn, không gọi mô hình AI.
+## Viết driver
 
-Từ thư mục gốc của repo, dùng Go 1.27 và Python 3.10+.
+Đọc [hướng dẫn mười phút](docs/WRITING_A_DRIVER.md) hoặc [đặc tả VDP v1](docs/VDP_V1_SPEC.md). Mỗi driver tham chiếu hỗ trợ truy vấn, đọc, ghi, hoàn tác và đăng ký sự kiện. [Bộ kiểm thử](sdk/vdp/conformance/reference_test.go) chạy 116 trường hợp cho mỗi driver tham chiếu.
 
-```sh
-python3 -B examples/quickstart/portable.py
-```
+| SDK | Driver chạy được | Yêu cầu |
+| --- | --- | --- |
+| [Go](sdk/vdp/go/) | [demo --stdio](examples/drivers/demo/) | Go 1.27 |
+| [Python](sdk/vdp/python/) | [example_driver.py](sdk/vdp/python/example_driver.py) | Python 3.10+, thư viện chuẩn |
+| [TypeScript](sdk/vdp/ts/) | [example_driver.ts](sdk/vdp/ts/example_driver.ts) · [JS](sdk/vdp/ts/example_driver.js) | Node 24+ |
 
-Tìm dòng `power = false (revision 2)`. Driver Go khởi đầu ở phiên bản 0. Lần bật tăng số phiên bản lên 1, lần hoàn tác tăng lên 2. Muốn áp dụng cho ứng dụng khác, bạn cần thao tác có thể phát lại và driver tương thích.
+Xem thêm ví dụ [Rust](sdk/vdp/rust/example.rs) và [C++20](sdk/vdp/cpp/example.cpp).
 
-- **Chỉ có Go** · Chạy `go run ./cmd/voodoo demo` để thử một quy tắc trong bộ nhớ.
-- **Không muốn cài thêm** · Chọn **Code → Download ZIP**, giải nén rồi mở `docs/index.html` để xem hai video lồng tiếng, bốn bản quay gốc và danh mục mod.
-- **Windows** · Xem [điều kiện và lệnh chạy](docs/LOCAL_DEMOS.md#four-demos). Chọn hai cửa sổ thử nghiệm mà bạn có quyền thay đổi. Nhấn Esc để hủy trước khi bắt đầu.
+## Kết nối trợ lý lập trình
 
-```powershell
-powershell -STA -NoProfile -File .\scripts\demos\demo-window-portal.ps1 -Pick -Seconds 120
-```
-
-## MCP
-
-Cài CLI bằng `go install ./cmd/voodoo`. Thêm thư mục chứa chương trình vào PATH, chạy `voodoo doctor`, rồi thêm [cấu hình MCP](examples/quickstart/mcp.json) vào công cụ lập trình của bạn.
+Thêm [cấu hình MCP](examples/quickstart/mcp.json) vào ứng dụng có thể tìm thấy `voodoo` trên PATH.
 
 ```json
 {
@@ -131,12 +180,54 @@ Cài CLI bằng `go install ./cmd/voodoo`. Thêm thư mục chứa chương trì
 }
 ```
 
-Thử yêu cầu *“Gọi `inspect_vdp` để liệt kê các driver đã kết nối. Giữ nguyên trạng thái.”* Khi chưa kết nối driver nào, danh sách trống là bình thường.
+Thử yêu cầu *“Gọi `inspect_vdp` để liệt kê các driver đã kết nối. Giữ nguyên trạng thái.”* Danh sách trống là bình thường trong hồ sơ mới. [30 công cụ](mcp.json) · [Ví dụ MCP](docs/MCP_RECIPES.md) · [Cấu hình Codex](examples/quickstart/config.toml)
 
-[30 công cụ](mcp.json) · [Ví dụ MCP](docs/MCP_RECIPES.md) · [Viết driver](docs/WRITING_A_DRIVER.md) · [Các phép đo](benchmarks/RESULTS.md)
+## Hiệu năng
 
-## Gỡ mod
+[Trung vị ba lần đo trên Windows 11 và Intel Core i3-1215U](docs/BENCHMARKS.md) là **186 µs** cho một lần đọc VDP qua stdio, **365 µs** cho một lượt HTTP khứ hồi có xác thực và **3,50 ms** cho một lần ghi nhật ký có đồng bộ. Tái sử dụng bộ đệm giảm cấp phát cho mỗi khung ghi từ **288 xuống 112 B**, khung đọc từ **320 xuống 224 B**. Thời gian xử lý từng khung tăng nhẹ.
 
-Dùng `voodoo undo --mod <id> --app <app>` để gỡ riêng một mod. Thêm `--isolated` nếu đã dùng chế độ biệt lập. Lệnh `voodoo undo` không có tham số ảnh hưởng đến nhiều phiên. Voodoo chỉ có thể khôi phục các thao tác đã theo dõi khi trạng thái đích còn phù hợp. Tin nhắn đã gửi và tác động lên máy chủ bên ngoài có thể tồn tại. [Giới hạn](DISCLAIMER.md) · [Bảo mật](SECURITY.md)
+## Driver cục bộ
 
-Bạn muốn kết nối hai ứng dụng nào? [Gợi ý một mod](https://github.com/datphalm/Voodoo/issues/new?template=mod_idea.yml) · [Đóng góp](CONTRIBUTING.md) · [MIT](LICENSE)
+CLI và tám driver có thể biên dịch cho Windows x64, Linux x64 và macOS trên Intel hoặc Apple silicon. Khả năng tương tác trực tiếp tùy thuộc máy chủ. [11 ví dụ thử nghiệm](examples/drivers/recipes/) dùng các chương trình đồng hành riêng trên Windows x64.
+
+### Thay shader
+
+Dùng PowerShell 7 trên Windows x64 và chuẩn bị [môi trường DirectX 12](docs/LOCAL_DEMOS.md#replay-a-shader). Điểm ảnh đổi **đỏ → xanh lá → đỏ** khi thay shader rồi hoàn tác.
+
+```powershell
+& ./drivers/gfx/build.ps1 -Backend dx12
+go run -mod=readonly ./examples/drivers/demo -replay gfx dx12
+```
+
+## Cài đặt
+
+Từ thư mục gốc, chạy `go install ./cmd/voodoo`. Thêm thư mục bin của Go vào PATH và chạy `voodoo doctor`.
+
+<details>
+<summary>Cài từ bản phát hành</summary>
+
+Chỉ dùng khi [bản phát hành](https://github.com/datphalm/Voodoo/releases) có đủ tệp cần thiết. Đọc tập lệnh sau khi tải trước khi chạy. Các tệp thực thi Windows chưa được ký.
+
+```powershell
+Invoke-WebRequest https://github.com/datphalm/Voodoo/releases/latest/download/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+```sh
+curl -fL https://github.com/datphalm/Voodoo/releases/latest/download/install.sh -o install.sh
+sh install.sh
+```
+
+[Kiểm tra mã băm, cài và gỡ thủ công](packaging/README.md)
+
+</details>
+
+## Hoàn tác và khôi phục
+
+Dùng `voodoo undo --mod <id> --app <app>` để gỡ một mod. Thêm `--isolated` nếu đã dùng hồ sơ riêng. Lệnh `voodoo undo` không kèm tham số áp dụng trên nhiều phiên. Sau gián đoạn, `voodoo undo --recover` thử lại các mục đang chờ. Tin nhắn đã gửi và dữ liệu đã ghi ra ngoài có thể còn nguyên. [Giới hạn hoàn tác](DISCLAIMER.md#rollback-boundaries) · [Bảo mật](SECURITY.md)
+
+## Đóng góp
+
+Bạn muốn kết nối hai ứng dụng nào? [Đề xuất mod](https://github.com/datphalm/Voodoo/issues/new?template=mod_idea.yml) · [Đóng góp mã](CONTRIBUTING.md) · [Báo lỗi](https://github.com/datphalm/Voodoo/issues/new?template=bug_report.yml)
+
+[MIT](LICENSE) © 2026 datphalm · [Lịch sử thay đổi](CHANGELOG.md) · [Nguồn tư liệu](docs/media/README.md)

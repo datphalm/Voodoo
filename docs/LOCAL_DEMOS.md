@@ -59,9 +59,42 @@ For a developer check, install the [five SDK toolchains](VDP_V1_SPEC.md#try-a-dr
 
 For a longer Windows x64 check, close any fixtures running from this checkout and run `& ./scripts/verify-reliability.ps1`. It runs 100 apply and undo cycles per recipe on a shared host, exercises 640 extra loopback TLS connections, interrupts private test processes during apply and rollback, and fuzzes 12 parsers and transforms. Use `-Suite soak`, `-Suite pressure`, `-Suite fault` or `-Suite fuzz` to repeat one group. The suite requires local toolchains and a populated Go module cache. It checks for leftover processes and rejects skipped cases.
 
+## Scene Director
+
+Use Windows, Python 3.10+, Go 1.27 and a standard installation of Chrome with WebGL 2. Start in the checkout root. The [launcher](../scripts/demos/scene_director.py) builds this checkout and uses its own temporary Voodoo and Chrome profiles.
+
+```powershell
+python -B scripts/demos/scene_director.py --notepad
+```
+
+Leave the new `Voodoo-….txt` document selected. Type `wire`, then `dust` and `heart` on separate lines. Drag the scene to orbit. Now replace **all** the text in this document with the block below.
+
+```text
+draw
+.......
+.#...#.
+.#...#.
+.......
+..###..
+.#...#.
+#.....#
+```
+
+Swap the fifth and seventh rows of the picture. The mouth flips. Each `#` is a lit cell and each `.` is empty. Try a different shape with at least one lit cell or use **draw** on the [offline demo page](index.html#try-scene-director) to make a pattern. Replace the whole document with `voodoo` for the project mark or `home` to restore the original view.
+
+**No editor required.** Omit `--notepad` to use only the keyboard. In Chrome, use **1** for wireframe, **2** for the point cloud, **3** for the heart, **4** for the logo or **0** to return to the city. The drawing mode needs the document. Reduced motion disables the particle transitions and pulsing.
+
+**What is running.** The [Three.js r187 keyframes example](https://github.com/mrdoob/three.js/blob/r187/examples/webgl_animation_keyframes.html) loads unchanged from a loopback server. On the first run the launcher downloads about 7 MB of [pinned files](../scripts/demos/three-r187.json) from the upstream repository, including the license. Only files matching their SHA-256 digests are served. Use `--prepare` to populate the cache in advance, `--cache DIR` to select a folder or `--offline` to disallow Three.js downloads. Offline builds also need Go and the Go module cache. [Model credit and modifications](media/README.md#credits).
+
+The [mod](../mods/scene-director/mod.js) hooks the existing scene's render callback. Its [particle module and GPU shaders](../mods/scene-director/particles.js) load from a separate local path checked against the mod lock. The mod samples the current model once when you enter particle mode and uses that snapshot until you return home. This mod targets the r187 example specifically. Different scene layouts need their own adapter. The source files on disk stay unchanged.
+
+**Scope and cleanup.** The opt-in editor bridge uses Windows UI Automation on one edit control. The local provider can read this control's text. Only five recognized words or a complete 49-cell pattern reach the mod through `scene.command`. Use only the new scratch document and keep private text out of it. The launcher checks the selected tab and stops on a switch. It never saves or closes your Notepad window. Close the scratch document yourself when finished. The temporary text file is in your system temp directory.
+
+Press Enter in the terminal to remove this mod, see the restored scene for three seconds and close the demo tab. The launcher stops its own Sidecar. It times out after three minutes unless you set `--seconds 60` or another duration from 1 to 3600. Avoid using the isolated Chrome profile for other work. If the launcher cannot identify one editor, switch to keyboard mode.
+
 ## Four demos
 
-[Watch the four original recordings](media/README.md) or follow the narrated walkthrough in [English](media/voodoo.mp4) or [Vietnamese](media/voodoo-vi.mp4).
+[Watch the four original recordings](media/README.md#what-you-see).
 
 Run the [launchers](../scripts/demos/) from a checkout on Windows with PowerShell 5.1 or later. They use `voodoo.exe` in the repository root or build it with Go 1.27. Use disposable sessions on systems you have permission to modify.
 

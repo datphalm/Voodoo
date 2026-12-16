@@ -1,0 +1,20 @@
+[mod]
+id = "scene-director"
+name = "Scene Director"
+version = "1.0.0"
+schema = 3
+description = "Turn a live Three.js city into 60,000 points and rearrange them with a 7×7 drawing in Notepad."
+entry = "mod.js"
+targets = ["chrome"]
+capabilities = ["dom", "bus"]
+
+[anchors]
+selectors = ["canvas"]
+
+[rules.commands]
+trigger = "bus.scene.command"
+action = "bus.deliver"
+args = '{"topic":"scene.command"}'
+
+[lock]
+required = true

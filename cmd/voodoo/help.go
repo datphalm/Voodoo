@@ -184,7 +184,7 @@ var optionScopes = map[string]string{
 	"shader.reload": "install", "shader.mod": "undo", "shader.config": "patch",
 	"ghost.x": "click", "ghost.y": "click", "replay.method": "record", "replay.body": "record",
 	"replay.out": "record", "replay.port": "serve", "replay.config": "record serve",
-	"uia.value": "set-value", "uia.commands": "tree query", "uia.allow-mod": "tree query",
+	"uia.value": "set-value", "uia.commands": "tree query", "uia.command-set": "tree query", "uia.allow-mod": "tree query",
 	"uia.values": "tree query", "uia.limit": "tree query", "uia.depth": "tree query", "uia.attributes": "query tree",
 	"graft.source": "attach", "graft.config": "attach", "graft.pid": "attach", "graft.hwnd": "attach",
 	"layer.pid": "attach", "layer.hwnd": "attach", "layer.config": "attach",

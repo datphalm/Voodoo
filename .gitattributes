@@ -11,3 +11,4 @@
 /docs/media/*.vtt text eol=lf
 /docs/assets/*.png binary
 /mods/video-shelf/** text eol=lf
+/mods/scene-director/** text eol=lf

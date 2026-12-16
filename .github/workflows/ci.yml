@@ -79,13 +79,15 @@ jobs:
           powershell.exe -NoProfile -NonInteractive -STA -File ./scripts/demos/portal-picker.test.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pwsh.exe -NoProfile -NonInteractive -STA -File ./scripts/demos/portal-picker.test.ps1
-      - name: Test the Python SDK without site packages
+      - name: Test the Python SDK and demo launcher without site packages
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
             python -B -E -S -m unittest discover -s sdk/vdp/python
+            python -B -E -S -m unittest discover -s scripts/demos
           else
             python3 -B -E -S -m unittest discover -s sdk/vdp/python
+            python3 -B -E -S -m unittest discover -s scripts/demos
           fi
       - name: Test installers in temporary directories
         shell: bash

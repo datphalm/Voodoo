@@ -1,8 +1,10 @@
 # Voodoo · Mod anything
 
-[Watch in English](voodoo.mp4) · [Xem bằng tiếng Việt](voodoo-vi.mp4) · [English captions](voodoo.en.vtt) · [Phụ đề tiếng Việt](voodoo.vi.vtt)
+The original Windows recordings are silent. Open [the demo page](../index.html) offline in a browser that supports H.264 and AAC. Playback needs no app connection.
 
-The 52-second cuts have narration and open captions. The original Windows recordings below are silent. To watch offline, open [the demo page](../index.html) in a browser that plays H.264 and AAC. No app connection is needed for playback.
+## Scene Director
+
+The README excerpt and the four scene stills show the unmodified Three.js r187 keyframes example running locally with the Scene Director mod. Automated edits in one Notepad scratch document drove the scene through Voodoo. The excerpt places cropped captures of the edit control beside the WebGL canvas and shortens the waits. The mod sampled 60,000 points from the city. Editing the drawing changed the target cells without reloading the page. The offline drawing editor prepares the same text format locally.
 
 ## What you see
 
@@ -12,25 +14,6 @@ The 52-second cuts have narration and open captions. The original Windows record
 | [Window Portal](clips/02-window-portal.mp4) | A running radar remains visible in the corner of Windows Terminal. The preview follows the host. Removing the mod detaches it. | Docks a live Windows DWM thumbnail. The preview is read-only. The launcher can create two windows or let you pick your own. |
 | [VS Code](clips/03-vscode.mp4) | Peer cursors and edits cross between two workbenches. | Uses a local relay and two temporary scratchpads with extensions disabled. Changes stay out of project files. |
 | [Notepad and Chrome](clips/04-notepad-chrome.mp4) | In a designated Notepad document, commands change the speed, gravity and sky of the Chrome runner. | Routes recognized commands to the isolated Chrome session. The `night` command toggles the sky in either direction. |
-
-The narrated cuts reframe and retime these recordings. From 00:29 to 00:48 a diagram illustrates a local run of `examples/quickstart/portable.py`. Python and Go each expose an in-memory lamp with the same writable property. The example records a write, disconnects Python, compiles the replay hint and checks the lock. Live verification writes to the Go driver, reads the result and rolls the edit back. Its final power is off at revision 2. The diagram shows an excerpt of the generated rule. Replaying other actions requires a compatible target and a supported replay hint.
-
-## Transcript
-
-| Time | English | Tiếng Việt |
-| --- | --- | --- |
-| 00:00 | That X-ray button? The website never shipped it. | Trang web này vốn không có nút X-ray. |
-| 00:02 | Voodoo adds it while the scene is still running. Watch the wireframe. | Voodoo thêm nó ngay khi mô hình đang xoay. Nhìn phần khung lưới này. |
-| 00:06 | Pin a live window to Windows Terminal. Now drag it. | Còn đây là hình ảnh trực tiếp từ một cửa sổ khác, ghim vào góc Terminal. |
-| 00:11 | Remove the mod. Only the preview disappears. | Kéo đi đâu, nó theo tới đó. Gỡ bản mod, chỉ khung hình biến mất. |
-| 00:14 | Two VS Code windows. Watch both cursors move. Zero extensions. | Hai cửa sổ VS Code, hai con trỏ cùng gõ. Chẳng cần cài thêm tiện ích nào. |
-| 00:19 | Type one word in Notepad. Chrome switches from night to day. | Gõ một chữ trong Notepad. Ở cửa sổ bên kia, trời sáng lên rồi. |
-| 00:23 | Four mods. One local runtime. Change what an app can do without editing its source. | Cả bốn đều dùng Voodoo. Bạn có thể thêm tính năng vào ứng dụng đang chạy mà không cần sửa mã nguồn của nó. |
-| 00:29 | Here's the fun part. Switch on a lamp with a Python driver. Record the write, then disconnect. | Đây mới là phần mình thích nhất. Ghi lại một lần bật đèn bằng Python, rồi ngắt hẳn kết nối. |
-| 00:35 | Compile that action into a mod. You can read the whole rule. | Voodoo biến thao tác vừa rồi thành một bản mod. Đây là mã thật. |
-| 00:39 | Replay it on a Go driver with the same interface. | Giờ chạy lại bản mod ấy trên một driver viết bằng ngôn ngữ Go. |
-| 00:42 | The lamp is off again. Revision two proves it changed twice. No model calls. | Đèn đã tắt. Để ý số hai nhé. Một lần bật, và một lần hoàn tác. |
-| 00:48 | Which two apps would you connect? | Nếu là bạn, bạn sẽ kết nối hai ứng dụng nào? |
 
 ## Video Shelf
 
@@ -50,5 +33,5 @@ This 21-second cut uses a recording of an isolated Chrome tab on Windows. The on
 ## Credits
 
 - Voodoo and the source recordings by datphalm. The cuts include an original score and sound effects. English narration uses [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) with the `af_heart` voice. Vietnamese narration uses [VieNeu-TTS](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) with the Hải Đăng voice. Both voices are synthetic.
-- [Littlest Tokyo](https://sketchfab.com/models/94b24a60dc1b48248de50bf087c0f042) by Glen Fox (glenatron) appears in the [Three.js keyframes example](https://threejs.org/examples/webgl_animation_keyframes.html) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes include live shading, cropping, timing, labels and narration. Keep this attribution and the license link when sharing.
+- [Littlest Tokyo](https://sketchfab.com/models/94b24a60dc1b48248de50bf087c0f042) by Glen Fox (glenatron) appears in the [Three.js keyframes example](https://threejs.org/examples/webgl_animation_keyframes.html) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes include live shading, particle sampling and rearrangement, cropping, timing and labels. Keep this attribution and the license link when sharing.
 - Motion graphics use Be Vietnam Pro and IBM Plex Mono. The project’s MIT license covers Voodoo code. Third-party artwork, application interfaces and trademarks remain subject to their respective rights.

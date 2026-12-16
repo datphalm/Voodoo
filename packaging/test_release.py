@@ -329,7 +329,7 @@ class ReleaseTests(unittest.TestCase):
         # A matching checksum list alone does not establish that the
         # release carries exactly the reviewed browser assets.
         files = release.playground_files()
-        files["media/voodoo-vi.mp4"] += b"unexpected"
+        files["media/shelf-vi.mp4"] += b"unexpected"
         release.zip_files(path, files)
         self.sums.unlink()
         release.write_checksums(self.dist)

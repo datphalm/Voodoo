@@ -4,11 +4,57 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"voodoo/internal/graph"
 	"voodoo/internal/runtime"
 )
+
+func TestScenePixels(t *testing.T) {
+	const row = "#.#...#"
+	const nl = "\r\n"
+	drawing := "draw" + nl + strings.Repeat(row+nl, 6) + row
+	want := "draw:" + strings.Repeat(row, 7)
+	for _, sep := range []string{nl, "\n", "\r"} {
+		for _, suffix := range []string{"", sep} {
+			text := strings.ReplaceAll(drawing, nl, sep) + suffix
+			if got := sceneCommand(text); got != want {
+				t.Errorf("sceneCommand returned %q, want %q", got, want)
+			}
+		}
+	}
+	for _, text := range []string{"draw", "draw\n" + row, drawing + nl + "home", drawing + "#", drawing[:len(drawing)-1] + "!",
+		"draft\n" + drawing, "draw\n.......\n.......\n.......\n.......\n.......\n.......\n......."} {
+		if sceneCommand(text) != "" {
+			t.Errorf("unexpected pixels from %q", text)
+		}
+	}
+}
+
+func TestSceneCommands(t *testing.T) {
+	for input, want := range map[string]string{
+		"draft\r\n  WIRE \r\n": "wire", "dust": "dust", "HeArT": "heart", "voodoo": "voodoo", "home": "home",
+		"wire\nanything": "", "heart.txt": "", "speed 3x": "", "night": "", "other words": "", "dust\x00": "",
+	} {
+		if got := sceneCommand(input); got != want {
+			t.Errorf("%q -> %q, want %q", input, got, want)
+		}
+		if want != "" && runnerCommand(input) != "" {
+			t.Errorf("scene command %q also reached the runner", input)
+		}
+	}
+	var w workspace
+	for _, req := range []Request{
+		{Name: "other"}, {Name: "scene", Target: "chrome:isolated"},
+		{Name: "scene", Target: "chrome", HWND: 1},
+		{Name: "scene", Target: "chrome:isolated", HWND: 1, Action: "values", PID: 2},
+	} {
+		if _, err := w.startCommands(t.Context(), req); err == nil {
+			t.Fatalf("accepted unscoped request %+v", req)
+		}
+	}
+}
 
 func TestCommandBoundary(t *testing.T) {
 	for input, want := range map[string]string{
@@ -58,7 +104,7 @@ type stubUIAProvider struct {
 	closed bool
 }
 
-func (s *stubUIAProvider) ID() string              { return "uia" }
+func (s *stubUIAProvider) ID() string               { return "uia" }
 func (s *stubUIAProvider) Kind() graph.ProviderKind { return graph.UIA }
 func (s *stubUIAProvider) Query(context.Context, graph.Selector) ([]graph.Node, error) {
 	return nil, nil

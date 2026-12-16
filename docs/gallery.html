@@ -374,6 +374,346 @@ selectors = [".workspace", ".markdown-source-view"]
 globals = ["app", "WebSocket"]</code></pre>
         </dialog>
       </li>
+      <li id="scene-director" data-targets="chrome" data-caps="dom bus">
+        <div class="tile-head"><span class="mono">Chrome</span><a aria-label="Permalink for scene-director" href="#scene-director">#</a></div>
+        <h2>Scene Director</h2>
+        <p>Turn a live Three.js city into 60,000 points and rearrange them with a 7×7 drawing in Notepad.</p>
+        <div class="caps"><code>dom</code> <code>bus</code></div>
+        <div class="tile-links">
+          <button aria-haspopup="dialog" aria-controls="code-scene-director" aria-label="Code for scene-director">Code</button><a href="index.html#try-scene-director">Walkthrough →</a>
+        </div>
+        <dialog id="code-scene-director" aria-labelledby="heading-scene-director">
+          <div class="dialog-head"><h2 id="heading-scene-director">Scene Director</h2><button type="button" aria-label="Close source">Close ×</button></div>
+          <h3>mod.toml</h3><pre tabindex="0"><code>[mod]
+id = "scene-director"
+name = "Scene Director"
+version = "1.0.0"
+schema = 3
+description = "Turn a live Three.js city into 60,000 points and rearrange them with a 7×7 drawing in Notepad."
+entry = "mod.js"
+targets = ["chrome"]
+capabilities = ["dom", "bus"]
+
+[anchors]
+selectors = ["canvas"]
+
+[rules.commands]
+trigger = "bus.scene.command"
+action = "bus.deliver"
+args = '{"topic":"scene.command"}'
+
+[lock]
+required = true</code></pre><h3>mod.js</h3><pre tabindex="0"><code>// The stock Three.js r187 keyframes example imports this same local module.
+// Use its scene and camera. The page owns the renderer and the animation loop.
+if (location.protocol !== "http:" || location.hostname !== "127.0.0.1" ||
+    location.pathname !== "/examples/webgl_animation_keyframes.html") {
+  throw Error("Serve the Three.js keyframes example locally on 127.0.0.1");
+}
+const THREE = await import(new URL("/build/three.module.js", location.origin).href);
+if (THREE.REVISION !== "187") throw Error("Scene Director needs Three.js r187");
+const canvas = document.querySelector("#container &gt; canvas");
+if (!canvas) throw Error("Wait for the example's canvas");
+const status = voodoo.mount(document.createElement("output"));
+status.hidden = true;
+status.dataset.voodooMod = "scene-director";
+status.dataset.mode = "waiting";
+// The launcher serves this locked module alongside the unchanged example.
+const {makeCloud, plot, count} = await import(new URL("/voodoo/particles.js", location.origin).href);
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+const names = ["home", "wire", "dust", "heart", "voodoo"];
+
+function drawing(text) {
+  if (typeof text !== "string" || text.length !== 54 || !/^draw:[.#]{49}$/.test(text)) return null;
+  const pixels = [];
+  for (let i = 0; i &lt; 49; i++) {
+    if (text[i + 5] === "#") pixels.push(i);
+  }
+  return pixels.length ? pixels : null;
+}
+
+const dark = new THREE.Color(0x050812);
+const wire = new THREE.MeshBasicMaterial({wireframe:true, color:0x168aff, transparent:true,
+  opacity:.058, blending:THREE.AdditiveBlending, depthWrite:false});
+let scene, sky, model, original, cloud;
+voodoo.style(`
+  body:has([data-voodoo-mod="scene-director"]:not([data-mode="home"],[data-mode="waiting"],[data-mode="error"])) #info {
+    color: #d7def5;
+  }
+`);
+let requested = "home", mode = "home", since = 0;
+function restore() {
+  if (!scene || !original) return;
+  if (scene.background === dark) scene.background = original.background;
+  if (scene.overrideMaterial === wire) scene.overrideMaterial = original.material;
+  model.visible = original.model;
+  sky.visible = original.sky;
+  original = null;
+  if (cloud) {
+    cloud.removeFromParent();
+    cloud.geometry.dispose();
+    cloud.material.dispose();
+    cloud = null;
+    delete status.dataset.points;
+  }
+}
+
+function change(name, now) {
+  const pixels = drawing(name);
+  if (name === "home" &amp;&amp; (!cloud || mode === "wire")) {
+    restore();
+  } else {
+    original ??= {model:model.visible, sky:sky.visible, material:scene.overrideMaterial, background:scene.background};
+    if (name !== "wire" &amp;&amp; !cloud) {
+      cloud = makeCloud(model);
+      scene.add(cloud);
+      status.dataset.points = String(count);
+    }
+    scene.background = dark;
+    sky.visible = false;
+    scene.overrideMaterial = name === "wire" ? wire : original.material;
+    model.visible = name === "wire";
+    if (cloud) {
+      cloud.visible = !model.visible;
+      const u = cloud.material.uniforms;
+      u.start.value.lerp(u.finish.value, THREE.MathUtils.smoothstep(u.progress.value, 0, 1));
+      const first = pixels &amp;&amp; u.start.value.z &lt;= u.start.value.w;
+      if (pixels) plot(cloud.geometry.attributes[first ? "gridA" : "gridB"], pixels);
+      u.finish.value.set(name === "heart" ? 1 : 0, name === "voodoo" ? 1 : 0,
+        first ? 1 : 0, pixels &amp;&amp; !first ? 1 : 0);
+      u.progress.value = 0;
+    }
+  }
+  mode = name;
+  status.dataset.mode = pixels ? "draw" : name;
+  status.dataset.revision = String(Number(status.dataset.revision || 0) + 1);
+  since = now;
+}
+
+function cue(name) {
+  if (names.includes(name) || drawing(name)) requested = name;
+}
+voodoo.onCleanup(voodoo.bus.on("scene.command", cue));
+voodoo.onCleanup(() =&gt; { restore(); wire.dispose(); });
+voodoo.listen(window, "keydown", event =&gt; {
+  if (event.defaultPrevented || event.shiftKey || event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
+      event.isComposing || event.target?.isContentEditable || event.target?.closest?.("input,textarea,select")) return;
+  if (/^[0-4]$/.test(event.key)) cue(names[Number(event.key)]);
+});
+voodoo.patch(THREE.Scene.prototype, "onBeforeRender", next =&gt; function(renderer, target, camera, buffer) {
+  const result = next.apply(this, arguments);
+  if (buffer || renderer.domElement !== canvas || !camera.isPerspectiveCamera || voodoo.signal.aborted) return result;
+  if (!scene) {
+    model = this.children.find(object =&gt; object.isGroup);
+    sky = this.children.find(object =&gt; object.isSky);
+    if (!model || !sky) return result;
+    scene = this;
+    status.dataset.mode = mode;
+  }
+  if (scene !== this) return result;
+  const now = performance.now() / 1000;
+  try {
+    if (requested !== mode) change(requested, now);
+    if (cloud &amp;&amp; cloud.visible) {
+      const u = cloud.material.uniforms;
+      u.seconds.value = reduced.matches ? 0.32 : now - since;
+      u.height.value = canvas.height;
+      const updating = u.start.value.z + u.start.value.w &gt; .99 &amp;&amp; status.dataset.mode === "draw";
+      u.progress.value = reduced.matches ? 1 : Math.min(1, (now - since) / (updating ? .68 : 1.57));
+      if (mode === "home" &amp;&amp; u.progress.value === 1) restore();
+    }
+  } catch (error) {
+    restore();
+    requested = mode = "home";
+    status.dataset.mode = "error";
+    console.error("Scene Director", error);
+  }
+  return result;
+});
+</code></pre><h3>particles.js</h3><pre tabindex="0"><code>// Imported only after Voodoo applies the mod. Use the page's own Three.js instance.
+import * as THREE from "/build/three.module.js";
+
+export const count = 60000;
+
+// Sample the actual triangles in world space, including animated skinning.
+// Keep some samples on small triangles, so the aerials and cables stay legible.
+function sampleCity(model, random) {
+  const triangles = [];
+  let total = 0;
+  const sizes = [], a = new THREE.Vector3(), b = new THREE.Vector3();
+  model.traverseVisible(mesh =&gt; {
+    if (!mesh.isMesh) return;
+    const {index, attributes} = mesh.geometry;
+    const vertices = Array.from({length: attributes.position.count}, (_, i) =&gt;
+      mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld));
+    const size = index ? index.count : vertices.length;
+    const at = i =&gt; vertices[index ? index.getX(i) : i];
+    for (let i = 0; i + 2 &lt; size; i += 3) {
+      const p = at(i), q = at(i + 1), r = at(i + 2);
+      const area = a.subVectors(q, p).cross(b.subVectors(r, p)).length();
+      if (!(area &gt; 0)) continue;
+      total += area;
+      triangles.push(p, q, r);
+      sizes.push(total);
+    }
+  });
+  if (!sizes.length || !Number.isFinite(total)) throw Error("No model surfaces");
+  const positions = new Float32Array(count * 3);
+  let k = 0;
+  for (let i = 0; i &lt; count; i++) {
+    const distance = total * (i + random()) / count;
+    while (k &lt; sizes.length - 1 &amp;&amp; sizes[k] &lt; distance) k++;
+    const j = (i % 6 ? k : Math.floor(random() * sizes.length)) * 3;
+    const u = Math.sqrt(random()), v = random();
+    a.copy(triangles[j]).multiplyScalar(1 - u)
+      .addScaledVector(triangles[j + 1], u * (1 - v))
+      .addScaledVector(triangles[j + 2], u * v).toArray(positions, i * 3);
+  }
+  return positions;
+}
+
+export function plot(attr, pixels) {
+  for (let i = 0; i &lt; count; i++) {
+    const pixel = pixels[i % pixels.length];
+    // Golden and silver ratios spread the samples across each lit cell.
+    const dx = ((i * .618034) % 1 - .5) * .86;
+    const dy = ((i * .414214) % 1 - .5) * .86;
+    attr.setXYZ(i, (pixel % 7 - 3 + dx) * .215,
+      (3 - Math.floor(pixel / 7) + dy) * .215, ((i * .73205) % 1 - .5) * .14);
+  }
+  attr.needsUpdate = true;
+}
+
+// Draw the outline of the project mark once to distribute the destination
+// coordinates. Each point keeps its own depth, trajectory and color.
+function wordShape() {
+  const mask = document.createElement("canvas");
+  mask.width = 1320;
+  mask.height = 416;
+  const ctx = mask.getContext("2d");
+  ctx.scale(4, 4);
+  ctx.fillStyle = "#fff";
+  ctx.fill(new Path2D("M22 36H33L47 69.5 61 36H72L52 80H42Z"));
+  for (const x of [92, 140, 189, 238, 286]) {
+    ctx.beginPath();
+    ctx.ellipse(x, 58, 21, 22.5, 0, 0, 2 * Math.PI);
+    ctx.ellipse(x, 58, 11.5, 14.2, 0, 0, 2 * Math.PI);
+    ctx.fill("evenodd");
+  }
+  ctx.fillRect(200, 16, 10, 64);
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fill(new Path2D("M73 16L80 21 26 92 19 87Z"));
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "#f40";
+  ctx.fill(new Path2D("M74 17L77 19 24 90 21 88Z"));
+  for (const [x, y, r] of [[75,18,4],[92,58,4],[140,58,4]]) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const {data} = ctx.getImageData(0, 0, mask.width, mask.height);
+  const pixels = [];
+  for (let i = 0; i &lt; data.length; i += 4) {
+    if (data[i + 3] &gt; 128) pixels.push(i / 4);
+  }
+  if (!pixels.length) throw Error("No logo samples");
+  return random =&gt; {
+    const i = pixels[Math.floor(random() * pixels.length)];
+    return [(i % mask.width + random() - 660) / 600,
+      (208 - Math.floor(i / mask.width) - random()) / 600,
+      (random() - .5) * .048, data[4 * i + 1] &lt; 120 ? 1 : 0];
+  };
+}
+
+export function makeCloud(model) {
+  let s = 1997;
+  const random = () =&gt; ((s = (Math.imul(1664525, s) + 1013904223) &gt;&gt;&gt; 0) / 4294967296);
+  const city = sampleCity(model, random);
+  const glyph = wordShape();
+  const logo = new Float32Array(count * 4), heart = new Float32Array(count * 3);
+  const seed = new Float32Array(count * 3);
+  for (let i = 0; i &lt; count; i++) {
+    // A subtly rippled, hollow heart, with more samples near its silhouette.
+    const t = random() * Math.PI * 2;
+    const r = Math.sqrt(1 - random() ** 2);
+    const thickness = Math.sqrt(1 - r * r) * (random() &lt; .5 ? -1 : 1);
+    const radius = .91 + .09 * random();
+    const x = r * Math.cos(t), y = r * Math.sin(t);
+    heart.set([x * radius, .87 * y * radius + .78 * Math.sqrt(Math.abs(x)) - .326,
+      .48 * thickness * radius], 3 * i);
+    logo.set(glyph(random), 4 * i);
+    seed.set([random(), random(), random()], 3 * i);
+  }
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, data, size] of [["position",city,3],["heart",heart,3],["logo",logo,4],["seed",seed,3]]) {
+    geometry.setAttribute(name, new THREE.BufferAttribute(data, size));
+  }
+  geometry.setAttribute("gridA", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geometry.setAttribute("gridB", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  const material = new THREE.ShaderMaterial({
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+    uniforms: {
+      seconds: {value: 0}, height: {value: 0}, progress: {value: 1},
+      start: {value: new THREE.Vector4(0, 0, 0, 0)}, finish: {value: new THREE.Vector4(0, 0, 0, 0)}
+    },
+    vertexShader: `
+      uniform float seconds, height, progress;
+      uniform vec4 start, finish;
+      attribute vec3 gridA, gridB;
+      attribute vec3 heart, seed;
+      attribute vec4 logo;
+      varying vec3 tint;
+      varying float energy;
+      mat2 spin(float a) { return mat2(cos(a),sin(a),-sin(a),cos(a)); }
+      void main() {
+        float t = seconds, s = seed.x;
+        float f = smoothstep(0., .66, progress - .34*s);
+        vec4 weights = mix(start, finish, f);
+        float pulse = pow(max(0.,cos(t * 7.54)),12.) + .42*pow(max(0.,cos(t * 7.54 - 1.7)),14.);
+        vec3 h = heart * (.735 + .071*pulse);
+        h.xz = spin(.48*sin(t*1.55)) * h.xz;
+        float fit = min(1., projectionMatrix[1][1]/projectionMatrix[0][0]);
+        vec3 word = logo.xyz * .96;
+        word.xz = spin(.2*sin(t*1.6)) * word.xz;
+        vec3 city = (modelViewMatrix * vec4(position,1.)).xyz;
+        float unit = 9. / projectionMatrix[1][1];
+        float grid = weights.z + weights.w;
+        vec3 shape = weights.z * gridA + weights.w * gridB;
+        shape.xz = spin(.15*sin(t*2.)) * shape.xz;
+        vec3 goal = (weights.x * h + weights.y * word + shape) * (unit * fit);
+        vec3 p = mix(city, vec3(0.,0.,-9.), weights.x + weights.y + grid) + goal;
+        float burst = 4.*f*(1.-f)*min(1.,length(start-finish));
+        if (max(start.z,start.w) == 1. &amp;&amp; max(finish.z,finish.w) == 1.) burst *= .13;
+        float angle = seed.z*6.283185 + 3.5*f;
+        vec3 drift = vec3(cos(angle),sin(angle),seed.y-.5);
+        p += drift * unit * (burst * (.05 + .62*seed.y) + .003*sin(3.*t + 33.*s));
+        float rim = smoothstep(.15, .95, abs(heart.x) + .38*abs(heart.y));
+        vec3 pink = mix(vec3(1.,.032,.115),vec3(1.,.28,.53), seed.y + .14*rim);
+        vec3 paper = mix(vec3(.53,.85,1.),vec3(1.,.075,.002),logo.w);
+        vec3 blue = mix(vec3(.19,.43,1.),vec3(.25,1.,.88), smoothstep(-1.6,3.2,position.y));
+        if (seed.z &lt; .055) blue = vec3(1.,.43,.07);
+        vec3 amber = mix(vec3(1.,.16,.01),vec3(1.,.78,.15),seed.x);
+        tint = blue*(1.-weights.x-weights.y-grid) + pink*weights.x + paper*weights.y + amber*grid;
+        energy = (.58+.38*s+.19*sin(5.*t+seed.z*90.))*(1. + .66*pulse*weights.x + .65*weights.y);
+        float scale = (1.21+.04*weights.x-.45*weights.y-.46*grid)*(1.+.34*burst);
+        gl_Position = projectionMatrix * vec4(p,1.);
+        gl_PointSize = max(1., height*.007 * scale * (6.8+3.*s) / max(2.,-p.z));
+      }`,
+    fragmentShader: `
+      varying vec3 tint;
+      varying float energy;
+      void main() {
+        vec2 q = gl_PointCoord*2.-1.;
+        float r2 = dot(q,q);
+        gl_FragColor = vec4(tint, energy * (.78*exp(-16.*r2)+.155*exp(-5.*r2)));
+      }`
+  });
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  return points;
+}
+</code></pre>
+        </dialog>
+      </li>
       <li id="telemetry-shield" data-targets="discord" data-caps="net">
         <div class="tile-head"><span class="mono">Discord</span><a aria-label="Permalink for telemetry-shield" href="#telemetry-shield">#</a></div>
         <h2>Telemetry Shield</h2>

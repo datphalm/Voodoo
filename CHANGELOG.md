@@ -5,7 +5,7 @@
 - Voodoo is available under the [MIT license](LICENSE). The offline playground, native bundles and package templates now carry that license.
 - Window Portal can now pick a source and host with `-Pick`. Esc cancels before any setup. The picker leaves an existing overlay alone.
 - Run `voodoo demo` to try an in-memory frame alert on Windows, Linux or macOS. Customize the threshold, export a locked mod with `--out` or inspect observed counts with `--json`.
-- [The offline playground](site/README.md) now includes [four original recordings and a narrated walkthrough](docs/media/README.md) in English and Vietnamese, a rule builder that produces the same manifest as the CLI, a searchable mod gallery and a developer reference. The release workflow packages it separately as `playground.zip`.
+- [The offline playground](site/README.md) now includes [four original recordings](docs/media/README.md), a Scene Director drawing editor, a rule builder that produces the same manifest as the CLI, a searchable mod gallery and a developer reference. The release workflow packages it separately as `playground.zip`.
 - Record a Python driver write, compile it offline and verify replay and rollback with Go in [the portable example](examples/quickstart/portable.py).
 - Share rule settings with a link on the web or a command when offline.
 - Added [contribution guidance](CONTRIBUTING.md) and GitHub forms for bug reports and mod ideas.
@@ -46,4 +46,5 @@ These downloads require a new release. The existing `v1.0.0` tag predates the ar
 ## v0.1.0
 
 - Initial single-binary Go CLI, live CDP runtime inspector, fuse-guarded reversible ASAR patching with `.orig.bak` rollback, and 6-tool stdio MCP server.
+- [Scene Director](docs/LOCAL_DEMOS.md#scene-director) connects one Notepad edit control to the Three.js r187 city. Reuse the same 60,000 points for a custom drawing, then undo on the same tab.
 - [Video Shelf](docs/LOCAL_DEMOS.md#video-shelf) adds players to a local Python directory listing and restores the links on undo. The [short walkthrough](docs/media/README.md#video-shelf) shows a single page request.

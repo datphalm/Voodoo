@@ -20,12 +20,47 @@ type commandFeed struct {
 
 // Only the final line of a single, explicitly selected value cell is parsed.
 // Never forward a document, title or unrecognized input to page code.
-func runnerCommand(text string) string {
+func commandLine(text string) string {
 	text = strings.TrimRight(text, "\r\n")
 	if i := strings.LastIndexAny(text, "\r\n"); i >= 0 {
 		text = text[i+1:]
 	}
-	text = strings.ToLower(strings.TrimSpace(text))
+	return strings.ToLower(strings.TrimSpace(text))
+}
+
+func sceneCommand(text string) string {
+	// Explicit drawing mode transmits exactly 49 pixel states. Refuse
+	// incomplete drawings, extra prose and any other characters.
+	if strings.HasPrefix(text, "draw") {
+		if len(text) > 72 {
+			return ""
+		}
+		// RichEdit reports bare CR through UI Automation.
+		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+		lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+		if len(lines) != 8 || lines[0] != "draw" {
+			return ""
+		}
+		for _, row := range lines[1:] {
+			if len(row) != 7 || strings.Trim(row, ".#") != "" {
+				return ""
+			}
+		}
+		mask := strings.Join(lines[1:], "")
+		if !strings.Contains(mask, "#") {
+			return ""
+		}
+		return "draw:" + mask
+	}
+	switch word := commandLine(text); word {
+	case "wire", "dust", "heart", "voodoo", "home":
+		return word
+	}
+	return ""
+}
+
+func runnerCommand(text string) string {
+	text = commandLine(text)
 	switch text {
 	case "night", "bird", "rewind":
 		return text
@@ -53,9 +88,21 @@ func runnerCommand(text string) string {
 }
 
 func (w *workspace) startCommands(ctx context.Context, r Request) (any, error) {
-	const owner = "dino-multiverse"
+	// Keep the recognized vocabulary, destination and owning mod together.
+	// A page cannot request a different topic or supply its own dictionary.
+	owner, topic, parse := "dino-multiverse", "runner.command", runnerCommand
+	switch r.Name {
+	case "", "runner":
+	case "scene":
+		if r.HWND == 0 || r.Target != "chrome:isolated" {
+			return nil, errors.New("scene commands need a window handle and isolated Chrome")
+		}
+		owner, topic, parse = "scene-director", "scene.command", sceneCommand
+	default:
+		return nil, errors.New("unknown command set")
+	}
 	if r.PID < 2 || r.Action != "values" || w.page == nil || r.Tab != w.page.Target.ID || w.packages[owner] == nil || w.commands != nil || !strings.HasPrefix(string(r.Node), "uia/") {
-		return nil, errors.New("apply the runner to this tab and select one authorized UIA value cell")
+		return nil, errors.New("apply " + owner + " to this tab and select one authorized UIA value cell")
 	}
 	p, err := uia.New(ctx, uia.Options{PID: r.PID, HWND: r.HWND, Depth: 12, Limit: 512, ReadValues: true})
 	if err != nil {
@@ -101,13 +148,13 @@ func (w *workspace) startCommands(ctx context.Context, r Request) (any, error) {
 							}
 							text = strings.TrimRight(text, "\r\n")
 							line := strings.LastIndexAny(text, "\r\n")
-							cmd := runnerCommand(text)
+							cmd := parse(text)
 							if cmd == last && line == lastLine {
 								continue
 							}
 							last, lastLine = cmd, line
 							if cmd != "" {
-								if err := w.publish(life, "runner.command", raw(cmd)); err != nil {
+								if err := w.publish(life, topic, raw(cmd)); err != nil {
 									w.report(err)
 								}
 							}
