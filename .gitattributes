@@ -12,3 +12,6 @@
 /docs/assets/*.png binary
 /mods/video-shelf/** text eol=lf
 /mods/scene-director/** text eol=lf
+/mods/gravity/** text eol=lf
+# Blank rows are silent frequency bands. Keep all 36 rows when a photo has black borders.
+/examples/gravity/*.txt text eol=lf whitespace=-blank-at-eof

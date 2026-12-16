@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#080c13" />
+  <meta name="description" content="Sign a photograph, turn it into a WAV and read it back from the sound. An offline experiment from Voodoo." />
+  <meta property="og:title" content="Can you hear a photograph? · Voodoo Gravity" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/datphalm/Voodoo/main/docs/assets/social-preview.png" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src blob:; base-uri 'none'; form-action 'none'" />
+  <title>Gravity · Voodoo</title>
+  <link rel="icon" href="assets/mark.svg" />
+  <link rel="stylesheet" href="gravity.css" />
+  <script src="gravity-signal.js" defer="defer"></script>
+  <script src="gravity.js" defer="defer"></script>
+</head>
+<body>
+  <header>
+    <a href="index.html" aria-label="Voodoo"><img src="assets/voodoo-logo-dark.svg" width="153" height="48" alt="Voodoo" /></a>
+    <span>GRAVITY</span>
+    <button id="locale" lang="vi" type="button">Tiếng Việt</button>
+  </header>
+  <main>
+    <div class="workspace">
+      <section class="controls" aria-labelledby="title">
+        <p class="kicker" data-vi="ÂM THANH TỪ ẢNH">PHOTO TO SOUND</p>
+        <h1 id="title" data-vi="Một bức ảnh nghe như thế nào?">What does a photo sound like?</h1>
+        <p data-vi="Ký tên lên ảnh rồi nghe thử. Các vùng sáng tạo ra âm lớn hơn. Hình bên cạnh được dựng lại từ chính sóng âm.">Sign a picture and press play. Bright areas sound louder. The spectrogram is drawn from the audio alone.</p>
+        <div class="row" id="samples">
+          <button id="moon" aria-pressed="true" data-vi="Mặt Trăng">Moon</button>
+          <button id="earth" aria-pressed="false" data-vi="Trái Đất">Earth</button>
+          <button id="photo" data-vi="+ Chọn ảnh">+ Your photo</button>
+          <input hidden type="file" id="photo-file" accept="image/jpeg,image/png" />
+        </div>
+        <label for="sign" data-vi="Chữ ký">Signature</label>
+        <input id="sign" spellcheck="false" value="VOODOO" maxlength="12" autocomplete="off" aria-describedby="hint" />
+        <small id="hint" data-vi="Tối đa 12 ký tự không dấu. Dùng A–Z, 0–9, khoảng trắng và . - ! ?">Up to 12 characters. Use A–Z, 0–9, spaces and . - ! ?</small>
+        <div class="row primary">
+          <button id="play" data-vi="▶ Nghe thử">▶ Play sound</button>
+          <a id="save" download="Gravity.wav" data-vi="Tải WAV ↓">Save WAV ↓</a>
+        </div>
+        <button class="text" id="open" data-vi="Đọc lại tệp WAV đã lưu ↗">Read a saved WAV ↗</button>
+        <input hidden type="file" id="sound-file" accept=".wav,audio/wav" />
+        <p id="status" role="status" aria-live="polite"></p>
+      </section>
+      <figure>
+        <div class="spectrum"><canvas id="plot" width="675" height="900" role="img" aria-label="Audio spectrogram"></canvas></div>
+        <figcaption><span id="source">MOON</span><span>4.45 s &nbsp; / &nbsp; PCM</span></figcaption>
+      </figure>
+    </div>
+    <details>
+      <summary data-vi="Thử với Chrome và VS Code trên Windows">Try it with Chrome and VS Code on Windows</summary>
+      <p data-vi="Trang này chạy riêng phần âm thanh. Để thấy ảnh bay giữa hai cửa sổ, hãy chạy lệnh sau ở thư mục gốc dự án với Chrome, VS Code, Go 1.27 và Python 3.10 trở lên.">This page runs the audio step in your browser. To move the picture across two real windows, run this in the project root with Chrome, VS Code, Go 1.27 and Python 3.10 or later.</p>
+      <pre><code>python -B scripts/demos/gravity.py</code></pre>
+      <p data-vi="Bấm vào ảnh trong Chrome. Trong VS Code, nhấn Ctrl+Home, nhập chữ ký rồi nhấn Ctrl+S. Đổi tên và lưu lại để tạo file mới.">Click the photo in Chrome. In VS Code, press Ctrl+Home, type a signature and press Ctrl+S. Change it and save again for a new WAV.</p>
+      <p data-vi="Có thể mở file bằng FFmpeg để tự kiểm tra phổ tần.">To check the result independently, use FFmpeg.</p>
+      <pre><code>ffmpeg -i Gravity.wav -lavfi "showspectrumpic=s=264x256:legend=0:scale=lin:color=intensity:gain=2.9:win_func=hann,crop=264:128:0:128,scale=660:880:flags=lanczos" -frames:v 1 moon.png</code></pre>
+    </details>
+    <footer>
+      <p data-vi="Ảnh và âm thanh được xử lý trên máy. Hỗ trợ ảnh JPEG và PNG tối đa 12 MiB. Mở WAV do Gravity tạo để kiểm tra lại chữ ký.">Files stay on this device. Use a JPEG or PNG up to 12 MiB. Import any WAV produced by Gravity to check its signature.</p>
+      <p>NASA/JPL · Clementine PIA00302 &nbsp; / &nbsp; NASA/JSC · Apollo 17 AS17-148-22727</p>
+      <a href="gallery.html#gravity" data-vi="Xem mã nguồn Gravity ↗">Gravity source ↗</a>
+    </footer>
+  </main>
+</body>
+</html>

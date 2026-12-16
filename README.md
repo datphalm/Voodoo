@@ -10,7 +10,7 @@
 
 **Closed-source software is no longer read-only.**
 
-**Mod anything.** Give two VS Code windows multiplayer editing. Dock a live window inside Terminal. Turn Notepad into a controller for a 3D city. All while the apps are running, without editing their source.
+**Mod anything.** Connect running apps, swap a shader mid-frame, dock a window inside Terminal, or make Save in VS Code send a picture through sound.
 
 [![CI](https://img.shields.io/badge/CI-win_%C2%B7_linux_%C2%B7_macos-22C55E?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![CLI and MCP 2.0.0](https://img.shields.io/badge/CLI_%26_MCP-2.0.0-0EA5E9?style=flat-square)](CHANGELOG.md)
@@ -18,17 +18,34 @@
 [![VDP v1](https://img.shields.io/badge/VDP-v1-475569?style=flat-square)](docs/VDP_V1_SPEC.md)
 [![30 MCP tools](https://img.shields.io/badge/MCP-30_tools-334155?style=flat-square)](mcp.json)
 
-[Showcases](#showcases) · [Quickstart](#60-second-quickstart) · [16 mods](mods/) · [Driver guide](docs/WRITING_A_DRIVER.md) · [Benchmarks](docs/BENCHMARKS.md) · <a href="README.vi.md">Tiếng Việt</a>
+[Showcases](#showcases) · [Quickstart](#60-second-quickstart) · [17 mods](mods/) · [Driver guide](docs/WRITING_A_DRIVER.md) · [Benchmarks](docs/BENCHMARKS.md) · <a href="README.vi.md">Tiếng Việt</a>
 
 <br />
 
-<a href="docs/LOCAL_DEMOS.md#scene-director"><img src="docs/media/scene-director.webp" alt="In the same Chrome tab, 60,000 points from a city follow a Notepad drawing. Changing the hash marks makes the face smile and wink." width="880" /></a>
+<a href="docs/LOCAL_DEMOS.md#gravity"><img src="docs/media/gravity.webp" alt="The Moon falls out of Chrome into a VS Code text file. Saving it puts the Moon and the typed signature VOODOO into a spectrogram." width="880" /></a>
 
-<sub><b>Notepad → Chrome.</b> Draw with <code>#</code> and <code>.</code> Voodoo rearranges 60,000 points sampled from the buildings into your drawing. <a href="docs/media/README.md#credits">Littlest Tokyo by Glen Fox · CC BY 4.0</a></sub>
+<sub><b>Chrome → VS Code → WAV.</b> Open just the sound file in FFmpeg and you can still see the Moon and the name you typed. <a href="docs/LOCAL_DEMOS.md#gravity">Try Gravity</a> · <a href="docs/media/README.md#gravity">Recording and credits</a></sub>
 
 </div>
 
 Voodoo is a local runtime for modding software. Each adapter exposes the parts of an app you can read, change or watch. A mod can turn an event in one app into an action in another. The CLI, Studio and your coding agent all see the same live state through a local Sidecar.
+
+**Try it with your own picture.** On Windows, use Chrome, VS Code, Python 3.10+ and Go 1.27. Run this from the checkout root. The first run downloads a NASA photo and opens two isolated windows.
+
+```powershell
+python -B scripts/demos/gravity.py
+```
+
+Click the photo, then click the VS Code editor. Press Ctrl+Home, type your name on line one and save. Change the name and save again. [Use your own photo or check the WAV with FFmpeg](docs/LOCAL_DEMOS.md#gravity). To try just the sound step, open [docs/gravity.html](docs/gravity.html) locally.
+
+<details>
+<summary>Turn a drawing into a 3D city animation</summary>
+
+<p align="center">
+<a href="docs/LOCAL_DEMOS.md#scene-director"><img src="docs/media/scene-director.webp" alt="In the same Chrome tab, 60,000 points from a city follow a Notepad drawing. Changing the hash marks makes the face smile and wink." width="880" /></a>
+
+<sub><b>Notepad → Chrome.</b> Draw with <code>#</code> and <code>.</code> Voodoo rearranges 60,000 points sampled from the buildings into your drawing. <a href="docs/media/README.md#credits">Littlest Tokyo by Glen Fox · CC BY 4.0</a></sub>
+</p>
 
 Try [Scene Director](mods/scene-director/mod.js) on Windows with Chrome, WebGL 2, Go 1.27 and Python 3.10+. The first run downloads about 7 MB from Three.js r187, checks the hashes and opens the unmodified example in a fresh Chrome profile.
 
@@ -37,6 +54,8 @@ python -B scripts/demos/scene_director.py --notepad
 ```
 
 In the new Notepad document, type `wire`, `dust` and `heart` on separate lines. Then replace the whole document with [a 7 × 7 drawing](docs/LOCAL_DEMOS.md#scene-director). Swap rows 5 and 7 of the drawing to make the city smile. Press Enter in the terminal to remove the mod.
+
+</details>
 
 ## Showcases
 

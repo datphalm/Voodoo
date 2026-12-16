@@ -1,0 +1,15 @@
+[mod]
+id = "gravity"
+name = "Gravity"
+version = "1.0.0"
+schema = 3
+description = "Drop a photo from Chrome into a VS Code text file. Edit the caption and save to hear the image and see it in the sound spectrum."
+entry = "mod.js"
+targets = ["chrome", "code"]
+capabilities = ["dom", "graph"]
+
+[anchors]
+selectors = ["body"]
+
+[lock]
+required = true

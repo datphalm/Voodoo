@@ -313,12 +313,16 @@ class ReleaseTests(unittest.TestCase):
         path = self.dist / release.PLAYGROUND
         with zipfile.ZipFile(path) as archive:
             self.assertEqual(archive.namelist(), [*release.PAGES, release.LICENSE])
+            original_preview = Path(__file__).resolve().parents[1] / "docs/media/gravity.webp"
+            preview = archive.read("media/gravity.webp")
+            self.assertEqual(preview, original_preview.read_bytes())
+            self.assertIn(b"ANMF", preview)
             self.assertEqual(archive.read(release.LICENSE), (release.HERE.parent / "LICENSE").read_bytes())
             for name in archive.namelist():
                 if name != release.LICENSE:
                     self.assertIn(Path(name).suffix, (".html", ".css", ".js", ".json", ".svg",
-                                                      ".vtt", ".jpg", ".mp4", ".md"))
-                if name.endswith((".jpg", ".mp4")):
+                                                      ".vtt", ".jpg", ".mp4", ".webp", ".md"))
+                if name.endswith((".jpg", ".mp4", ".webp")):
                     self.assertEqual(archive.read(name), (release.HERE.parent / "docs" / name).read_bytes())
                 self.assertFalse(archive.getinfo(name).external_attr >> 16 & 0o111)
                 if name.endswith(".html"):

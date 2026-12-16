@@ -10,7 +10,7 @@
 
 **Phần mềm mã nguồn đóng cũng có thể thay đổi ngay khi đang chạy.**
 
-**Mod anything.** Sửa chung một đoạn mã từ hai cửa sổ VS Code. Ghim hình ảnh trực tiếp của một ứng dụng vào Terminal. Biến vài dòng trong Notepad thành bảng điều khiển cả thành phố 3D.
+**Mod anything.** Nối các ứng dụng đang chạy. Thay shader của cảnh 3D, ghim một cửa sổ vào Terminal, hay biến nút lưu trong VS Code thành cách gửi một bức ảnh bằng âm thanh.
 
 [![CI](https://img.shields.io/badge/CI-win_%C2%B7_linux_%C2%B7_macos-22C55E?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![CLI and MCP 2.0.0](https://img.shields.io/badge/CLI_%26_MCP-2.0.0-0EA5E9?style=flat-square)](CHANGELOG.md)
@@ -18,17 +18,34 @@
 [![VDP v1](https://img.shields.io/badge/VDP-v1-475569?style=flat-square)](docs/VDP_V1_SPEC.md)
 [![30 MCP tools](https://img.shields.io/badge/MCP-30_tools-334155?style=flat-square)](mcp.json)
 
-[Trình diễn](#trình-diễn) · [Chạy thử](#chạy-thử-trong-60-giây) · [16 mod](mods/) · [Viết driver](docs/WRITING_A_DRIVER.md) · [Hiệu năng](docs/BENCHMARKS.md) · <a href="README.md">English</a>
+[Trình diễn](#trình-diễn) · [Chạy thử](#chạy-thử-trong-60-giây) · [17 mod](mods/) · [Viết driver](docs/WRITING_A_DRIVER.md) · [Hiệu năng](docs/BENCHMARKS.md) · <a href="README.md">English</a>
 
 <br />
 
-<a href="docs/LOCAL_DEMOS.md#scene-director"><img src="docs/media/scene-director.webp" alt="Trong cùng một tab, 60.000 điểm lấy từ mô hình thành phố chuyển thành hình vẽ trong Notepad. Sửa vài dấu thăng để khuôn mặt cười và nháy mắt." width="880" /></a>
+<a href="docs/LOCAL_DEMOS.md#gravity"><img src="docs/media/gravity.webp" alt="Ảnh Mặt Trăng từ Chrome biến thành ký tự trong VS Code. Lưu văn bản và chữ ký VOODOO để thấy cả hai trong phổ âm thanh." width="880" /></a>
 
-<sub><b>Notepad → Chrome.</b> Vẽ bằng <code>#</code> và <code>.</code> Voodoo xếp 60.000 điểm lấy từ bề mặt thành phố theo hình bạn vẽ. <a href="docs/media/README.md#credits">Littlest Tokyo của Glen Fox · CC BY 4.0</a></sub>
+<sub><b>Chrome → VS Code → WAV.</b> Mở riêng tệp âm thanh bằng FFmpeg. Bạn vẫn thấy Mặt Trăng và dòng chữ vừa gõ. <a href="docs/LOCAL_DEMOS.md#gravity">Thử Gravity</a> · <a href="docs/media/README.md#gravity">Nguồn ảnh và cách quay</a></sub>
 
 </div>
 
 Voodoo là môi trường chạy mod ngay trên máy. Mỗi bộ kết nối cho biết bạn có thể đọc, sửa hay theo dõi phần nào của ứng dụng. Một mod ghép sự kiện ở nơi này với hành động ở nơi khác. CLI, Studio và trợ lý lập trình cùng nhìn thấy trạng thái đó qua một tiến trình Sidecar cục bộ.
+
+**Thử với ảnh của bạn.** Trên Windows, cần Chrome, VS Code, Python 3.10+ và Go 1.27. Chạy từ thư mục gốc của dự án. Lần đầu, chương trình tải một ảnh NASA và mở hai cửa sổ riêng để thử.
+
+```powershell
+python -B scripts/demos/gravity.py
+```
+
+Bấm vào ảnh rồi nhấn vào vùng soạn thảo trong VS Code. Nhấn Ctrl+Home, gõ tên không dấu ở dòng đầu và lưu bằng Ctrl+S. Đổi tên rồi lưu lần nữa. [Dùng ảnh riêng hoặc kiểm tra WAV bằng FFmpeg](docs/LOCAL_DEMOS.md#gravity). Bạn cũng có thể mở [docs/gravity.html](docs/gravity.html) trên máy để thử riêng phần âm thanh.
+
+<details>
+<summary>Xem cách điều khiển thành phố 3D bằng một hình vẽ</summary>
+
+<p align="center">
+<a href="docs/LOCAL_DEMOS.md#scene-director"><img src="docs/media/scene-director.webp" alt="Trong cùng một tab, 60.000 điểm lấy từ mô hình thành phố chuyển thành hình vẽ trong Notepad. Sửa vài dấu thăng để khuôn mặt cười và nháy mắt." width="880" /></a>
+
+<sub><b>Notepad → Chrome.</b> Vẽ bằng <code>#</code> và <code>.</code> Voodoo xếp 60.000 điểm lấy từ bề mặt thành phố theo hình bạn vẽ. <a href="docs/media/README.md#credits">Littlest Tokyo của Glen Fox · CC BY 4.0</a></sub>
+</p>
 
 Thử [Scene Director](mods/scene-director/mod.js) trên Windows với Chrome, WebGL 2, Go 1.27 và Python 3.10+. Lần đầu, lệnh này tải khoảng 7 MB từ Three.js r187, kiểm tra mã băm rồi mở ví dụ gốc trong hồ sơ Chrome riêng.
 
@@ -37,6 +54,8 @@ python -B scripts/demos/scene_director.py --notepad
 ```
 
 Trong tài liệu Notepad mới, gõ lần lượt `wire`, `dust` và `heart` trên các dòng riêng. Sau đó thay toàn bộ nội dung bằng [một hình 7 × 7](docs/LOCAL_DEMOS.md#scene-director). Đổi chỗ dòng thứ 5 và thứ 7 của hình để biến mặt buồn thành mặt cười. Nhấn Enter trong terminal để gỡ mod.
+
+</details>
 
 ## Trình diễn
 

@@ -25,6 +25,8 @@ PLAYGROUND = "playground.zip"
 # No executables, source checkouts, build tools or network required.
 PAGES = (
     "index.html", "app.js", "styles.css",
+    "gravity.html", "gravity.css", "gravity.js", "gravity-signal.js",
+    "media/gravity.webp", "media/gravity-still.jpg",
     "assets/mark.svg", "assets/voodoo-logo-dark.svg",
     "gallery.html", "gallery.css", "gallery.js",
     "reference.html", "reference.css", "reference.js", "trace.json",
@@ -112,7 +114,7 @@ def zip_files(path, files):
             entry = zipfile.ZipInfo(name)
             entry.create_system = 3
             entry.external_attr = (0o100755 if name.endswith(".exe") else 0o100644) << 16
-            method = zipfile.ZIP_STORED if name.endswith((".jpg", ".mp4")) else zipfile.ZIP_DEFLATED
+            method = zipfile.ZIP_STORED if name.endswith((".jpg", ".mp4", ".webp")) else zipfile.ZIP_DEFLATED
             archive.writestr(entry, data, compress_type=method)
 
 
@@ -124,7 +126,7 @@ def playground_files():
         source = docs / name
         if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(docs.resolve()):
             raise ValueError(f"invalid playground input: {name}")
-        if source.suffix in (".jpg", ".mp4"):
+        if source.suffix in (".jpg", ".mp4", ".webp"):
             files[name] = source.read_bytes()
         else:
             files[name] = source.read_text(encoding="utf-8").encode("utf-8")

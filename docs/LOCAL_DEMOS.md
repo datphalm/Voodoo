@@ -59,6 +59,49 @@ For a developer check, install the [five SDK toolchains](VDP_V1_SPEC.md#try-a-dr
 
 For a longer Windows x64 check, close any fixtures running from this checkout and run `& ./scripts/verify-reliability.ps1`. It runs 100 apply and undo cycles per recipe on a shared host, exercises 640 extra loopback TLS connections, interrupts private test processes during apply and rollback, and fuzzes 12 parsers and transforms. Use `-Suite soak`, `-Suite pressure`, `-Suite fault` or `-Suite fuzz` to repeat one group. The suite requires local toolchains and a populated Go module cache. It checks for leftover processes and rejects skipped cases.
 
+## Gravity
+
+Click a photo in Chrome and catch it as editable text in VS Code. Sign it, save and listen. The signature and the picture are both in the sound. [Try the audio step offline](gravity.html) by opening <code>docs/gravity.html</code> in a browser, or use the Windows launcher for the full interaction.
+
+### Run with two real windows
+
+Use a standard Windows installation of Chrome and non-portable VS Code, Go 1.27 and Python 3.10+. From the checkout root run
+
+```powershell
+python -B scripts/demos/gravity.py
+```
+
+1. Wait for the prompt. Leave the blank <code>Gravity.txt</code> tab selected in the new VS Code window. Click the photo in the new Chrome window or focus it and press Enter. Move VS Code on the primary display while the letters travel.
+2. Click the editor and press Ctrl+Home. Type a short signature on the empty first line and press Ctrl+S. Try <code>VOODOO</code>, then change it to <code>HELLO</code> and save again. Use up to 12 letters A–Z, digits, spaces, periods, hyphens, question marks or exclamation marks.
+3. Each changed, valid save creates another WAV in the directory printed by the launcher. The remaining 36 lines are an editable 84-column score. Use space and <code>.:-=+*#%@</code> from quiet to loud. Replace a few characters with spaces to cut a hole in the picture. Each column lasts 50 ms.
+4. Click Chrome to replay. Escape restores the photo. Press Enter in the terminal to remove the mod and close the temporary windows. Save your text first. The demo also ends after three minutes. Copy the outputs out of the temporary directory if you want to keep them.
+
+The [launcher](../scripts/demos/gravity.py) uses isolated profiles and a new scratch directory. It starts the local build, serves only the selected image, the locked spectrum module and the current WAV on loopback, and applies [Gravity](../mods/gravity/mod.js) to the two selected windows. Only use trusted, non-sensitive pictures. Other local processes may be able to read the loopback resources. No VS Code extension or cloud service is required.
+
+The first sample run downloads and verifies one JPEG from NASA. To cache both images ahead of time, run the first two commands below while online. Use the third after that, or supply a local JPEG or PNG up to 12 MiB. The <code>--offline</code> flag skips sample downloads. The Go build needs its dependencies cached if you disconnect.
+
+```powershell
+python -B scripts/demos/gravity.py --prepare
+python -B scripts/demos/gravity.py --prepare --sample earth
+python -B scripts/demos/gravity.py --sample earth --offline
+python -B scripts/demos/gravity.py --image ".\my-photo.jpg"
+```
+
+The launcher respects reduced motion. Pass <code>--motion</code> to opt into the transition. Keep both windows on the primary display at their initial zoom. The animation can be misaligned if you resize a window or move it to another display. The text and WAV stay the same.
+
+### Check the sound independently
+
+Use any platform with Python 3.10+ and FFmpeg. The first command turns the [saved text](../examples/gravity/moon.txt) into the same audio format without opening desktop applications. The second reads only the WAV. It draws frequencies up to 2 kHz. You can substitute a WAV produced by the Windows demo or the browser.
+
+```sh
+python -B scripts/demos/gravity_audio.py examples/gravity/moon.txt moon.wav
+ffmpeg -i moon.wav -lavfi "showspectrumpic=s=264x256:legend=0:scale=lin:color=intensity:gain=2.9:win_func=hann,crop=264:128:0:128,scale=660:880:flags=lanczos" -frames:v 1 moon.png
+```
+
+Chrome samples the image at 84 × 36. The launcher passes four bounded brightness strings to the workbench through revision-checked Voodoo graph writes. The workbench mod translates those values into text and returns the grid and its destination through the graph. A temporary click-through Windows layer draws the transition. The launcher writes the grid to the empty scratch file so VS Code can reload it. On save, Python turns each column into a chord and writes 8 kHz, 16-bit mono PCM. Chrome reads only the audio to produce the [spectrogram](../mods/gravity/spectrum.js). The result is a low-resolution interpretation of the photo. There is no embedded JPEG or recording of sound in space.
+
+The Moon and Earth examples come from [NASA/JPL, Clementine PIA00302](https://images.nasa.gov/details/PIA00302) and [NASA/JSC, Apollo 17 AS17-148-22727](https://images.nasa.gov/details/as17-148-22727).
+
 ## Scene Director
 
 Use Windows, Python 3.10+, Go 1.27 and a standard installation of Chrome with WebGL 2. Start in the checkout root. The [launcher](../scripts/demos/scene_director.py) builds this checkout and uses its own temporary Voodoo and Chrome profiles.

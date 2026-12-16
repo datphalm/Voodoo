@@ -72,8 +72,9 @@ function catalogItem(id, text) {
       throw Error("Invalid mod metadata for " + id);
     }
   }
-  // Include the entry points for the two local walkthroughs as inert text.
-  const files = id === "scene-director" ? ["mod.js", "particles.js"] : id === "video-shelf" ? ["mod.js"] : [];
+  // Include the entry points for the local walkthroughs as inert text.
+  const files = id === "gravity" ? ["mod.js", "spectrum.js"] :
+    id === "scene-director" ? ["mod.js", "particles.js"] : id === "video-shelf" ? ["mod.js"] : [];
   const source = files.map(file =>
     `<h3>${file}</h3><pre tabindex="0"><code>${escapeText(read(path.join(mods, id, file)))}</code></pre>`
   ).join("");
@@ -85,7 +86,7 @@ function catalogItem(id, text) {
   const targetNames = targets.map(t => ({"*":"Wildcard", "code":"VS Code", "local":"Local"})[t] ||
     t.charAt(0).toUpperCase() + t.slice(1));
   const tags = caps.map(c => '<code>' + c + '</code>').join(" ");
-  const demo = Object.hasOwn(demos, id) ?
+  const demo = id === "gravity" ? '<a href="gravity.html">Try the audio →</a>' : Object.hasOwn(demos, id) ?
     `<a href="index.html#try-${demos[id]}">Walkthrough →</a>` : "";
   return `      <li id="${id}" data-targets="${targets.join(" ")}" data-caps="${caps.join(" ")}">
         <div class="tile-head"><span class="mono">${targetNames.join(" · ")}</span><a aria-label="Permalink for ${id}" href="#${id}">#</a></div>

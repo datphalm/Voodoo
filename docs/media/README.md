@@ -2,6 +2,12 @@
 
 The original Windows recordings are silent. Open [the demo page](../index.html) offline in a browser that supports H.264 and AAC. Playback needs no app connection.
 
+## Gravity
+
+The animated excerpt is a capture of Chrome, VS Code and the mod’s temporary Windows layer, positioned using their recorded screen coordinates. It shortens waits and adds a pointer, application names and a save cue. Automated input selected the image and typed the signature in a disposable editor. The WAV was generated from the saved text. The browser uses a Fourier transform to display the result. The effect is a sonification of a photograph.
+
+The Moon image is [Clementine PIA00302, NASA/JPL](https://images.nasa.gov/details/PIA00302). The second text sample uses [Apollo 17 AS17-148-22727, NASA/JSC](https://images.nasa.gov/details/as17-148-22727). Both samples were reduced to a monochrome grid and signed in VS Code. Neither agency endorses this project.
+
 ## Scene Director
 
 The README excerpt and the four scene stills show the unmodified Three.js r187 keyframes example running locally with the Scene Director mod. Automated edits in one Notepad scratch document drove the scene through Voodoo. The excerpt places cropped captures of the edit control beside the WebGL canvas and shortens the waits. The mod sampled 60,000 points from the city. Editing the drawing changed the target cells without reloading the page. The offline drawing editor prepares the same text format locally.

@@ -260,3 +260,21 @@ function startPage() {
 
 if (typeof module !== "undefined") module.exports = {ruleSettings, shareBase, ruleExample, drawingCommand};
 else startPage();
+
+// Animate the real window capture only when the viewer allows motion.
+if (typeof document !== "undefined" && document.getElementById("gravity-shot")) {
+  const shot = document.getElementById("gravity-shot");
+  const control = document.getElementById("gravity-motion");
+  const still = shot.getAttribute("src");
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let playing = false;
+  function preview(play) {
+    playing = play;
+    shot.src = play ? "media/gravity.webp" : still;
+    control.textContent = play ? "Stop preview" : "Play preview";
+  }
+  preview(!reduce.matches);
+  control.hidden = false;
+  control.addEventListener("click", () => preview(!playing));
+  reduce.addEventListener("change", () => preview(!reduce.matches));
+}

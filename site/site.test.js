@@ -151,7 +151,10 @@ test("catalog matches the manifests and safely encodes metadata", () => {
     if (id === "scene-director") {
       assert.ok(block.includes(encode(read(join(__dirname, "../mods", id, "particles.js")))));
     }
-    if (["video-shelf", "scene-director"].includes(id)) {
+    if (id === "gravity") {
+      assert.ok(block.includes(encode(read(join(__dirname, "../mods/gravity/spectrum.js")))));
+    }
+    if (["video-shelf", "scene-director", "gravity"].includes(id)) {
       assert.ok(block.includes(encode(read(join(__dirname, "../mods", id, "mod.js")))));
     }
   }
