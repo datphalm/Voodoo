@@ -59,6 +59,22 @@ For a developer check, install the [five SDK toolchains](VDP_V1_SPEC.md#try-a-dr
 
 For a longer Windows x64 check, close any fixtures running from this checkout and run `& ./scripts/verify-reliability.ps1`. It runs 100 apply and undo cycles per recipe on a shared host, exercises 640 extra loopback TLS connections, interrupts private test processes during apply and rollback, and fuzzes 12 parsers and transforms. Use `-Suite soak`, `-Suite pressure`, `-Suite fault` or `-Suite fuzz` to repeat one group. The suite requires local toolchains and a populated Go module cache. It checks for leftover processes and rejects skipped cases.
 
+## Rift
+
+Fork one mesh in a fresh Blender process. The launcher requires Blender 4.5 LTS, Go 1.27 and Python 3.10+. Use `python3` where appropriate. The first Go build may download the module in [go.mod](../go.mod). From the checkout root run
+
+```sh
+python -B scripts/demos/rift.py
+```
+
+The first branch changes Blender’s Bend modifier. The second changes the viewport colors of 22 materials. The demo forks `fusion` from `night`, then runs `voodoo branch merge orbit`. Check the angle in the Modifiers panel. Orbit the scene with the middle mouse button. The driver uses Blender’s Python API in a fresh factory session with automatic file scripts disabled.
+
+Try `checkout main`, `fork reverse`, `bend -180` and `merge orbit` at the Rift prompt. The two branches disagree on the same property. Check that the angle stays at −180°. Use `checkout fusion` to return to the ring. Enter `quit` to detach and restore outstanding driver edits. Close the Blender window yourself. Save a copy first to keep an edited scene. Blender’s own saves and recovery data can persist.
+
+For a browser-only experiment, run `python -B examples/rift/build.py Try-Rift.html` with a new output path. Open the generated file in Chrome or Edge. Choose **English**, **Merge**, **Compare** and **Fly the river**. Drag the divider to see both branches or choose **Look up**. You can also import an OBJ and export the active branch as a PLY.
+
+[Path options, manual edits, tracked properties and headless verification](../examples/drivers/blender/) · [Browser controls and file limits](../examples/rift/) · [Recording](media/README.md#rift)
+
 ## Gravity
 
 Click a photo in Chrome and catch it as editable text in VS Code. Sign it, save and listen. The signature and the picture are both in the sound. [Try the audio step offline](gravity.html) by opening <code>docs/gravity.html</code> in a browser, or use the Windows launcher for the full interaction.

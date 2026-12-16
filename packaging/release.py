@@ -26,6 +26,7 @@ PLAYGROUND = "playground.zip"
 PAGES = (
     "index.html", "app.js", "styles.css",
     "gravity.html", "gravity.css", "gravity.js", "gravity-signal.js",
+    "media/rift.webp", "media/rift-still.jpg",
     "media/gravity.webp", "media/gravity-still.jpg",
     "assets/mark.svg", "assets/voodoo-logo-dark.svg",
     "gallery.html", "gallery.css", "gallery.js",

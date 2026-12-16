@@ -4,11 +4,13 @@ Open [docs/index.html](../docs/index.html) from disk. The same files work at a p
 
 | Page | Contents |
 | --- | --- |
-| [Home](../docs/index.html) | Scene Director previews and drawing editor, four Windows recordings and launchers, Video Shelf, rule builder and architecture explorer |
+| [Home](../docs/index.html) | Rift in Blender, Gravity, Scene Director’s drawing editor, four Windows recordings and launchers, Video Shelf, rule builder and architecture explorer |
 | [Gallery](../docs/gallery.html) | All mod manifests, filterable by app and capability. Link directly with a fragment like `gallery.html#window-portal`. |
 | [Developer guide](../docs/reference.html) | Build instructions, walkthroughs, 11 local fixture recipes, downloadable trace and benchmark chart |
 
-[Video Shelf in English or Vietnamese](../docs/media/README.md#video-shelf). Switch narration below the player to keep your position. Open captions are part of each cut. The original clips are silent. They load on demand and never start an app. The repository README also includes animated WebP excerpts. The offline ZIP uses still posters instead. Every gallery entry includes the manifest as escaped text. Video Shelf and Scene Director include their JavaScript for review. The gallery never executes a mod.
+[Video Shelf in English or Vietnamese](../docs/media/README.md#video-shelf). Switch narration below the player to keep your position. Open captions are part of each cut. The original clips are silent. They load on demand and never start an app. The repository README also includes animated WebP excerpts. The ZIP uses still posters for the four original clips and includes motion controls for the Rift and Gravity captures. Every gallery entry includes the manifest as escaped text. Video Shelf and Scene Director include their JavaScript for review. The gallery never executes a mod.
+
+The [interactive Rift experiment](../examples/rift/) is built separately with Go and Python. The static site includes the Blender recording and launcher instructions.
 
 For the rule builder, open `index.html?sample=12&budget=16#studio` on a web server. Only single integers from 1 to 64 are accepted. **Copy link** creates a URL with those two settings. The offline version provides the equivalent CLI command without copying the local path.
 

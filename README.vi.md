@@ -10,7 +10,7 @@
 
 **Phần mềm mã nguồn đóng cũng có thể thay đổi ngay khi đang chạy.**
 
-**Mod anything.** Nối các ứng dụng đang chạy. Thay shader của cảnh 3D, ghim một cửa sổ vào Terminal, hay biến nút lưu trong VS Code thành cách gửi một bức ảnh bằng âm thanh.
+**Mod anything.** Phân nhánh trạng thái khi ứng dụng đang chạy. Thay shader giữa hai khung hình. Thêm chế độ cộng tác vào trình soạn thảo. Biến một thao tác thành quy tắc chạy ngay trên máy.
 
 [![CI](https://img.shields.io/badge/CI-win_%C2%B7_linux_%C2%B7_macos-22C55E?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![CLI and MCP 2.0.0](https://img.shields.io/badge/CLI_%26_MCP-2.0.0-0EA5E9?style=flat-square)](CHANGELOG.md)
@@ -22,13 +22,32 @@
 
 <br />
 
-<a href="docs/LOCAL_DEMOS.md#gravity"><img src="docs/media/gravity.webp" alt="Ảnh Mặt Trăng từ Chrome biến thành ký tự trong VS Code. Lưu văn bản và chữ ký VOODOO để thấy cả hai trong phổ âm thanh." width="880" /></a>
+<a href="docs/LOCAL_DEMOS.md#rift"><img src="docs/media/rift.webp" alt="Trong cùng một cửa sổ Blender, Voodoo gộp góc uốn 360° với màu đêm. Khi hai nhánh sửa cùng góc, cảnh vẫn ở −180°." width="960" /></a>
 
-<sub><b>Chrome → VS Code → WAV.</b> Mở riêng tệp âm thanh bằng FFmpeg. Bạn vẫn thấy Mặt Trăng và dòng chữ vừa gõ. <a href="docs/LOCAL_DEMOS.md#gravity">Thử Gravity</a> · <a href="docs/media/README.md#gravity">Nguồn ảnh và cách quay</a></sub>
+<sub><b>Một thành phố, hai nhánh.</b> Một nhánh cuộn 562 tòa nhà thành vành đai. Nhánh kia bật đèn đêm. <code>voodoo branch merge orbit</code> gộp cả hai ngay trong Blender. <a href="docs/LOCAL_DEMOS.md#rift">Thử Rift</a> · <a href="docs/media/README.md#rift">Cách quay</a></sub>
 
 </div>
 
-Voodoo là môi trường chạy mod ngay trên máy. Mỗi bộ kết nối cho biết bạn có thể đọc, sửa hay theo dõi phần nào của ứng dụng. Một mod ghép sự kiện ở nơi này với hành động ở nơi khác. CLI, Studio và trợ lý lập trình cùng nhìn thấy trạng thái đó qua một tiến trình Sidecar cục bộ.
+Voodoo cho phép bạn thay đổi hành vi của phần mềm ngay khi nó đang chạy. Mỗi driver cho biết những gì bạn có thể đọc, sửa và theo dõi. CLI, Studio và trợ lý lập trình cùng dùng một đồ thị trạng thái trên máy. Bạn có thể thử nhiều hướng, xem phần khác biệt rồi gộp các thay đổi tương thích.
+
+**Thử phân nhánh trong Blender.** Từ thư mục gốc dự án, chạy lệnh sau với Blender 4.5 LTS, Python 3.10+ và Go 1.27.
+
+```sh
+python -B scripts/demos/rift.py
+```
+
+Khi thành phố cuộn thành vòng, gõ `checkout night` rồi `checkout orbit` trong terminal. Gõ `checkout fusion` để quay lại bản gộp. Thêm `--selection` khi khởi chạy để [gộp hai chỉnh sửa trên khối lập phương mặc định hoặc thử với mô hình của bạn](examples/drivers/blender/).
+
+[Thử Rift khi chưa cài Blender](examples/rift/). Dùng Go và Python để tạo một tệp HTML chạy ngoại tuyến. Kéo đường chia giữa hai nhánh, bay dọc sông hoặc nhập mô hình OBJ của bạn rồi xuất ra PLY.
+
+<details>
+<summary>Giấu một bức ảnh và chữ ký trong âm thanh</summary>
+
+<p align="center">
+<a href="docs/LOCAL_DEMOS.md#gravity"><img src="docs/media/gravity.webp" alt="Ảnh Mặt Trăng từ Chrome biến thành ký tự trong VS Code. Lưu văn bản và chữ ký VOODOO để thấy cả hai trong phổ âm thanh." width="880" /></a>
+
+<sub><b>Chrome → VS Code → WAV.</b> Mở riêng tệp âm thanh bằng FFmpeg. Bạn vẫn thấy Mặt Trăng và dòng chữ vừa gõ. <a href="docs/LOCAL_DEMOS.md#gravity">Thử Gravity</a> · <a href="docs/media/README.md#gravity">Nguồn ảnh và cách quay</a></sub>
+</p>
 
 **Thử với ảnh của bạn.** Trên Windows, cần Chrome, VS Code, Python 3.10+ và Go 1.27. Chạy từ thư mục gốc của dự án. Lần đầu, chương trình tải một ảnh NASA và mở hai cửa sổ riêng để thử.
 
@@ -37,6 +56,8 @@ python -B scripts/demos/gravity.py
 ```
 
 Bấm vào ảnh rồi nhấn vào vùng soạn thảo trong VS Code. Nhấn Ctrl+Home, gõ tên không dấu ở dòng đầu và lưu bằng Ctrl+S. Đổi tên rồi lưu lần nữa. [Dùng ảnh riêng hoặc kiểm tra WAV bằng FFmpeg](docs/LOCAL_DEMOS.md#gravity). Bạn cũng có thể mở [docs/gravity.html](docs/gravity.html) trên máy để thử riêng phần âm thanh.
+
+</details>
 
 <details>
 <summary>Xem cách điều khiển thành phố 3D bằng một hình vẽ</summary>
@@ -166,6 +187,8 @@ action = "graft.attach"
 args = '{"destination":{"left":8,"top":40,"right":344,"bottom":229},"fit":"cover","clientOnly":true,"opacity":255}'
 ```
 
+Trong [Rift](scripts/demos/rift.py), [driver Blender](examples/drivers/blender/live.py) đọc góc uốn và màu vật liệu của một vật thể. [Lõi phân nhánh](internal/branch/branch.go) so sánh hai nhánh với tổ tiên chung. Nếu cả hai cùng đổi góc uốn sang hai giá trị khác nhau, Voodoo từ chối gộp trước khi ghi. Sau mỗi lần chuyển nhánh, [Voodoo đọc lại các thuộc tính](internal/diff/cells.go) để kiểm tra kết quả.
+
 Cùng cơ chế chuyển sự kiện đó đưa [hình vẽ từ ô soạn thảo đã chọn](internal/session/commands.go) sang [mod Three.js](mods/scene-director/mod.js). Mod lấy mẫu từ các tam giác của cảnh rồi di chuyển điểm bằng GPU. Toàn bộ phần đọc lệnh và hiệu ứng nằm ngoài mã nguồn của trang gốc.
 
 | Ví dụ | Điều cần quan sát |
@@ -247,6 +270,6 @@ Dùng `voodoo undo --mod <id> --app <app>` để gỡ một mod. Thêm `--isolat
 
 ## Đóng góp
 
-Bạn muốn kết nối hai ứng dụng nào? [Đề xuất mod](https://github.com/datphalm/Voodoo/issues/new?template=mod_idea.yml) · [Đóng góp mã](CONTRIBUTING.md) · [Báo lỗi](https://github.com/datphalm/Voodoo/issues/new?template=bug_report.yml)
+Bạn muốn thay đổi điều gì trong phần mềm mình dùng mỗi ngày? [Đề xuất mod](https://github.com/datphalm/Voodoo/issues/new?template=mod_idea.yml) · [Đóng góp mã](CONTRIBUTING.md) · [Báo lỗi](https://github.com/datphalm/Voodoo/issues/new?template=bug_report.yml)
 
 [MIT](LICENSE) © 2026 datphalm · [Lịch sử thay đổi](CHANGELOG.md) · [Nguồn tư liệu](docs/media/README.md)

@@ -10,7 +10,7 @@
 
 **Closed-source software is no longer read-only.**
 
-**Mod anything.** Connect running apps, swap a shader mid-frame, dock a window inside Terminal, or make Save in VS Code send a picture through sound.
+**Mod anything.** Fork a running app’s state. Swap GPU shaders between frames. Give an editor multiplayer. Turn an action you recorded into a local rule.
 
 [![CI](https://img.shields.io/badge/CI-win_%C2%B7_linux_%C2%B7_macos-22C55E?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![CLI and MCP 2.0.0](https://img.shields.io/badge/CLI_%26_MCP-2.0.0-0EA5E9?style=flat-square)](CHANGELOG.md)
@@ -22,13 +22,32 @@
 
 <br />
 
-<a href="docs/LOCAL_DEMOS.md#gravity"><img src="docs/media/gravity.webp" alt="The Moon falls out of Chrome into a VS Code text file. Saving it puts the Moon and the typed signature VOODOO into a spectrogram." width="880" /></a>
+<a href="docs/LOCAL_DEMOS.md#rift"><img src="docs/media/rift.webp" alt="One Blender window. Voodoo merges a 360° bend with a night palette, then refuses a conflicting edit and leaves the angle at −180°." width="960" /></a>
 
-<sub><b>Chrome → VS Code → WAV.</b> Open just the sound file in FFmpeg and you can still see the Moon and the name you typed. <a href="docs/LOCAL_DEMOS.md#gravity">Try Gravity</a> · <a href="docs/media/README.md#gravity">Recording and credits</a></sub>
+<sub><b>One city, two branches.</b> One rolls 562 buildings into a ring. The other turns on the lights. <code>voodoo branch merge orbit</code> brings both edits into the same live Blender mesh. <a href="docs/LOCAL_DEMOS.md#rift">Try Rift</a> · <a href="docs/media/README.md#rift">Recording notes</a></sub>
 
 </div>
 
-Voodoo is a local runtime for modding software. Each adapter exposes the parts of an app you can read, change or watch. A mod can turn an event in one app into an action in another. The CLI, Studio and your coding agent all see the same live state through a local Sidecar.
+Voodoo is a local runtime for changing how software behaves while it runs. Drivers expose what you can read, write and watch. The CLI, Studio and your coding agent share a live graph through the Sidecar. Pick which properties to track, try different edits, inspect the diff and merge the changes that fit together.
+
+**Try branching in Blender.** From the checkout root with Blender 4.5 LTS, Python 3.10+ and Go 1.27, run
+
+```sh
+python -B scripts/demos/rift.py
+```
+
+When the city curls into a ring, type `checkout night`, then `checkout orbit`. Use `checkout fusion` to get both edits back. Try `--selection` to [merge two edits to the default cube or work on your own mesh](examples/drivers/blender/).
+
+[Try Rift without Blender](examples/rift/). Build one offline HTML file with Go and Python. Drag a divider between branches, fly along the river or bring your own OBJ and export a PLY.
+
+<details>
+<summary>Hide a photograph and a signature in sound</summary>
+
+<p align="center">
+<a href="docs/LOCAL_DEMOS.md#gravity"><img src="docs/media/gravity.webp" alt="The Moon falls out of Chrome into a VS Code text file. Saving it puts the Moon and the typed signature VOODOO into a spectrogram." width="880" /></a>
+
+<sub><b>Chrome → VS Code → WAV.</b> Open just the sound file in FFmpeg and you can still see the Moon and the name you typed. <a href="docs/LOCAL_DEMOS.md#gravity">Try Gravity</a> · <a href="docs/media/README.md#gravity">Recording and credits</a></sub>
+</p>
 
 **Try it with your own picture.** On Windows, use Chrome, VS Code, Python 3.10+ and Go 1.27. Run this from the checkout root. The first run downloads a NASA photo and opens two isolated windows.
 
@@ -37,6 +56,8 @@ python -B scripts/demos/gravity.py
 ```
 
 Click the photo, then click the VS Code editor. Press Ctrl+Home, type your name on line one and save. Change the name and save again. [Use your own photo or check the WAV with FFmpeg](docs/LOCAL_DEMOS.md#gravity). To try just the sound step, open [docs/gravity.html](docs/gravity.html) locally.
+
+</details>
 
 <details>
 <summary>Turn a drawing into a 3D city animation</summary>
@@ -166,6 +187,8 @@ action = "graft.attach"
 args = '{"destination":{"left":8,"top":40,"right":344,"bottom":229},"fit":"cover","clientOnly":true,"opacity":255}'
 ```
 
+In [Rift](scripts/demos/rift.py), the [Blender driver](examples/drivers/blender/live.py) reads the bend angle and material colors of a single mesh. The [branch engine](internal/branch/branch.go) compares both branches with their common ancestor. Two different edits to the angle cause a conflict before any write. On checkout, [Voodoo reads the properties back](internal/diff/cells.go) to verify the result.
+
 The same event bus carries a [drawing from the selected editor](internal/session/commands.go) to a [Three.js mod](mods/scene-director/mod.js). The mod samples the scene’s triangles and moves the points on the GPU. The target page ships with neither the command parser nor the effect.
 
 | Try it locally | What to look for |
@@ -249,6 +272,6 @@ Use `voodoo undo --mod <id> --app <app>` to remove one mod. Include `--isolated`
 
 ## Contribute
 
-Which two apps would you connect? [Suggest a mod](https://github.com/datphalm/Voodoo/issues/new?template=mod_idea.yml), [write one](CONTRIBUTING.md) or [report a bug](https://github.com/datphalm/Voodoo/issues/new?template=bug_report.yml).
+What would you change about an app you use every day? [Suggest a mod](https://github.com/datphalm/Voodoo/issues/new?template=mod_idea.yml), [write one](CONTRIBUTING.md) or [report a bug](https://github.com/datphalm/Voodoo/issues/new?template=bug_report.yml).
 
 [MIT](LICENSE) © 2026 datphalm · [Changelog](CHANGELOG.md) · [Recording credits](docs/media/README.md)

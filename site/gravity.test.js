@@ -63,14 +63,18 @@ test("Gravity has a local walkthrough and keeps the promotional films out of the
   assert.match(read("docs/gallery.html"), /href="gravity.html"/);
 });
 
-test("The first demo shows Gravity and preserves the Scene Director walkthrough", () => {
+test("Rift opens the page and keeps the Gravity and Scene Director walkthroughs", () => {
   const page = read("docs/index.html");
   const hero = page.slice(page.indexOf('class="wrap hero"'),page.indexOf("</section>"));
-  assert.match(hero, /href="gravity.html"/);
-  assert.match(hero, /id="gravity-shot"/);
+  assert.match(hero, /href="#try-rift"/);
+  assert.match(hero, /id="rift-shot"/);
+  assert.match(page, /href="gravity.html"/);
+  assert.match(page, /id="gravity-shot"/);
+  assert.ok(page.indexOf('id="gravity-shot"') > page.indexOf('id="showcase"'));
+  assert.match(page, /python -B scripts\/demos\/rift\.py --check/);
   assert.doesNotMatch(hero,/Notepad/i);
   assert.ok(page.indexOf('id="try-scene-director"') > page.indexOf('id="showcase"'));
-  for (const name of ["gravity.webp","gravity-still.jpg"]) {
+  for (const name of ["gravity.webp","gravity-still.jpg","rift.webp","rift-still.jpg"]) {
     assert.ok(read("packaging/release.py").includes("media/" + name));
   }
 });

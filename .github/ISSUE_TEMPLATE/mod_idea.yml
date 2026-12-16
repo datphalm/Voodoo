@@ -1,5 +1,5 @@
 name: Mod idea
-description: Suggest an example, a workflow or a new way to connect two apps
+description: Suggest a change to how an app behaves while it runs
 title: "[Mod] "
 body:
   - type: textarea
@@ -13,7 +13,7 @@ body:
     id: setup
     attributes:
       label: Apps and platforms
-      placeholder: Windows 11, two local demo windows
+      placeholder: Blender 4.5 on Windows 11, one unsaved mesh
     validations:
       required: true
   - type: textarea

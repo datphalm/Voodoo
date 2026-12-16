@@ -4,9 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#101214" />
-  <meta name="description" content="Mod running apps on your machine. Turn a photo into sound with Chrome and VS Code, dock a window in Terminal and change a live 3D scene." />
+  <meta name="description" content="Change how software behaves while it runs. Fork and merge edits inside Blender, swap a live shader or give an editor multiplayer." />
   <meta property="og:title" content="Voodoo — Mod anything." />
-  <meta property="og:description" content="Mod running apps on your machine. Turn a photo into sound with Chrome and VS Code, dock a window in Terminal and change a live 3D scene." />
+  <meta property="og:description" content="Change how software behaves while it runs. Fork and merge edits inside Blender, swap a live shader or give an editor multiplayer." />
   <meta property="og:image" content="https://raw.githubusercontent.com/datphalm/Voodoo/main/docs/assets/social-preview.png" />
   <meta property="og:image:alt" content="Voodoo. Mod anything." />
   <meta name="twitter:card" content="summary_large_image" />
@@ -34,21 +34,16 @@
       <div class="intro">
         <p class="eyebrow"><span class="status-dot"></span> Local modding runtime</p>
         <h1 id="title">Mod <em>anything.</em></h1>
-        <p class="lead">Connect apps while they run. Drop a photo from Chrome into VS Code, type your name and save. The picture and your signature are now in a sound file.</p>
+        <p class="lead">Fork a live Blender mesh. Roll a city into a ring on one branch. Turn on the night lights on another. Merge both without closing the scene.</p>
         <div class="actions">
-          <a class="button primary" href="gravity.html">Hear a photo <span aria-hidden="true">↗</span></a>
-          <a class="button secondary" href="#showcase">See four mods <span aria-hidden="true">↓</span></a>
+          <a class="button primary" href="#try-rift">Run Rift <span aria-hidden="true">↓</span></a>
+          <a class="button secondary" href="#showcase">Four recordings <span aria-hidden="true">↓</span></a>
         </div>
         <p class="platform">Go CLI <span>·</span> MCP <span>·</span> MIT</p>
       </div>
-      <figure class="gravity-preview">
-        <a href="gravity.html" aria-label="Try the audio step of Gravity">
-          <img id="gravity-shot" width="880" height="556" src="media/gravity-still.jpg" alt="The Moon is editable text in VS Code. Chrome displays its signature in the spectrum of the saved WAV." />
-        </a>
-        <figcaption>
-          <span><strong>Gravity</strong> · Chrome → VS Code → WAV</span>
-          <button type="button" id="gravity-motion" hidden="hidden">Play preview</button>
-        </figcaption>
+      <figure class="capture-preview">
+        <a href="#try-rift"><img id="rift-shot" width="960" height="576" src="media/rift-still.jpg" alt="Blender shows a ring of 562 buildings. One branch changes the Bend angle and another changes the material colors." /></a>
+        <figcaption><span><strong>Rift</strong> · Live Blender capture</span><button id="rift-motion" type="button" hidden="hidden">Play preview</button></figcaption>
       </figure>
     </section>
 
@@ -124,6 +119,57 @@
         <p class="note">The four original recordings are silent. <a href="media/README.md">Littlest Tokyo by Glen Fox, CC BY 4.0 · Credits</a></p>
         <p class="more"><a href="#try-video-shelf">Mod these four files ↓</a><a class="button secondary" href="gallery.html">Browse all mods <span aria-hidden="true">→</span></a> <a href="https://github.com/datphalm/Voodoo/blob/main/docs/LOCAL_DEMOS.md#four-demos">Setup and cleanup ↗</a></p>
       </div>
+    </section>
+
+    <section id="try-rift" class="wrap shelf-example" aria-labelledby="rift-heading">
+      <div>
+        <p class="eyebrow">Live state <span class="slash">/</span> Blender</p>
+        <h2 id="rift-heading">Two edits. One mesh.</h2>
+        <p class="lead">Voodoo watches the properties a driver exposes. Rift tracks a Bend modifier, material colors and transforms. If both branches set the same property to different values, the merge stops before writing.</p>
+        <p class="note">Run from a checkout with Blender 4.5 LTS, Python 3.10+ and Go 1.27. The launcher opens a fresh scene. Enter <code>quit</code> in the terminal to detach.</p>
+      </div>
+      <div>
+        <pre><code id="run-rift">python -B scripts/demos/rift.py</code></pre>
+        <button class="copy" data-copy="run-rift">Copy launcher</button>
+        <details>
+          <summary>Try a conflict at the Rift prompt</summary>
+          <pre><code>checkout main
+fork reverse
+bend -180
+merge orbit</code></pre>
+          <p class="note">The angle stays at −180°. Enter <code>checkout fusion</code> to return to the night ring.</p>
+        </details>
+        <details>
+          <summary>Fly through the city without Blender</summary>
+          <p class="note">Build an offline HTML file with Go 1.27 and Python 3.10+ from the checkout root. Choose a new output path. Open the file in Chrome or Edge, switch to English and choose Merge, Compare and Fly the river. The Go engine runs in WebAssembly. WebGL draws both branches.</p>
+          <pre><code id="browser-rift">python -B examples/rift/build.py Try-Rift.html</code></pre>
+          <button class="copy" data-copy="browser-rift">Copy build command</button>
+        </details>
+        <details>
+          <summary>Test the default cube</summary>
+          <p class="note">Use <code>--check</code> to merge independent vertex edits on a factory cube and to check that two changes to the same vertex conflict. Use <code>--selection</code> to pick your own mesh in the new window.</p>
+          <pre><code id="check-rift">python -B scripts/demos/rift.py --check</code></pre>
+          <button class="copy" data-copy="check-rift">Copy check</button>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap shelf-example" aria-labelledby="sound-heading">
+      <div>
+        <p class="eyebrow">Live events <span class="slash">/</span> Chrome and VS Code</p>
+        <h2 id="sound-heading">Sign a photograph in sound.</h2>
+        <p class="lead">In Gravity, a save event turns an editable picture into a WAV file. Listen to it, then read the picture back from the audio alone.</p>
+        <a class="button secondary" href="gravity.html">Try Gravity <span aria-hidden="true">→</span></a>
+      </div>
+      <figure class="capture-preview">
+        <a href="gravity.html" aria-label="Try the audio step of Gravity">
+          <img id="gravity-shot" width="880" height="556" src="media/gravity-still.jpg" alt="The Moon is editable text in VS Code. Chrome displays its signature in the spectrum of the saved WAV." />
+        </a>
+        <figcaption>
+          <span><strong>Gravity</strong> · Chrome → VS Code → WAV</span>
+          <button type="button" id="gravity-motion" hidden="hidden">Play preview</button>
+        </figcaption>
+      </figure>
     </section>
 
     <section class="wrap shelf-example director-example" aria-labelledby="drawing-heading">

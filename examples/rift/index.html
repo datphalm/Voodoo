@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Rift · Voodoo</title>
+  <style>/*STYLES*/</style>
+</head>
+<body>
+  <header>
+    <div class="logo"><svg viewBox="0 0 92 116" aria-hidden="true"><path fill="#f3f2ee" d="M2 38h15l15 37-9 12ZM68 38h12L41 94H29Z"/><path fill="#ff6238" d="M14 109 76 16l5 4Z"/><circle cx="79" cy="18" r="6" fill="#ff6238"/><circle cx="79" cy="18" r="2" fill="#f3f2ee"/></svg>voodoo <span>/</span> Rift</div>
+    <div class="source">Go · WebAssembly</div>
+    <button id="language" type="button">English</button>
+  </header>
+  <main>
+    <section class="stage">
+      <canvas id="city" aria-label="Rift City"></canvas>
+      <div class="flag"><i></i><span id="name">fusion</span></div>
+      <div class="flag right" id="reference" hidden></div>
+      <div class="curtain" id="curtain" hidden>
+        <input type="range" min="0" max="100" value="50" id="split" aria-label="Vị trí đường chia">
+      </div>
+      <div class="view-tools">
+        <button id="resetView" type="button" data-i="view">Đặt lại góc nhìn</button>
+        <button id="fly" type="button" data-i="fly" aria-pressed="false">Bay dọc sông</button>
+        <button id="sky" type="button" aria-pressed="false" hidden>Nhìn lên</button>
+      </div>
+      <p id="drag" data-i="drag">Kéo để xoay · Cuộn để thu phóng</p>
+    </section>
+    <aside>
+      <p class="eyebrow" id="count">RIFT</p>
+      <h1 data-i="head">Gộp cả thành phố</h1>
+      <p id="guide" data-i="guide">Đèn đêm đã bật trên dải phố thẳng. Bấm Gộp để cuộn cả thành phố thành một vành đai.</p>
+      <fieldset disabled>
+        <div class="row">
+          <label for="current" data-i="active">Đang sửa</label>
+          <select id="current"></select>
+          <button type="button" id="fork" data-i="fork">Tách nhánh</button>
+        </div>
+        <div class="row">
+          <label for="other" data-i="other">Lấy từ</label>
+          <select id="other"></select>
+          <button id="merge" type="button" class="primary"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 2v16M15 2v3c0 6-10 1-10 9M1 14l4 4 4-4"/></svg><span data-i="merge">Gộp</span></button>
+        </div>
+        <div class="row compare-row">
+          <span id="sourceScene"></span>
+          <button type="button" id="compare" data-i="compare" aria-pressed="false">So sánh</button>
+        </div>
+        <div role="status" aria-live="polite" id="status">Đang tải…</div>
+        <div class="angle">
+          <label for="angle" data-i="angle">Góc uốn</label>
+          <output id="degrees" for="angle">0°</output>
+          <button id="light" type="button" aria-pressed="true" data-i="night">Đèn đêm</button>
+          <input type="range" id="angle" min="-360" max="360" step="1" value="0">
+        </div>
+        <div class="bottom">
+          <button type="button" id="undo" data-i="undo">Lùi một bước</button>
+          <button type="button" id="reset" data-i="reset">Làm lại từ đầu</button>
+        </div>
+        <details class="model">
+          <summary data-i="model">Nhập mô hình hoặc xuất bản gộp</summary>
+          <p data-i="format">OBJ theo trục Y, tối đa 8 MiB. Mô hình được lặp để lấp vành đai. Mọi thao tác ở ngay trên máy.</p>
+          <div>
+            <input type="file" accept=".obj" id="file" hidden>
+            <button id="load" type="button" data-i="load">Chọn OBJ</button>
+            <button id="original" type="button" data-i="original">Thành phố</button>
+            <button id="save" type="button" data-i="save">Xuất PLY</button>
+          </div>
+          <p id="fileState" role="status"></p>
+        </details>
+      </fieldset>
+    </aside>
+  </main>
+  <footer>
+    <p data-i="note">Voodoo chạy bộ máy phân nhánh Go ngay trong trình duyệt. WebGL hiển thị mô hình. Trang này chạy ngoại tuyến, độc lập với Blender.</p>
+    <details><summary data-i="how">Thử tạo xung đột</summary><p data-i="instructions">Chọn opposite ở ô Đang sửa, chọn orbit ở ô Lấy từ rồi bấm Gộp. Hai nhánh sửa cùng góc uốn. Voodoo sẽ giữ cảnh hiện tại. Để thử với góc của bạn, tách nhánh trước khi kéo thanh trượt.</p></details>
+  </footer>
+  <noscript>Enable JavaScript and open the built Rift file.</noscript>
+  <!--
+/*MIT*/
+  Go runtime license
+/*LICENSE*/
+  -->
+  <script>/*GO*/</script>
+  <script>const bundle = /*DATA*/;</script>
+  <script>/*MESH*/</script>
+  <script>/*RENDER*/</script>
+  <script>/*UI*/</script>
+</body>
+</html>

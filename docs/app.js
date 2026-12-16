@@ -261,20 +261,27 @@ function startPage() {
 if (typeof module !== "undefined") module.exports = {ruleSettings, shareBase, ruleExample, drawingCommand};
 else startPage();
 
-// Animate the real window capture only when the viewer allows motion.
-if (typeof document !== "undefined" && document.getElementById("gravity-shot")) {
-  const shot = document.getElementById("gravity-shot");
-  const control = document.getElementById("gravity-motion");
+// A still remains available without JavaScript and with reduced motion.
+function windowPreview(id) {
+  const shot = document.getElementById(id + "-shot");
+  const control = document.getElementById(id + "-motion");
+  if (!shot || !control) return;
   const still = shot.getAttribute("src");
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
   let playing = false;
   function preview(play) {
     playing = play;
-    shot.src = play ? "media/gravity.webp" : still;
+    shot.src = play ? "media/" + id + ".webp" : still;
     control.textContent = play ? "Stop preview" : "Play preview";
+    control.setAttribute("aria-label", control.textContent + " for " + (id === "rift" ? "Rift" : "Gravity"));
   }
   preview(!reduce.matches);
   control.hidden = false;
   control.addEventListener("click", () => preview(!playing));
   reduce.addEventListener("change", () => preview(!reduce.matches));
+}
+
+if (typeof document !== "undefined") {
+  windowPreview("rift");
+  windowPreview("gravity");
 }

@@ -320,18 +320,24 @@ footer p {margin-right:auto}
   *,*::before,*::after {animation:none!important;transition:none!important}
 }
 
-.gravity-preview {
+.capture-preview {
   min-width:0; margin:0; border-radius:14px; overflow:hidden;
   background:#080d16; border:1px solid var(--line)
 }
-.gravity-preview a,.gravity-preview img {display:block;width:100%;height:auto}
-.gravity-preview a:focus-visible {outline-offset:-4px}
-.gravity-preview figcaption {
+.capture-preview a,.capture-preview img {display:block;width:100%;height:auto}
+.capture-preview a:focus-visible {outline-offset:-4px}
+.capture-preview figcaption {
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
   padding:8px 18px;gap:4px 14px;min-height:62px;
   font-size:.9rem;color:var(--sub);border-top:1px solid var(--line)
 }
-.gravity-preview strong {color:#fff}
-.gravity-preview button {cursor:pointer;padding:10px 0;color:var(--cool);font-weight:600}
+.capture-preview strong {color:#fff}
+.capture-preview button {cursor:pointer;padding:10px 0;color:var(--cool);font-weight:600}
 .director-example .director {min-width:0;align-self:center}
 .director-example .lead {margin-block:18px}
+
+#try-rift > div {min-width:0}
+#try-rift details {margin-top:12px}
+#try-rift .note {color:var(--sub);line-height:1.6}
+#try-rift summary {font:inherit;cursor:pointer}
+#try-rift pre {padding-block:14px}

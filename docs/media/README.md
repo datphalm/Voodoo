@@ -2,6 +2,12 @@
 
 The original Windows recordings are silent. Open [the demo page](../index.html) offline in a browser that supports H.264 and AAC. Playback needs no app connection.
 
+## Rift
+
+The [animated excerpt](rift.webp) shows an isolated Blender 4.5.18 LTS window on Windows. A scripted run used the Voodoo CLI to drive the live modifier and viewport material colors. The excerpt crops the window, shortens waits, adds command captions and opens on the merged result. The [city generator](../../examples/drivers/blender/city.py) creates one editable mesh with 562 buildings. No third-party city model is needed.
+
+The [driver](../../examples/drivers/blender/) uses Blender’s Python API. The [Go branch engine](../../internal/branch/branch.go) stores the selected property values and checks for conflicts. The browser experiment uses that same Go code with two local properties and a WebGL renderer. It has no access to Blender.
+
 ## Gravity
 
 The animated excerpt is a capture of Chrome, VS Code and the mod’s temporary Windows layer, positioned using their recorded screen coordinates. It shortens waits and adds a pointer, application names and a save cue. Automated input selected the image and typed the signature in a disposable editor. The WAV was generated from the saved text. The browser uses a Fourier transform to display the result. The effect is a sonification of a photograph.
